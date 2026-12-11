@@ -1,0 +1,151 @@
+"""Local dashboard (stdlib http.server — no framework, stays light).
+
+Routes: / (panel), /api/status, /api/keys (POST set), /api/approvals,
+/api/briefing, /api/memory?q=, /api/chat (POST {text}).
+Binds localhost only.
+"""
+from __future__ import annotations
+
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .brief import build_briefing
+from .config import PROVIDER_NAMES, key_status, set_key
+from .keys_hub import test_keys
+
+PAGE = """<!doctype html><meta charset=utf-8><title>AURELIUS</title>
+<style>body{font-family:system-ui;background:#0b0e14;color:#dbe4f0;margin:2rem}
+input,button,textarea{background:#141b29;color:#dbe4f0;border:1px solid #26334d;border-radius:8px;padding:.5rem}
+button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;border-radius:8px}</style>
+<h1>AURELIUS — Boss panel</h1>
+<pre id=brief>loading…</pre>
+<h2>API Keys Hub</h2><div id=keys></div>
+<h2>Voice</h2>
+<div id=voice></div>
+<h2>Ask AURELIUS</h2>
+<input id=q size=70 placeholder="ask / command"> <button onclick=ask()>Send</button>
+<pre id=out></pre>
+<script>
+async function j(u,o){const r=await fetch(u,o);return r.json()}
+async function load(){
+  document.getElementById('brief').textContent=(await j('/api/briefing')).text;
+  const ks=(await j('/api/keys')).status;
+  document.getElementById('keys').innerHTML=Object.entries(ks).map(([k,v])=>
+    `<div>${k}: ${v} <input type=password id="k_${k}" placeholder="paste key"> <button onclick="setk('${k}')">Save</button></div>`).join('');
+}
+async function setk(k){await j('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:k,key:document.getElementById('k_'+k).value})});load()}
+async function loadvoice(){
+  const v=await j('/api/voice');
+  document.getElementById('voice').innerHTML=
+    `<select id=vsel>${v.profiles.map(p=>`<option ${p===v.current?'selected':''}>${p}</option>`).join('')}</select>
+     <button onclick="preview()">▶ Preview</button> <button onclick="setvoice()">Use this voice</button>
+     <span>${v.engines}</span>`;
+}
+async function preview(){
+  const p=document.getElementById('vsel').value;
+  const r=await j('/api/voice/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});
+  if(r.wav_b64){new Audio('data:audio/wav;base64,'+r.wav_b64).play()}
+}
+async function setvoice(){const p=document.getElementById('vsel').value;await j('/api/voice/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});loadvoice()}
+async function ask(){const q=document.getElementById('q').value;document.getElementById('out').textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});document.getElementById('out').textContent=r.reply}
+load();
+loadvoice();
+</script>"""
+
+
+def make_handler(brain):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):  # quiet
+            pass
+
+        def _send(self, body, code=200, ctype="application/json"):
+            data = body.encode() if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _json_body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                return json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                return {}
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            if u.path == "/":
+                return self._send(PAGE, ctype="text/html; charset=utf-8")
+            if u.path == "/api/status":
+                m = brain.memory
+                return self._send(json.dumps({
+                    "facts": m.fact_count(), "knowledge": m.knowledge_count(),
+                    "pending_approvals": len(m.pending_approvals()),
+                    "watchers": m.list_watchers()}))
+            if u.path == "/api/keys":
+                return self._send(json.dumps({"status": key_status(), "providers": list(PROVIDER_NAMES)}))
+            if u.path == "/api/approvals":
+                return self._send(json.dumps({"approvals": brain.memory.pending_approvals()}))
+            if u.path == "/api/briefing":
+                return self._send(json.dumps({"text": build_briefing(brain.memory)}))
+            if u.path == "/api/memory":
+                q = parse_qs(u.query).get("q", [""])[0]
+                return self._send(json.dumps({"facts": brain.memory.recall(q, limit=30)}))
+            if u.path == "/api/keys/test":
+                ok, report = test_keys()
+                return self._send(json.dumps({"ok": ok, "report": report}))
+            if u.path == "/api/voice":
+                from .voice import available_engines, current_profile, load_profiles
+                eng = available_engines()
+                return self._send(json.dumps({
+                    "profiles": list(load_profiles().keys()),
+                    "current": current_profile(),
+                    "engines": ", ".join(f"{k}={'ready' if v else 'off'}" for k, v in eng.items())}))
+            return self._send(json.dumps({"error": "not found"}), 404)
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            body = self._json_body()
+            if u.path == "/api/keys":
+                try:
+                    set_key(body.get("provider", ""), body.get("key", ""))
+                    return self._send(json.dumps({"status": key_status()}))
+                except ValueError as e:
+                    return self._send(json.dumps({"error": str(e)}), 400)
+            if u.path == "/api/chat":
+                text = str(body.get("text") or "")
+                return self._send(json.dumps({"reply": brain.handle(text)}))
+            if u.path == "/api/approve":
+                aid = int(body.get("id") or 0)
+                brain.memory.decide(aid, approve=True)
+                return self._send(json.dumps({"ok": True}))
+            if u.path == "/api/voice/set":
+                from .voice import set_default_profile
+                ok = set_default_profile(str(body.get("profile") or ""))
+                return self._send(json.dumps({"ok": ok}), 200 if ok else 400)
+            if u.path == "/api/voice/preview":
+                import base64
+                from pathlib import Path as _P
+
+                from .voice import SAMPLE_LINE, synthesize
+                res = synthesize(SAMPLE_LINE, str(body.get("profile") or "") or None)
+                if res.get("ok") and res.get("wav"):
+                    data = _P(res["wav"]).read_bytes()
+                    return self._send(json.dumps({
+                        "ok": True, "engine": res["engine"],
+                        "wav_b64": base64.b64encode(data).decode()}))
+                return self._send(json.dumps({"ok": False, "error": "no engine available"}), 503)
+            return self._send(json.dumps({"error": "not found"}), 404)
+
+    return Handler
+
+
+def serve(brain, host: str = "127.0.0.1", port: int = 8765) -> None:
+    server = ThreadingHTTPServer((host, port), make_handler(brain))
+    print(f"AURELIUS dashboard: http://{host}:{port}  (Ctrl+C to stop)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.shutdown()

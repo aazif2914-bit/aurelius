@@ -1,0 +1,9 @@
+{
+  "mode": "auto",
+  "default_model": "muse-ember-1.1-free",
+  "free_models": ["big-pickle", "muse-ember-1.1-free", "deepseek-v4.1-flash-free"],
+  "local_url": "http://127.0.0.1:4099",
+  "screen_sample_seconds": 20,
+  "watch_caps": {"youtube_per_run": 10, "instagram_per_run": 20},
+  "store": {"site_url": "", "consumer_key": "", "consumer_secret": ""}
+}

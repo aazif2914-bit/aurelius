@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to AURELIUS are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com).
+
+## [0.1.0] — 2026-12-11
+
+Initial public release. Original codebase written from scratch
+(see `PROVENANCE.md`).
+
+### Added
+- Personal-agent persona ("Boss") with persona-lock framing and leak detection
+- Provider transports: OpenCode desktop-app service, local `opencode serve`
+  free-model ladder, and direct APIs (OpenAI-compatible, Claude Messages
+  with real tool-calling, Gemini) with automatic fallback routing
+- Fillable API Keys Hub (status/test/set via CLI, dashboard, or `config/keys.json`)
+- Screen awareness: service-vision screenshots with OCR and direct-API
+  fallbacks; answers only from what is visible
+- Grounded answering: sourced memory (SQLite, every fact carries its
+  source), citation-or-abstain composition, numeric-claim verification
+- Automated learning: YouTube video/channel ingestion (captions → sourced
+  facts), Instagram post-link ingest, approval-gated whole-account watchers
+  with per-run caps, density-capped scheduler daemon
+- Automations with autonomy tiers: small reversible actions run
+  automatically; publishing, price changes, sends, payments and deletes
+  require approval (CLI + dashboard queues, full audit log)
+- Company mode: WooCommerce store pulse (orders/low-stock), profit
+  X-ray, competitor price watch, product scouting, grounded listing
+  drafts with approval-gated draft push, morning briefing
+- Voice collection: free engines (Edge neural, Piper offline, Windows SAPI,
+  espeak-ng) with original DSP warp v2 (deep commander tone, pitch-floored);
+  first-launch picker with played samples and auto-install, dashboard
+  preview/picker
+- One-line bootstrap (`run.ps1`/`run.sh`/`Aurelius.bat`): creates venv,
+  installs deps, probes OpenCode connectivity
+- Local dashboard (stdlib http.server): briefing, Keys Hub, approvals,
+  voice picker, chat
+- 38 unit tests; GitHub Actions CI (Python 3.11–3.13)

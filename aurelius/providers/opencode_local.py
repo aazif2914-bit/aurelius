@@ -1,0 +1,128 @@
+"""Local OpenCode transport: spawn/reuse `opencode serve`, free-model ladder.
+
+Original implementation: probes the configured localhost URL, starts the
+server if needed, creates a session, prompts, polls for the reply.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+from urllib.parse import urlparse
+
+import requests
+
+from ..persona import frame_for_service, is_persona_leak
+from .base import ProviderError, finish, is_free_limit_text
+
+TIMEOUT = 90
+
+
+def _port_of(url: str) -> int:
+    try:
+        return urlparse(url).port or 4099
+    except Exception:
+        return 4099
+
+
+def ensure_server(base_url: str) -> str:
+    base = (base_url or "http://127.0.0.1:4099").rstrip("/")
+    try:
+        r = requests.get(f"{base}/global/health", timeout=3)
+        if r.status_code < 400:
+            return base
+    except Exception:
+        pass
+    exe = shutil.which("opencode")
+    if not exe:
+        raise ProviderError("unavailable", "opencode CLI not on PATH and no server running")
+    subprocess.Popen(
+        [exe, "serve", "--hostname", "127.0.0.1", "--port", str(_port_of(base))],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(20):
+        time.sleep(0.75)
+        try:
+            r = requests.get(f"{base}/global/health", timeout=3)
+            if r.status_code < 400:
+                return base
+        except Exception:
+            continue
+    raise ProviderError("unavailable", f"local opencode serve did not come up on {base}")
+
+
+def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
+    headers = {"x-opencode-directory": "."}
+    r = requests.post(f"{base}/session",
+                      json={"model": {"providerID": "opencode", "id": model_id}},
+                      headers=headers, timeout=25)
+    if r.status_code >= 400:
+        # Older/newer API variant: /api/session
+        r = requests.post(f"{base}/api/session",
+                          json={"model": {"providerID": "opencode", "id": model_id}},
+                          headers=headers, timeout=25)
+    r.raise_for_status()
+    sid = ((r.json() or {}).get("data") or r.json() or {}).get("id")
+    if not sid:
+        raise ProviderError("bad_reply", "local session: no id")
+    prefix = "/api" if "/api/session" in (r.url or "") else ""
+    try:
+        pr = requests.post(f"{base}{prefix}/session/{sid}/message",
+                           json={"parts": [{"type": "text", "text": framed}]},
+                           headers=headers, timeout=25)
+        if pr.status_code >= 400:
+            pr = requests.post(f"{base}{prefix}/session/{sid}/prompt",
+                               json={"text": framed}, headers=headers, timeout=25)
+        pr.raise_for_status()
+        text = ""
+        while time.time() < deadline:
+            time.sleep(1.5)
+            got = requests.get(f"{base}{prefix}/session/{sid}/message",
+                               headers=headers, timeout=20)
+            if got.status_code >= 400:
+                break
+            payload_json = got.json()
+            if isinstance(payload_json, dict):
+                items = payload_json.get("data") or payload_json.get("messages") or []
+            elif isinstance(payload_json, list):
+                items = payload_json
+            else:
+                items = []
+            for m in items if isinstance(items, list) else []:
+                info = m.get("info") or m
+                if info.get("role") == "assistant":
+                    for part in (info.get("parts") or m.get("content") or []):
+                        if isinstance(part, dict) and part.get("type") == "text" and part.get("text"):
+                            text = part["text"]
+            if text:
+                break
+        return text
+    finally:
+        try:
+            requests.delete(f"{base}{prefix}/session/{sid}", headers=headers, timeout=10)
+        except Exception:
+            pass
+
+
+def call_local(prompt: str, system: str | None, models: list[str],
+               base_url: str, tools=None) -> dict:
+    base = ensure_server(base_url)
+    framed = frame_for_service(system, prompt)
+    last_err = ""
+    tried = 0
+    for model_id in models:
+        tried += 1
+        try:
+            text = _prompt_once(base, model_id, framed, time.time() + TIMEOUT)
+        except Exception as e:  # noqa: BLE001
+            last_err = str(e)
+            if is_free_limit_text(last_err):
+                continue
+            continue
+        if text and not tools and is_persona_leak(text):
+            last_err = f"persona leak on {model_id}: {text[:120]}"
+            continue
+        if text:
+            return finish(text, model_id, "local-serve")
+        last_err = f"{model_id} returned empty"
+    kind = "free_limit" if is_free_limit_text(last_err) and tried >= 3 else "unavailable"
+    raise ProviderError(kind, f"local ladder exhausted after {tried}: {last_err}")

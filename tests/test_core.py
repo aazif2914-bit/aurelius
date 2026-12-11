@@ -1,0 +1,213 @@
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aurelius import grounding
+from aurelius.config import mask
+from aurelius.ecommerce import make_listing, profit
+from aurelius.learning import (instagram_handle, instagram_post_id,
+                               youtube_channel_ref, youtube_video_id)
+from aurelius.memory import Memory
+from aurelius.persona import frame_for_service, is_persona_leak
+
+
+class TestMemory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.m = Memory(Path(self.tmp.name) / "t.db")
+
+    def tearDown(self):
+        self.m.close()
+        self.tmp.cleanup()
+
+    def test_remember_dedupes_and_keeps_source(self):
+        a = self.m.remember("Supplier is Acme GmbH", source="https://x.test/v")
+        b = self.m.remember("Supplier is Acme GmbH", source="https://x.test/v")
+        self.assertGreater(a, 0)
+        self.assertEqual(b, -1)
+        rows = self.m.recall("Acme")
+        self.assertEqual(rows[0]["source"], "https://x.test/v")
+
+    def test_knowledge_dedupe(self):
+        self.assertTrue(self.m.add_knowledge("youtube", "abc", "u", "t", "b"))
+        self.assertFalse(self.m.add_knowledge("youtube", "abc", "u", "t", "b"))
+        self.assertTrue(self.m.knowledge_seen("youtube", "abc"))
+
+    def test_approvals_small_auto_important_gated(self):
+        ran, aid = self.m.request_action("price_check", "check rival")
+        self.assertTrue(ran)
+        self.assertEqual(aid, 0)
+        ran, aid = self.m.request_action("publish_product", "push listing")
+        self.assertFalse(ran)
+        self.assertGreater(aid, 0)
+        self.assertEqual(len(self.m.pending_approvals()), 1)
+        self.assertTrue(self.m.decide(aid, approve=True))
+        self.assertEqual(len(self.m.pending_approvals()), 0)
+
+    def test_cross_thread_use(self):
+        import threading
+        self.m.remember("thread probe fact", source="test")
+        out = {}
+        t = threading.Thread(target=lambda: out.update(n=self.m.fact_count()))
+        t.start(); t.join()
+        self.assertEqual(out["n"], 1)
+
+    def test_watcher_approval_flow(self):
+        wid = self.m.add_watcher("youtube", "https://youtube.com/@x", approved=False)
+        self.assertEqual(self.m.list_watchers(due_only=True), [])
+        self.assertTrue(self.m.approve_watcher(wid))
+        w = self.m.list_watchers()[0]
+        self.assertEqual(w["approved"], 1)
+
+
+class TestGrounding(unittest.TestCase):
+    def test_verify_numbers_against_sources(self):
+        ok, _ = grounding.verify("Price is 1299 with 12% margin",
+                                 "price 1,299 margin 12")
+        self.assertTrue(ok)
+        ok, problems = grounding.verify("Revenue was 999999", "price 1299")
+        self.assertFalse(ok)
+        self.assertTrue(problems)
+
+    def test_compose_abstains_without_sources_for_facts(self):
+        out = grounding.compose_grounded_reply("The capital is Paris with 2 million people.", [])
+        self.assertEqual(out, grounding.ABSTAIN)
+
+    def test_compose_allows_greeting_without_sources(self):
+        out = grounding.compose_grounded_reply("Standing by, Boss. What's our next move?", [])
+        self.assertIn("Standing by", out)
+
+    def test_compose_rejects_persona_leak(self):
+        out = grounding.compose_grounded_reply("I'm Muse Ember, running in OpenCode.", [])
+        self.assertEqual(out, grounding.ABSTAIN)
+
+
+class TestPersonaAndKeys(unittest.TestCase):
+    def test_leak_detection(self):
+        self.assertTrue(is_persona_leak("Hi. I'm OpenCode (Muse). How can I help"))
+        self.assertFalse(is_persona_leak("At your service, Boss."))
+
+    def test_frame_for_service(self):
+        framed = frame_for_service("You are AURELIUS. Address Boss.", "hi")
+        self.assertIn("Boss: hi", framed)
+        self.assertIn("AURELIUS", framed)
+        plain = frame_for_service("Summarize this CSV.", "data")
+        self.assertNotIn("Boss:", plain)
+
+    def test_mask(self):
+        self.assertEqual(mask(""), "— missing")
+        self.assertEqual(mask("abcdef1234"), "•••1234")
+
+
+class TestCommerce(unittest.TestCase):
+    def test_profit(self):
+        r = profit(40, 99, 12, 5)
+        self.assertEqual(r["margin"], 42.0)
+        self.assertEqual(r["breakeven_price"], 57.0)
+        self.assertGreater(r["margin_pct"], 40)
+
+    def test_listing_is_draft_and_grounded(self):
+        d = make_listing("Widget", ["Widget fits M4 bolts"], 19.99)
+        self.assertEqual(d["status"], "draft")
+        self.assertIn("M4 bolts", d["description"])
+
+
+class TestLearningParsers(unittest.TestCase):
+    def test_youtube(self):
+        self.assertEqual(youtube_video_id("https://youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ")
+        self.assertEqual(youtube_video_id("https://youtu.be/dQw4w9WgXcQ?t=9"), "dQw4w9WgXcQ")
+        self.assertEqual(youtube_channel_ref("https://youtube.com/@AcmeCo"), "@AcmeCo")
+        self.assertEqual(youtube_channel_ref("https://youtube.com/channel/UCabc123"), "channel/UCabc123")
+
+    def test_instagram(self):
+        self.assertEqual(instagram_post_id("https://instagram.com/reel/CxYz123/"), "CxYz123")
+        self.assertEqual(instagram_handle("https://instagram.com/acme.co/"), "acme.co")
+        self.assertEqual(instagram_handle("@acme"), "acme")
+
+
+class TestBrainCommands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        from aurelius.brain import Brain
+        self.brain = Brain(Memory(Path(self.tmp.name) / "b.db"))
+
+    def tearDown(self):
+        self.brain.memory.close()
+        self.tmp.cleanup()
+
+    def test_remember_and_recall_command(self):
+        out = self.brain.handle("remember: supplier is Acme GmbH")
+        self.assertIn("Stored", out)
+        out = self.brain.handle("memory about Acme")
+        self.assertIn("Acme GmbH", out)
+
+    def test_profit_command(self):
+        out = self.brain.handle("profit 40 99 12")
+        self.assertIn("margin", out.lower())
+
+    def test_draft_listing_needs_approval(self):
+        self.brain.handle("remember: widget fits M4 bolts")
+        out = self.brain.handle("draft listing Widget | 19.99")
+        self.assertIn("Approval", out)
+        self.assertEqual(len(self.brain.memory.pending_approvals()), 1)
+
+    def test_watch_queue_is_gated(self):
+        out = self.brain.handle("watch youtube https://youtube.com/@acme")
+        self.assertIn("Approval", out)
+        ws = self.brain.memory.list_watchers()
+        self.assertEqual(ws[0]["approved"], 0)
+
+
+class TestServiceDiscovery(unittest.TestCase):
+    def test_find_desktop_cli_glob(self):
+        import sys
+        from aurelius.providers import opencode_service as svc
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        exe = "opencode-cli.exe" if sys.platform == "win32" else "opencode-cli"
+        d = Path(tmp.name) / "ai.opencode.desktop" / "cli" / "9.9-x64"
+        d.mkdir(parents=True)
+        (d / exe).write_text("")
+        with mock.patch.dict("os.environ", {"APPDATA": tmp.name}):
+            found = svc.find_desktop_cli()
+        self.assertTrue(found.endswith(exe), found)
+
+    def test_discover_service_url_shapes(self):
+        from aurelius.providers import opencode_service as svc
+        payloads = [
+            '{"urls": ["http://127.0.0.1:28894"]}',
+            '{"data": {"url": "http://127.0.0.1:1111"}}',
+            '{"url": "http://127.0.0.1:2222"}',
+        ]
+        for payload in payloads:
+            done = subprocess.CompletedProcess([], 0, stdout=payload, stderr="")
+            with mock.patch.object(svc, "find_desktop_cli", return_value="x"), \
+                 mock.patch.object(svc.subprocess, "run", return_value=done):
+                self.assertTrue(svc.discover_service_url().startswith("http"))
+
+
+class TestRouterFallback(unittest.TestCase):
+    def test_router_falls_through_to_direct(self):
+        from aurelius.providers.router import call_brain
+        with mock.patch("aurelius.providers.router.call_service",
+                        side_effect=Exception("service down")), \
+             mock.patch("aurelius.providers.router.call_local",
+                        side_effect=Exception("local down")), \
+             mock.patch("aurelius.providers.router.call_direct") as direct, \
+             mock.patch("aurelius.providers.router.resolve_key", return_value=""):
+            # no keys filled: direct skipped, clean unavailable error
+            with self.assertRaises(Exception):
+                call_brain("hi")
+            # now with a gemini key present, direct should be tried
+            direct.return_value = {"content": "Standing by, Boss.", "model": "g",
+                                   "via": "direct-gemini", "tool_calls": []}
+            with mock.patch("aurelius.providers.router.resolve_key",
+                            side_effect=lambda p: "k" if p == "gemini" else ""):
+                res = call_brain("hi")
+            self.assertEqual(res["via"], "direct-gemini")
+
+
+if __name__ == "__main__":
+    unittest.main()

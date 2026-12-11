@@ -1,0 +1,110 @@
+"""Settings + fillable API-key resolution.
+
+Keys live in config/keys.json (git-ignored) or environment variables.
+Resolution order: keys.json -> config.json -> environment -> "".
+Status views always mask values.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = ROOT / "config"
+DATA_DIR = ROOT / "data"
+
+KEY_PROVIDERS = (
+    # hub name, env vars (first hit wins)
+    ("gemini", ("GEMINI_API_KEY", "GOOGLE_API_KEY")),
+    ("openai", ("OPENAI_API_KEY",)),
+    ("claude", ("ANTHROPIC_API_KEY",)),
+    ("groq", ("GROQ_API_KEY",)),
+    ("deepseek", ("DEEPSEEK_API_KEY",)),
+    ("openrouter", ("OPENROUTER_API_KEY",)),
+    ("nvidia", ("NVIDIA_API_KEY", "NVAPI_KEY")),
+    ("opencode", ("OPENCODE_API_KEY",)),
+    ("custom", ("CUSTOM_API_KEY",)),
+)
+PROVIDER_NAMES = tuple(n for n, _ in KEY_PROVIDERS)
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_settings() -> dict:
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    example = _read_json(CONFIG_DIR / "config.example.json")
+    merged = {**example, **cfg}
+    merged.setdefault("mode", "auto")
+    merged.setdefault("default_model", "muse-ember-1.1-free")
+    merged.setdefault(
+        "free_models",
+        ["big-pickle", "muse-ember-1.1-free", "deepseek-v4.1-flash-free"],
+    )
+    merged.setdefault("local_url", "http://127.0.0.1:4099")
+    merged.setdefault("watch_caps", {"youtube_per_run": 10, "instagram_per_run": 20})
+    merged.setdefault("store", {})
+    return merged
+
+
+def _keys_file() -> dict:
+    return _read_json(CONFIG_DIR / "keys.json")
+
+
+def resolve_key(provider: str) -> str:
+    """Hub file -> config store/provider block -> env var -> ''."""
+    p = provider.lower().strip()
+    keys = _keys_file()
+    if keys.get(p):
+        return str(keys[p]).strip()
+    cfg = load_settings()
+    store = cfg.get("store") or {}
+    if p == "woocommerce":
+        return (store.get("consumer_key") or "") + ":" + (store.get("consumer_secret") or "")
+    for name, envs in KEY_PROVIDERS:
+        if name == p:
+            for e in envs:
+                if os.environ.get(e):
+                    return os.environ[e].strip()
+    return ""
+
+
+def set_key(provider: str, value: str) -> None:
+    p = provider.lower().strip()
+    if p not in PROVIDER_NAMES:
+        raise ValueError(f"unknown provider {provider!r}; known: {', '.join(PROVIDER_NAMES)}")
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    keys = _keys_file()
+    if value:
+        keys[p] = value.strip()
+    else:
+        keys.pop(p, None)
+    (CONFIG_DIR / "keys.json").write_text(
+        json.dumps(keys, indent=2), encoding="utf-8")
+
+
+def mask(value: str) -> str:
+    v = (value or "").strip()
+    if not v:
+        return "— missing"
+    return "•••" + v[-4:] if len(v) > 4 else "•••"
+
+
+def key_status() -> dict:
+    return {name: mask(resolve_key(name)) for name in PROVIDER_NAMES}
+
+
+def custom_endpoint() -> dict:
+    cfg = load_settings()
+    block = cfg.get("custom") or {}
+    keys = _keys_file()
+    return {
+        "base_url": keys.get("custom_base_url") or block.get("base_url") or "",
+        "model": keys.get("custom_model") or block.get("model") or "",
+        "api_key": resolve_key("custom"),
+    }

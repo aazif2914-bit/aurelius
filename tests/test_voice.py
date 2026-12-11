@@ -1,0 +1,138 @@
+"""Voice tests: DSP warp math, profiles, brain voice commands (speak mocked)."""
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aurelius import voice
+
+
+def _sine(freq=220.0, sr=22050, secs=0.6):
+    return [0.5 * math.sin(2 * math.pi * freq * i / sr) for i in range(int(sr * secs))]
+
+
+class TestWarp(unittest.TestCase):
+    def test_pitch_down_lengthens_and_lowers(self):
+        sr = 22050
+        x = _sine(220, sr)
+        y = voice.warp_samples(x, sr, pitch=0.5, intensity=0.0)  # floored to 0.75
+        self.assertGreater(len(y), int(len(x) * 1.25))
+        self.assertAlmostEqual(voice.estimate_pitch_hz(y, sr), 165, delta=25)
+
+    def test_intensity_zero_is_dry_pitch_shift_only(self):
+        sr = 22050
+        x = _sine(220, sr)
+        y = voice.warp_samples(x, sr, pitch=1.0, intensity=0.0)
+        self.assertEqual(len(y), len(x))
+        self.assertAlmostEqual(voice.estimate_pitch_hz(y, sr), 220, delta=25)
+
+    def test_wet_warp_normalizes_and_stays_finite(self):
+        sr = 22050
+        y = voice.warp_samples(_sine(180, sr), sr, pitch=0.85, intensity=0.8)
+        self.assertTrue(all(math.isfinite(v) for v in y))
+        self.assertLessEqual(max(abs(v) for v in y), 0.9)
+
+    def test_wav_roundtrip(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            p = Path(td) / "a.wav"
+            voice.write_wav_mono(p, _sine(200), 22050)
+            samples, sr = voice.read_wav_mono(p)
+            self.assertEqual(sr, 22050)
+            self.assertGreater(len(samples), 10000)
+
+
+class TestProfiles(unittest.TestCase):
+    def test_builtin_profiles_exist(self):
+        profs = voice.load_profiles()
+        for name in ("aurelius_prime", "aurelius_cold", "aurelius_brief", "aurelius_natural"):
+            self.assertIn(name, profs)
+        self.assertLess(profs["aurelius_cold"]["pitch"], profs["aurelius_prime"]["pitch"])
+
+    def test_unknown_profile_falls_back(self):
+        name, prof = voice.get_profile("does_not_exist")
+        self.assertEqual(name, "aurelius_villain")
+        self.assertIn("pitch", prof)
+
+    def test_villain_profile_defaults(self):
+        self.assertEqual(voice.DEFAULT_PROFILE, "aurelius_villain")
+        _, p = voice.get_profile("aurelius_villain")
+        self.assertEqual(p["engine"], "edge")
+        self.assertLessEqual(p["pitch"], 0.80)
+        self.assertGreaterEqual(p["pitch"], voice.PITCH_FLOOR)
+
+    def test_engine_preference_order(self):
+        order = [name for name, _ in voice._ordered_engines({"engine": "piper"})]
+        self.assertEqual(order[0], "piper")
+        order2 = [name for name, _ in voice._ordered_engines({"engine": "sapi"})]
+        self.assertEqual(order2[0], "windows-sapi")
+
+    def test_pitch_floor_clamp(self):
+        sr = 22050
+        x = _sine(220, sr, 0.4)
+        y = voice.warp_samples(x, sr, pitch=0.4, intensity=0.0)  # below floor
+        # floored at 0.75 -> length ~1.33x, NOT 2.5x
+        self.assertLess(len(y), int(len(x) * 1.6))
+
+
+class TestBrainVoiceCommands(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        from aurelius.brain import Brain
+        from aurelius.memory import Memory
+        self.brain = Brain(Memory(Path(self.tmp.name) / "v.db"))
+
+    def tearDown(self):
+        self.brain.memory.close()
+        self.tmp.cleanup()
+
+    def test_voice_on_off_list(self):
+        self.assertIn("Voice on", self.brain.handle("voice on"))
+        self.assertTrue(self.brain.voice_on)
+        out = self.brain.handle("voice list")
+        self.assertIn("aurelius_prime", out)
+        self.assertIn("Voice off", self.brain.handle("voice off"))
+
+    def test_voice_say_uses_engine(self):
+        fake = {"ok": True, "engine": "windows-sapi", "profile": "aurelius_prime",
+                "wav": "x.wav", "seconds": 1.0}
+        with mock.patch("aurelius.voice.speak", return_value=fake) as sp:
+            out = self.brain.handle("voice say All systems green, Boss.")
+        self.assertIn("Spoken", out)
+        sp.assert_called_once()
+
+    def test_voice_set_unknown(self):
+        out = self.brain.handle("voice set nope_profile")
+        self.assertIn("Unknown profile", out)
+
+
+class TestVoiceSetup(unittest.TestCase):
+    def test_picker_chooses_and_saves(self):
+        from aurelius import voice_setup
+        chosen = voice_setup.CANDIDATES[2]  # sapi = instant, no install needed
+        with mock.patch.object(voice_setup, "install_candidate", return_value=True), \
+             mock.patch.object(voice_setup, "_preview", return_value={"ok": True}), \
+             mock.patch.object(voice_setup, "set_default_profile", return_value=True) as save:
+            inputs = iter(["3"])
+            result = voice_setup.run_setup(input_fn=lambda prompt="": next(inputs),
+                                             out=lambda *a: None)
+        self.assertEqual(result, "aurelius_villain_sapi")
+        save.assert_called_once_with("aurelius_villain_sapi")
+
+    def test_picker_default_is_villain(self):
+        from aurelius import voice_setup
+        with mock.patch.object(voice_setup, "install_candidate", return_value=True), \
+             mock.patch.object(voice_setup, "_preview", return_value={"ok": True}), \
+             mock.patch.object(voice_setup, "set_default_profile", return_value=True):
+            inputs = iter([""])
+            result = voice_setup.run_setup(input_fn=lambda prompt="": next(inputs),
+                                             out=lambda *a: None, preview=False)
+        self.assertEqual(result, "aurelius_villain")
+
+    def test_piper_model_url_is_upstream(self):
+        from aurelius import voice_setup
+        self.assertIn("huggingface.co/rhasspy/piper-voices", voice_setup.PIPER_ONNX_URL)
+
+
+if __name__ == "__main__":
+    unittest.main()

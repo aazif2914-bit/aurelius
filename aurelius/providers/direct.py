@@ -1,0 +1,148 @@
+"""Direct API transports for filled keys, incl. proper Claude tool-calling.
+
+OpenAI-compatible chat completions (OpenAI/Groq/DeepSeek/OpenRouter/
+NVIDIA/OpenCode Console/custom), Anthropic Messages (with tools in/out),
+and Google Gemini generateContent (text + vision).
+"""
+from __future__ import annotations
+
+import requests
+
+from ..config import custom_endpoint, resolve_key
+from .base import ProviderError, finish
+
+OPENAI_COMPAT = {
+    "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
+    "groq": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+    "deepseek": ("https://api.deepseek.com/v1", "deepseek-chat"),
+    "openrouter": ("https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
+    "nvidia": ("https://integrate.api.nvidia.com/v1", "meta/llama-3.1-8b-instruct"),
+    "opencode": ("https://opencode.ai/zen/v1", "big-pickle"),
+}
+GEMINI_DEFAULT = "gemini-2.0-flash"
+CLAUDE_DEFAULT = "claude-sonnet-4-5"
+
+
+def _openai_compat(provider: str, prompt: str, system: str | None,
+                   tools=None, image_b64: str | None = None) -> dict:
+    key = resolve_key(provider)
+    if not key:
+        raise ProviderError("auth", f"no key filled for {provider} (Keys Hub)")
+    if provider == "custom":
+        ep = custom_endpoint()
+        base, model = (ep["base_url"] or "").rstrip("/"), ep["model"]
+        if not base or not model:
+            raise ProviderError("auth", "custom endpoint base_url/model not configured")
+    else:
+        base, model = OPENAI_COMPAT[provider]
+    messages = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    content: object = prompt
+    if image_b64:
+        content = [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {
+                "url": f"data:image/png;base64,{image_b64}"}},
+        ]
+    messages.append({"role": "user", "content": content})
+    payload: dict = {"model": model, "messages": messages}
+    if tools:
+        payload["tools"] = [
+            {"type": "function", "function": {
+                "name": t["name"], "description": t.get("description", ""),
+                "parameters": t.get("parameters") or {"type": "object", "properties": {}}}}
+            for t in tools
+        ]
+    r = requests.post(f"{base}/chat/completions",
+                      headers={"Authorization": f"Bearer {key}"},
+                      json=payload, timeout=90)
+    if r.status_code >= 400:
+        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
+                            f"{provider} HTTP {r.status_code}: {r.text[:300]}")
+    msg = ((r.json() or {}).get("choices") or [{}])[0].get("message") or {}
+    tool_calls = []
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        tool_calls.append({"id": tc.get("id", ""), "name": fn.get("name", ""),
+                           "arguments": fn.get("arguments") or {}})
+    return {"content": (msg.get("content") or "").strip(), "model": model,
+            "via": f"direct-{provider}", "tool_calls": tool_calls}
+
+
+def _claude(prompt: str, system: str | None, tools=None,
+            image_b64: str | None = None) -> dict:
+    key = resolve_key("claude")
+    if not key:
+        raise ProviderError("auth", "no key filled for claude (Keys Hub)")
+    model = CLAUDE_DEFAULT
+    content: object = prompt
+    if image_b64:
+        content = [
+            {"type": "text", "text": prompt},
+            {"type": "image", "source": {"type": "base64",
+             "media_type": "image/png", "data": image_b64}},
+        ]
+    payload: dict = {"model": model, "max_tokens": 1024,
+                     "messages": [{"role": "user", "content": content}]}
+    if system:
+        payload["system"] = system
+    if tools:
+        payload["tools"] = [
+            {"name": t["name"], "description": t.get("description", ""),
+             "input_schema": t.get("parameters") or {"type": "object", "properties": {}}}
+            for t in tools
+        ]
+    r = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": key, "anthropic-version": "2023-06-01",
+                 "content-type": "application/json"},
+        json=payload, timeout=90)
+    if r.status_code >= 400:
+        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
+                            f"claude HTTP {r.status_code}: {r.text[:300]}")
+    blocks = (r.json() or {}).get("content") or []
+    text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+    tool_calls = [
+        {"id": b.get("id", ""), "name": b.get("name", ""), "arguments": b.get("input") or {}}
+        for b in blocks if b.get("type") == "tool_use"
+    ]
+    return {"content": text.strip(), "model": model,
+            "via": "direct-claude", "tool_calls": tool_calls}
+
+
+def _gemini(prompt: str, system: str | None,
+            image_b64: str | None = None) -> dict:
+    key = resolve_key("gemini")
+    if not key:
+        raise ProviderError("auth", "no key filled for gemini (Keys Hub)")
+    model = GEMINI_DEFAULT
+    parts: list[dict] = [{"text": prompt}]
+    if image_b64:
+        parts.append({"inline_data": {"mime_type": "image/png", "data": image_b64}})
+    payload: dict = {"contents": [{"parts": parts}]}
+    if system:
+        payload["systemInstruction"] = {"parts": [{"text": system}]}
+    r = requests.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        params={"key": key}, json=payload, timeout=90)
+    if r.status_code >= 400:
+        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
+                            f"gemini HTTP {r.status_code}: {r.text[:300]}")
+    try:
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    except Exception:
+        text = ""
+    return finish(text, model, "direct-gemini")
+
+
+def call_direct(provider: str, prompt: str, system: str | None,
+                tools=None, image_b64: str | None = None) -> dict:
+    p = (provider or "").lower().strip()
+    if p == "claude":
+        return _claude(prompt, system, tools=tools, image_b64=image_b64)
+    if p == "gemini":
+        return _gemini(prompt, system, image_b64=image_b64)
+    if p in OPENAI_COMPAT or p == "custom":
+        return _openai_compat(p, prompt, system, tools=tools, image_b64=image_b64)
+    raise ProviderError("auth", f"unknown direct provider {provider!r}")

@@ -1,0 +1,7 @@
+# Optional capabilities — AURELIUS runs fine without these, features degrade gracefully.
+youtube-transcript-api>=1.0   # YouTube caption ingestion
+yt-dlp>=2024.0                # channel/video listing + auto-subtitles fallback
+pytesseract>=0.3              # local OCR for screen awareness (needs Tesseract binary)
+edge-tts>=7.0                 # free Microsoft neural voices online (best sound)
+miniaudio>=1.6                # tiny mp3 decoder for Edge audio (replaces 100MB ffmpeg)
+piper-tts>=1.2                # offline neural TTS (voice model downloads at voice setup)

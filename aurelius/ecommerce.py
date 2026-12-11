@@ -1,0 +1,107 @@
+"""Company mode: WooCommerce (read-first), profit math, competitor
+watch, product scouting, grounded listing drafts. Writes to a store are
+approval-gated and drafts-only by default.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import requests
+
+from .config import load_settings
+
+HEADERS = {"User-Agent": "Mozilla/5.0 (AURELIUS company mode)"}
+
+
+def profit(cost: float, price: float, fees: float = 0.0, shipping: float = 0.0) -> dict:
+    margin = price - cost - fees - shipping
+    pct = (margin / price * 100) if price else 0.0
+    markup = (margin / cost * 100) if cost else 0.0
+    breakeven = cost + fees + shipping
+    return {"cost": cost, "price": price, "fees": fees, "shipping": shipping,
+            "margin": round(margin, 2), "margin_pct": round(pct, 1),
+            "markup_pct": round(markup, 1), "breakeven_price": round(breakeven, 2)}
+
+
+def _store_cfg() -> dict:
+    cfg = load_settings()
+    store = dict(cfg.get("store") or {})
+    return store
+
+
+def woo_request(path: str, method: str = "GET", payload: dict | None = None) -> dict:
+    store = _store_cfg()
+    site = (store.get("site_url") or "").rstrip("/")
+    ck, cs = store.get("consumer_key") or "", store.get("consumer_secret") or ""
+    if not site or not ck or not cs:
+        raise RuntimeError("WooCommerce not configured: set store.site_url/consumer_key/"
+                           "consumer_secret in config/config.json")
+    url = f"{site}/wp-json/wc/v3/{path.lstrip('/')}"
+    r = requests.request(method, url, auth=(ck, cs), json=payload, timeout=30)
+    if r.status_code >= 400:
+        raise RuntimeError(f"WooCommerce HTTP {r.status_code}: {r.text[:300]}")
+    return r.json()
+
+
+def store_status() -> dict:
+    orders = woo_request("orders?per_page=10&status=processing")
+    low = woo_request("products?per_page=20&stock_status=lowstock")
+    return {"open_orders": len(orders) if isinstance(orders, list) else 0,
+            "low_stock": len(low) if isinstance(low, list) else 0,
+            "orders": orders if isinstance(orders, list) else [],
+            "low_stock_items": low if isinstance(low, list) else []}
+
+
+def competitor_price(url: str) -> dict:
+    """Extract a visible price from a competitor product page (JSON-LD or meta)."""
+    r = requests.get(url, headers=HEADERS, timeout=25)
+    html = r.text or ""
+    price = None
+    m = re.search(r'"price"\s*:\s*"?([\d,]+\.\d{2})"?', html)
+    if m:
+        price = float(m.group(1).replace(",", ""))
+    if price is None:
+        m = re.search(r'property="product:price:amount" content="([\d.]+)"', html)
+        price = float(m.group(1)) if m else None
+    t = re.search(r'<meta property="og:title" content="(.*?)"', html, re.S)
+    title = t.group(1)[:200] if t else ""
+    if price is None:
+        raise RuntimeError("no machine-readable price found on that page")
+    return {"url": url, "title": title, "price": price}
+
+
+def scout(query: str, limit: int = 8) -> list[dict]:
+    """Lightweight web scouting via DuckDuckGo HTML (no key needed)."""
+    r = requests.get("https://html.duckduckgo.com/html/",
+                     params={"q": query}, headers=HEADERS, timeout=25)
+    html = r.text or ""
+    results = []
+    for m in re.finditer(r'class="result__a" href="([^"]+)">(.*?)</a>', html, re.S):
+        href = re.sub(r".*uddg=([^&]+).*", r"\1", m.group(1))
+        from urllib.parse import unquote
+        title = re.sub(r"<[^>]+>", "", m.group(2)).strip()
+        results.append({"title": title, "url": unquote(href)})
+        if len(results) >= limit:
+            break
+    return results
+
+
+def make_listing(title: str, facts: list[str], price: float | None = None) -> dict:
+    """Grounded listing draft: only claims present in `facts` are used."""
+    body_facts = [f.strip() for f in facts if f and f.strip()]
+    desc = " ".join(body_facts) or f"{title} — details coming from Boss."
+    payload = {"name": title, "type": "simple", "status": "draft",
+               "description": desc}
+    if price is not None:
+        payload["regular_price"] = f"{price:.2f}"
+    return payload
+
+
+def push_draft_listing(payload: dict) -> dict:
+    """Create a DRAFT product. Caller must have an approved approval."""
+    return woo_request("products", method="POST", payload=payload)
+
+
+def payload_json(d: dict) -> str:
+    return json.dumps(d)
