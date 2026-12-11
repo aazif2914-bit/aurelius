@@ -19,7 +19,15 @@ def run_watcher(memory, watcher: dict) -> dict:
         res = learn_youtube_channel(memory, target, cap=cap)
     elif watcher["platform"] == "instagram":
         cap = min(watcher.get("cap_per_run") or 20, caps.get("instagram_per_run", 20))
-        res = watch_instagram_account(memory, target, cap=cap)
+        # Logged-in browser profile first (sees what the public web cannot);
+        # falls back to the public-page watcher when no session exists.
+        from .browser_profile import has_session, scrape_account
+        if has_session():
+            res = scrape_account(memory, target, cap=cap)
+            if not res.get("ok"):
+                res = watch_instagram_account(memory, target, cap=cap)
+        else:
+            res = watch_instagram_account(memory, target, cap=cap)
     else:
         res = {"skipped": watcher["platform"]}
     memory.touch_watcher(watcher["id"])

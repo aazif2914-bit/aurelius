@@ -39,8 +39,10 @@ company mode, autostart, troubleshooting).
 - **Memory that grows** — facts and knowledge items in local SQLite, each
   tagged with its source URL/file and timestamp.
 - **Learns by watching accounts** — YouTube channels/playlists are ingested
-  automatically (transcripts → sourced facts). Instagram accounts you
-  approve are watched within strict caps from your own browser profile.
+  automatically (transcripts → sourced facts). Instagram: drop-in post
+  links, a user-logged-in browser profile for whole-account watching, and
+  the official Meta API for your own business account — all approval-gated
+  and capped. See `docs/USAGE.md` §6.
 - **Automations + approvals** — schedulers, watchers and routines run on
   their own for small reversible decisions; anything important (publish,
   price change, send, pay, delete) waits in an approvals queue for your tap.

@@ -24,6 +24,7 @@ KEY_PROVIDERS = (
     ("openrouter", ("OPENROUTER_API_KEY",)),
     ("nvidia", ("NVIDIA_API_KEY", "NVAPI_KEY")),
     ("opencode", ("OPENCODE_API_KEY",)),
+    ("meta", ("META_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN")),
     ("custom", ("CUSTOM_API_KEY",)),
 )
 PROVIDER_NAMES = tuple(n for n, _ in KEY_PROVIDERS)

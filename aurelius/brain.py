@@ -32,6 +32,11 @@ HELP = """Commands:
   learn <youtube-url>      ingest one video
   learn channel <url>      ingest a whole YouTube channel (capped)
   ingest <instagram-url>   ingest one IG post/reel link
+  instagram login          open browser, YOU log in (watch accounts)
+  instagram status         browser-session + Meta-API connection status
+  instagram connect        guided steps to connect YOUR business IG (Meta API)
+  instagram media          list your connected account's recent media
+  instagram post <url> | <caption>  queue a post to YOUR IG (approval-gated)
   watch youtube <url>      queue whole-channel watcher (approval-gated)
   watch instagram <handle> queue whole-account watcher (approval-gated)
   watchers                 list watchers
@@ -250,6 +255,61 @@ class Brain:
                 except ValueError as e:
                     return str(e)
             return "Usage: keys set <provider> <key>"
+        if low == "instagram login":
+            from .browser_profile import open_login
+            ok = open_login()
+            return ("Instagram browser session saved, Boss. Approved watchers "
+                    "will now learn from accounts you follow."
+                    if ok else "No Instagram session yet, Boss — see the message above "
+                                "(needs an interactive console + pip install playwright).")
+        if low == "instagram status":
+            from .browser_profile import has_session
+            from .meta_api import status as meta_status
+            ms = meta_status()
+            lines = [f"Browser profile: {'logged in' if has_session() else 'not logged in'} "
+                     "(watching other accounts)"]
+            if ms["configured"]:
+                lines.append(f"Meta API (your account): connected, IG id {ms['ig_user_id']}")
+            else:
+                lines.append(f"Meta API (your account): not configured "
+                             f"(token {'filled' if ms['has_token'] else 'missing'}, "
+                             f"ig_user_id {ms['ig_user_id']}) — `instagram connect` for steps")
+            return "\n".join(lines)
+        if low == "instagram connect":
+            from .meta_api import CONNECT_STEPS
+            return CONNECT_STEPS
+        if low == "instagram media":
+            from .meta_api import configured as meta_configured
+            from .meta_api import list_media
+            if not meta_configured():
+                return ("Your Instagram business account isn't connected yet, Boss. "
+                        "`instagram connect` lists the steps (token + ig_user_id).")
+            try:
+                items = list_media(limit=5)
+                if not items:
+                    return "No media found on your connected account, Boss."
+                return "\n".join(f"• {i['media_type']} {i['timestamp'][:10]} "
+                                 f"{i['caption'][:80]} — {i['permalink']}" for i in items)
+            except Exception as e:  # noqa: BLE001
+                return f"Meta API error, Boss: {str(e)[:250]}"
+        if low.startswith("instagram post "):
+            from .meta_api import configured as meta_configured
+            if not meta_configured():
+                return ("Can't post yet, Boss — your own IG account isn't connected. "
+                        "`instagram connect` for the steps.")
+            rest = t[len("instagram post "):].strip()
+            if "|" not in rest:
+                return "Usage: instagram post <image-or-video-url> | <caption>"
+            url, caption = [s.strip() for s in rest.split("|", 1)]
+            payload = ({"video_url": url, "caption": caption}
+                       if url.lower().split("?")[0].endswith((".mp4", ".mov"))
+                       else {"image_url": url, "caption": caption})
+            ok_now, aid = m.request_action(
+                "post_social", f"post to Instagram: {url} — {caption[:80]}",
+                json.dumps(payload))
+            return ("Post queued, Boss." if ok_now else
+                    f"Approval #{aid} required before posting — "
+                    f"`approvals`, then `approve {aid}`.")
         if low == "autostart status":
             from .autostart import status as autostart_status
             st = autostart_status()
@@ -321,6 +381,16 @@ class Brain:
         if kind == "watch_enable" and data.get("watcher_id"):
             self.memory.approve_watcher(int(data["watcher_id"]))
             return f"Approved and enabled — watcher #{data['watcher_id']} will run on schedule, Boss."
+        if kind == "post_social":
+            from .meta_api import publish_media
+            try:
+                posted = publish_media(image_url=data.get("image_url"),
+                                       video_url=data.get("video_url"),
+                                       caption=data.get("caption", ""))
+                return (f"Posted to your Instagram, Boss: "
+                        f"{posted.get('permalink') or posted.get('id')}")
+            except Exception as e:  # noqa: BLE001
+                return f"Approved, but the post failed: {str(e)[:300]}"
         if kind == "publish_product":
             from .ecommerce import push_draft_listing
             try:

@@ -22,7 +22,7 @@ def status_lines() -> str:
     labels = {"gemini": "Google Gemini", "openai": "OpenAI", "claude": "Anthropic Claude",
               "groq": "Groq", "deepseek": "DeepSeek", "openrouter": "OpenRouter",
               "nvidia": "NVIDIA NIM", "opencode": "OpenCode Console",
-              "custom": "Custom endpoint"}
+              "meta": "Meta / Instagram (own account)", "custom": "Custom endpoint"}
     for name in PROVIDER_NAMES:
         lines.append(f"• {labels.get(name, name)}: {st[name]}")
     ep = custom_endpoint()
@@ -47,6 +47,9 @@ def test_keys(keys: dict | None = None) -> tuple[bool, str]:
         if name == "gemini":
             url = "https://generativelanguage.googleapis.com/v1beta/models"
             ok = _ping(url, params={"key": key})
+        elif name == "meta":
+            from .meta_api import test_token
+            ok = test_token(key)
         elif name == "claude":
             ok = _ping("https://api.anthropic.com/v1/models",
                        headers={"x-api-key": key, "anthropic-version": "2023-06-01"})

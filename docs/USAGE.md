@@ -111,12 +111,25 @@ see `SECURITY.md`.
   `watch youtube <url>` queues a recurring watcher. Transcript quality
   needs `youtube-transcript-api` or `yt-dlp` from
   `requirements-optional.txt` — otherwise metadata-only, said out loud.
-- **Instagram:** `ingest <post-url>` stores a post/reel link's visible
-  caption; `watch instagram <handle>` queues a whole-account watcher.
-  Honest limit: Instagram has no API for other accounts and login-walls
-  automated reads, so whole-account watching only sees what a normal
-  request (or your own logged-in browser profile) can see, under a strict
-  per-run cap — it never uses stored passwords.
+- **Instagram — two different connections:**
+  - *Learn from accounts (watching others):* `ingest <post-url>` stores one
+    post's caption. For whole accounts: `instagram login` opens a browser
+    window where **you** log in yourself (password/2FA never touch
+    AURELIUS code; needs `pip install playwright`, uses your installed
+    Chrome/Edge). Approved `watch instagram <handle>` watchers then run
+    through that logged-in profile with caps and slow cadence. Without a
+    session they fall back to public-page reads (often login-walled —
+    reported honestly). Automated browsing can violate Instagram's terms
+    and risks account flags — conservative caps are enforced.
+  - *Your own business account (Meta Graph API):* `instagram connect`
+    prints the official setup (Meta developer app → long-lived token →
+    `keys set meta <token>` + `"meta": {"ig_user_id": …}` in
+    `config/config.json`). Then: `instagram status` (verify),
+    `instagram media` (your recent posts), and
+    `instagram post <image-or-video-url> | <caption>` — publishing always
+    sits in the approvals queue until you `approve`. App Review is needed
+    to publish beyond app-role accounts; dev-mode tokens work for your
+    own test accounts meanwhile.
 - New watchers need your **approval** before they run (§8). Deduped by
   video/post ID: re-learning the same item costs nothing.
 

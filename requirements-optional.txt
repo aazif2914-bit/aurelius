@@ -5,3 +5,4 @@ pytesseract>=0.3              # local OCR for screen awareness (needs Tesseract 
 edge-tts>=7.0                 # free Microsoft neural voices online (best sound)
 miniaudio>=1.6                # tiny mp3 decoder for Edge audio (replaces 100MB ffmpeg)
 piper-tts>=1.2                # offline neural TTS (voice model downloads at voice setup)
+playwright>=1.40              # Instagram browser-profile watching (uses system Chrome/Edge, no browser download)

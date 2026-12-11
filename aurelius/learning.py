@@ -199,7 +199,8 @@ def watch_instagram_account(memory, handle: str, cap: int = 20) -> dict:
     h = instagram_handle(handle)
     r = requests.get(f"https://www.instagram.com/{h}/", headers=HEADERS, timeout=25)
     html = r.text or ""
-    links = sorted(set(re.findall(r'href="/(?:p|reel)/([\w-]+)/"', html)))
+    from .browser_profile import extract_post_links
+    links = extract_post_links(html, cap=cap)
     learned = 0
     for pid in links[:cap]:
         res = learn_instagram_post(memory, f"https://www.instagram.com/p/{pid}/")

@@ -15,6 +15,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
   user unit) launching new `service` mode (dashboard + scheduler daemon)
 - `docs/USAGE.md` — complete usage guide (capabilities, proper use,
   troubleshooting), linked from the README
+- Instagram connections: (a) user-logged-in browser-profile worker for
+  watching allowlisted accounts (system Chrome via Playwright, caps +
+  approvals, no credential handling), (b) official Meta Graph API module
+  for your own business account — profile/media reads and approval-gated
+  publishing; Meta token in the Keys Hub
 
 ## [0.1.0] — 2026-12-11
 
