@@ -255,6 +255,23 @@ webhook or MQTT devices you declare in `config.json`) · `drone plan <name> |
 `game check <steam-appid>` · `flight <from> <to> [date]` (search link) ·
 `bounty watch <url,…>` (scope-page watcher only — test nothing out of scope)
 
+**Tier upgrades:** `screen act <instruction>` (vision-guided click, screenshot
+preview + approval) · `routine morning on [HH:MM]` (daily spoken/Telegram
+briefing via scheduler) · `schedule every morning briefing` /
+`every 2 hours run watchers` (natural-language jobs) ·
+`when <file changes in PATH | price below N for NAME> then <command>` (rules) ·
+`autopilot` (dead-stock/competitor-drop suggestions) · `consolidate`
+(memory summaries) · `privacy` + `purge source|topic …` ·
+`hotkey [ctrl+space]` (global push-to-talk, needs `pynput`) ·
+`instagram reel <public-video-url> | <caption>` (approval-gated posting) ·
+emotion voice profiles `aurelius_alert` / `aurelius_whisper`; Hindi profiles
+auto-route on Devanagari/Hinglish text; Tanglish/Hinglish detection in ears ·
+dashboard **star notice bar** (10-second, never repeats after star/dismiss in
+that browser; REPL prints it once) · **one-click exe**: `pip install pyinstaller
+&& pyinstaller Aurelius.spec` → `dist/Aurelius/Aurelius.exe` ·
+**signed releases**: `python scripts/sign_zip.py` writes `SHA256SUMS` ·
+demo GIF: `python scripts/make_demo_gif.py` (needs service mode running)
+
 ## 12. Troubleshooting
 
 | Symptom | Fix |
