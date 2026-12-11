@@ -110,10 +110,14 @@ def wake_loop(max_cycles: int = 60, timeout_s: int = 5, culture: str = "en-US",
 
 
 def transcribe_file(path: str) -> dict:
-    """Transcribe a WAV file offline (Vosk model if present, else honest error)."""
+    """Transcribe a media file. faster-whisper (multilingual, incl.
+    Tanglish/Hinglish code-switch) when installed; else Vosk; else honest."""
     p = Path(path).expanduser()
     if not p.is_file():
         return {"ok": False, "detail": f"no such file: {p}"}
+    fw = _faster_whisper_transcribe(p)
+    if fw.get("ok"):
+        return fw
     try:
         import json as _json
         import wave
@@ -139,9 +143,75 @@ def transcribe_file(path: str) -> dict:
             chunks.append(t)
         return {"ok": True, "text": " ".join(chunks), "engine": "vosk-file"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "detail": f"no offline transcriber ready ({e}); "
-                                       "install vosk + a model into data/vosk_model, "
-                                       "or use `listen` (Windows SAPI) live"}
+        return {"ok": False, "detail": "no offline transcriber ready "
+                                       f"({e}); install faster-whisper "
+                                       "(pip install faster-whisper, tiny model "
+                                       "downloads on first use) or use live `listen` "
+                                       "(Windows SAPI)"}
+
+
+def _faster_whisper_transcribe(path: Path) -> dict:
+    try:
+        from faster_whisper import WhisperModel  # type: ignore
+    except Exception:
+        return {"ok": False}
+    try:
+        model = WhisperModel("tiny", device="cpu", compute_type="int8",
+                             download_root=str(DATA_DIR / "whisper_models"))
+        segments, info = model.transcribe(str(path), vad_filter=True)
+        text = " ".join(s.text.strip() for s in segments).strip()
+        return {"ok": bool(text), "text": text, "engine": "faster-whisper-tiny",
+                "language": getattr(info, "language", "")}
+    except Exception:
+        return {"ok": False}
+
+
+_hotkey_state: dict = {"listener": None, "brain": None, "busy": False}
+
+
+def start_hotkey(brain, combo: str = "ctrl+space") -> dict:
+    """Global push-to-talk: combo -> listen_once -> brain.handle(text).
+    Needs optional pynput. Returns honest status."""
+    if _hotkey_state["listener"] is not None:
+        return {"ok": True, "detail": "hotkey already listening"}
+    try:
+        from pynput import keyboard  # type: ignore
+    except Exception:
+        return {"ok": False, "detail": "pynput not installed (pip install pynput)"}
+    _hotkey_state["brain"] = brain
+
+    def on_activate():
+        if _hotkey_state["busy"]:
+            return
+        _hotkey_state["busy"] = True
+        try:
+            res = listen_once(timeout_s=12)
+            if res.get("ok") and res.get("text"):
+                brain.handle(res["text"])
+        finally:
+            _hotkey_state["busy"] = False
+
+    try:
+        keys = combo.lower().replace(" ", "").split("+")
+        key_map = {"ctrl": keyboard.Key.ctrl_l, "space": keyboard.Key.space,
+                   "alt": keyboard.Key.alt_l, "shift": keyboard.Key.shift_l}
+        parts = [key_map.get(k) for k in keys if k in key_map]
+        if len(parts) != len(keys) or not parts:
+            return {"ok": False, "detail": f"unsupported combo {combo!r} (try ctrl+space)"}
+        listener = keyboard.GlobalHotKeys({KbHotkeyStr(parts): on_activate})
+        listener.start()
+        _hotkey_state["listener"] = listener
+        return {"ok": True, "detail": f"hotkey active: {combo}"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+def KbHotkeyStr(parts) -> str:  # pynput format helper (e.g. '<ctrl>+<space>')
+    names = []
+    for p in parts:
+        v = getattr(p, "value", None) or getattr(p, "name", str(p))
+        names.append(f"<{v}>")
+    return "+".join(names)
 
 
 def scribe_meeting(memory, wav_path: str) -> dict:
@@ -171,5 +241,25 @@ def audio_capabilities() -> dict:
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 
 
+_HINGLISH_MARKERS = {
+    "hai", "hain", "kya", "mera", "meri", "mujhe", "tum", "aap", "kaise",
+    "bhai", "boss", "karo", "karna", "chahiye", "nahi", "matlab", "accha",
+    "theek", "bahut", "zaroor", "abhi", "kab", "kyun", "kahan",
+}
+_TANGLISH_MARKERS = {
+    "epdi", "eppa", "sollu", "va", "da", "machi", "super", "nalla", "romba",
+    "konjam", "apram", "seri", "sari", "pannu", "venum", "mudiyum", "kelvi",
+    "tamil", "enna", "inga", "anga", "saptiya", "seekram",
+}
+
+
 def looks_hindi(text: str) -> bool:
-    return bool(_DEVANAGARI_RE.search(text or ""))
+    if _DEVANAGARI_RE.search(text or ""):
+        return True
+    words = set(re.findall(r"[a-z']+", (text or "").lower()))
+    return len(words & _HINGLISH_MARKERS) >= 2
+
+
+def looks_tanglish(text: str) -> bool:
+    words = set(re.findall(r"[a-z']+", (text or "").lower()))
+    return len(words & _TANGLISH_MARKERS) >= 2

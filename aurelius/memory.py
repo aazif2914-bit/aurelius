@@ -89,7 +89,8 @@ class Memory:
                       "knowledge_seen", "knowledge_count", "add_watcher",
                       "list_watchers", "approve_watcher", "touch_watcher",
                       "request_action", "pending_approvals", "decide",
-                      "due_jobs", "touch_job", "audit", "recent_audit"):
+                      "due_jobs", "touch_job", "audit", "recent_audit",
+                      "purge_facts", "facts_by_source"):
             _fn = getattr(self, _name)
 
             def _wrap(fn=_fn):
@@ -236,6 +237,30 @@ class Memory:
     def recent_audit(self, limit: int = 20) -> list[dict]:
         rows = self.conn.execute(
             "SELECT * FROM audit ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def purge_facts(self, source: str | None = None, topic: str | None = None) -> int:
+        """Delete facts by source/topic (privacy purge). Returns rows removed."""
+        clauses, params = [], []
+        if source:
+            clauses.append("source = ?"); params.append(source)
+        if topic:
+            clauses.append("topic = ?"); params.append(topic)
+        if not clauses:
+            return 0
+        with self._lock:
+            cur = self.conn.execute(
+                f"DELETE FROM facts WHERE {' AND '.join(clauses)}", params)
+            self.conn.commit()
+            n = cur.rowcount
+        self.audit("boss", "privacy_purge", f"source={source} topic={topic} rows={n}")
+        return int(n or 0)
+
+    def facts_by_source(self) -> list[dict]:
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT source, topic, COUNT(*) AS n FROM facts "
+                "GROUP BY source, topic ORDER BY n DESC LIMIT 50").fetchall()
         return [dict(r) for r in rows]
 
     def close(self) -> None:

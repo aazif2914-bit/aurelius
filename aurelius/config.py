@@ -51,6 +51,10 @@ def load_settings() -> dict:
     merged.setdefault("watch_caps", {"youtube_per_run": 10, "instagram_per_run": 20})
     merged.setdefault("store", {})
     merged.setdefault("autostart", False)
+    merged.setdefault("morning_routine", False)
+    merged.setdefault("morning_time", "08:00")
+    merged.setdefault("morning_voice", False)
+    merged.setdefault("boot_greeting", True)
     return merged
 
 

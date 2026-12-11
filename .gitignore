@@ -12,3 +12,6 @@ logs/
 *.zip
 config/voices.json
 config/voice_state.json
+dist/
+build/
+*.spec.bak

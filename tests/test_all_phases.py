@@ -252,5 +252,82 @@ class TestBrainPhases(unittest.TestCase):
         self.assertEqual(self.brain.memory.pending_approvals()[0]["kind"], "dev_task")
 
 
+class TestTierUpgrades(unittest.TestCase):
+    def test_schedule_parsing(self):
+        from aurelius.automation import parse_schedule
+        r = parse_schedule("every morning briefing")
+        self.assertEqual(r["every_seconds"], 86400)
+        r2 = parse_schedule("every 2 hours run watchers")
+        self.assertEqual(r2["every_seconds"], 7200)
+        self.assertEqual(r2["command"], "run watchers")
+        self.assertIsNone(parse_schedule("whenever you feel like it"))
+
+    def test_rule_price_below(self):
+        from aurelius.automation import _price_below
+        from aurelius.memory import Memory
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            m = Memory(Path(td) / "r.db")
+            m.remember("competitor price 42.50 for WidgetPro", source="https://x.test/p")
+            self.assertTrue(_price_below(m, "WidgetPro", 50))
+            self.assertFalse(_price_below(m, "WidgetPro", 40))
+            m.close()
+
+    def test_consolidate_and_purge(self):
+        from aurelius.automation import consolidate_memory
+        from aurelius.memory import Memory
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            m = Memory(Path(td) / "c.db")
+            for i in range(7):
+                m.remember(f"fact number {i} about widgets and shipping logistics details",
+                           source="test", topic="widgets")
+            r = consolidate_memory(m)
+            self.assertGreaterEqual(r["summaries"], 1)
+            by_src = m.facts_by_source()
+            self.assertTrue(any(r2["source"] == "consolidation" for r2 in by_src))
+            n = m.purge_facts(topic="widgets")
+            self.assertGreaterEqual(n, 7)
+            m.close()
+
+    def test_roman_hindi_and_tanglish(self):
+        self.assertTrue(ears.looks_hindi("boss ye kya hai mujhe nahi pata"))
+        self.assertTrue(ears.looks_tanglish("epdi iruka machi super"))
+        self.assertFalse(ears.looks_hindi("the quick brown fox jumps"))
+
+    def test_star_notice_markup(self):
+        from aurelius.dashboard import PAGE
+        self.assertIn('id="starnotice"', PAGE)
+        self.assertIn("10000", PAGE)
+        self.assertIn("aurelius_star_notice", PAGE)
+        self.assertIn("github.com/aazif2914-bit/aurelius", PAGE)
+        # Regression: a literal newline inside a JS single-quoted join() killed
+        # the whole page script once (Python \n escaping). Runtime PAGE must
+        # keep the two-character escape, never a raw newline in join('...').
+        self.assertNotIn("join('" + chr(10) + "')", PAGE)
+        self.assertIn("join('\\" + "n')", PAGE)
+
+    def test_brain_tier_commands(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            from aurelius.brain import Brain
+            from aurelius.memory import Memory
+            brain = Brain(Memory(Path(td) / "t.db"))
+            with mock.patch.object(automation_mod, "RULES_FILE", Path(td) / "rules.json"):
+                out = brain.handle("when price below 50 for Widget then proactive")
+                self.assertIn("Rule saved", out)
+                out = brain.handle("rules")
+                self.assertIn("Widget", out)
+            out = brain.handle("schedule every morning briefing")
+            self.assertIn("Schedule set", out)
+            out = brain.handle("privacy")
+            self.assertTrue("store" in out or "empty" in out)
+            brain.memory.close()
+
+
+automation_mod = None
+try:
+    from aurelius import automation as automation_mod  # noqa: E402
+except Exception:  # pragma: no cover
+    automation_mod = None
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,8 @@
 
 ![tests](https://github.com/aazif2914-bit/aurelius/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
+<p align="center"><img src="assets/demo.gif" alt="AURELIUS War Room dashboard tour" width="860"></p>
+
 A lightweight, local-first personal AI agent — your chief of staff for your
 workstation and your business. Original codebase, written from scratch
 (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.

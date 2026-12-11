@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- Tier upgrades: see→act screen automation (approval-gated), morning
+  routine, natural-language schedules + when/then rules, memory
+  consolidation + privacy/audit dashboard, global push-to-talk hotkey,
+  faster-whisper multilingual ears (Tanglish/Hinglish detection + Hindi
+  voice auto-routing), emotion voice profiles, store autopilot +
+  War Room revenue sparkline, Instagram reel posting, schedule/rule
+  execution in scheduler tick
+- Dashboard star notice bar (10s, dismiss/star persists per-browser;
+  REPL prints once) pointing to github.com/aazif2914-bit/aurelius
+- One-click exe build (Aurelius.spec/PyInstaller onedir, smoke-tested),
+  signed-release helper (scripts/sign_zip.py → SHA256SUMS), live
+  dashboard demo GIF (assets/demo.gif, scripts/make_demo_gif.py)
 - Phases A–J parity build (original implementations): workstation basics,
   offline ears + wake word + meeting scribe + Hindi voice routing,
   approval-gated desktop/browser hands + macros + workspaces, Android

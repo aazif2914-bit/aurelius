@@ -929,6 +929,152 @@ class Brain:
                              f"{x.get('status', x.get('detail', ''))}"
                              for x in r["checked"]) + f"\n{r['note']}"
 
+        # ── Tier upgrades: see->act, routine, schedules/rules, autopilot ───
+        if low.startswith("screen act ") or low.startswith("screen do "):
+            from .screen import grab_png, screen_hash
+            from .config import DATA_DIR as _DD
+            instruction = t.split(" ", 2)[2] if len(t.split(" ", 2)) > 2 else ""
+            if not instruction:
+                return "Usage: screen act <instruction> — e.g. screen act click the checkout button"
+            try:
+                png = grab_png()
+            except Exception as e:  # noqa: BLE001
+                return f"Boss: could not capture screen ({e})"
+            _DD.mkdir(parents=True, exist_ok=True)
+            shot = _DD / f"screen_act_{screen_hash(png)}.png"
+            shot.write_bytes(png)
+            # Ask the vision brain for normalized coordinates (0-1000).
+            plan = {"do": "click", "x": 500, "y": 500, "note": "unverified — check the screenshot"}
+            try:
+                from .providers.router import call_brain as _cb
+                import base64 as _b64
+                ask = (f"Look at this screenshot. The task is: {instruction!r}. "
+                       "Reply ONLY with JSON: {\"x\": <0-1000>, \"y\": <0-1000>} "
+                       "pointing at the target. If not visible, x=-1.")
+                res = _cb(ask, system=None, image_b64=_b64.b64encode(png).decode())
+                mm = re.search(r"\{[^}]*\}", res.get("content") or "")
+                if mm:
+                    got = json.loads(mm.group(0))
+                    if float(got.get("x", -1)) >= 0:
+                        plan = {"do": "click", "x": got["x"], "y": got["y"],
+                                "note": instruction}
+            except Exception:
+                pass
+            # Scale 0-1000 -> pixels using the screenshot size.
+            try:
+                from PIL import Image as _Img
+                import io as _io
+                wpx, hpx = _Img.open(_io.BytesIO(png)).size
+            except Exception:
+                wpx, hpx = 1920, 1080
+            px = {"do": "click",
+                  "x": round(float(plan["x"]) / 1000 * wpx),
+                  "y": round(float(plan["y"]) / 1000 * hpx)}
+            ok_now, aid = m.request_action(
+                "desktop_control",
+                f"see→act: {instruction} (target {px['x']},{px['y']}; preview {shot})",
+                json.dumps(px))
+            return (f"See→Act plan ready, Boss — screenshot: {shot}. "
+                    f"Target pixel ({px['x']}, {px['y']}). "
+                    + ("Executing under policy." if ok_now else
+                       f"Approval #{aid} required — `approve {aid}` to click there."))
+        if low.startswith("routine morning"):
+            rest = t[len("routine morning"):].strip()
+            from .automation import morning_settings
+            from .config import load_settings as _ls
+            cfg_path = None
+            from pathlib import Path as _P
+            from .config import CONFIG_DIR as _CD
+            cfg_path = _CD / "config.json"
+            cfg = {}
+            try:
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+            except Exception:
+                cfg = {}
+            if rest.startswith("off") or rest == "disable":
+                cfg["morning_routine"] = False
+                cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+                return "Morning routine off, Boss."
+            when = rest.replace("on", "", 1).strip()
+            if when:
+                cfg["morning_time"] = when
+                if "voice" in rest:
+                    pass
+            if "voice" in rest:
+                cfg["morning_voice"] = True
+            cfg["morning_routine"] = True
+            cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+            st = morning_settings()
+            return (f"Morning routine on, Boss — daily at {st['time']}"
+                    + (" with voice." if cfg.get("morning_voice") else ".") +
+                    " It runs in service/daemon mode (scheduler).")
+        if low.startswith("schedule "):
+            from .automation import add_schedule
+            r = add_schedule(m, t[len("schedule "):].strip())
+            return (f"Schedule set, Boss: {r['label']} (#{r['job_id']}). Runs in daemon/service mode."
+                    if r.get("ok") else f"Boss: {r['detail']}")
+        if low == "schedules":
+            from .automation import list_schedules
+            rows = list_schedules(m)
+            return ("\n".join(f"• #{j['id']} {j['name']} every {j['every_seconds']}s"
+                              for j in rows) if rows else "No schedules yet, Boss.")
+        if low.startswith("when "):
+            rest = t[5:].strip()
+            when_part, sep, cmd = rest.partition(" then ")
+            if not sep:
+                return "Usage: when <file changes in PATH | price below N for NAME> then <command>"
+            from .automation import add_rule
+            r = add_rule(when_part.strip(), cmd.strip())
+            return f"Rule saved, Boss: when {r['when']} → {r['command']} (checks each scheduler tick)."
+        if low == "rules":
+            from .automation import load_rules
+            rules = load_rules()
+            return ("\n".join(f"• when {r['when']} → {r['command']}" for r in rules)
+                    if rules else "No rules yet, Boss.")
+        if low == "autopilot":
+            from .commerce2 import autopilot_suggestions
+            return "Store autopilot, Boss:\n" + "\n".join(
+                f"• {s}" for s in autopilot_suggestions(m))
+        if low == "consolidate":
+            from .automation import consolidate_memory
+            r = consolidate_memory(m)
+            return f"Memory consolidated, Boss: {r['summaries']} topic summaries from {r['topics']} topics."
+        if low == "privacy":
+            rows = m.facts_by_source()
+            if not rows:
+                return "Memory is empty, Boss — nothing stored yet."
+            return "What I store, Boss (source · topic · count):\n" + "\n".join(
+                f"• {r['source']} · {r['topic']} · {r['n']}" for r in rows[:20]) \
+                + "\nPurge with: purge source <name> | purge topic <name>"
+        if low.startswith("purge "):
+            rest = t[6:].strip()
+            if rest.startswith("source "):
+                n = m.purge_facts(source=rest[7:].strip())
+            elif rest.startswith("topic "):
+                n = m.purge_facts(topic=rest[6:].strip())
+            else:
+                return "Usage: purge source <name> | purge topic <name>"
+            return f"Purged {n} fact(s), Boss. Gone for good."
+        if low.startswith("hotkey"):
+            from .ears import start_hotkey
+            combo = t[len("hotkey"):].strip() or "ctrl+space"
+            r = start_hotkey(self, combo)
+            return r["detail"] if r["ok"] else f"Hotkey unavailable, Boss: {r['detail']}"
+        if low.startswith("instagram reel "):
+            from .meta_api import configured as meta_configured
+            if not meta_configured():
+                return ("Can't post reels yet, Boss — your IG account isn't connected. "
+                        "`instagram connect` for steps.")
+            rest = t[len("instagram reel "):].strip()
+            url, sep, caption = rest.partition("|")
+            if not sep:
+                return "Usage: instagram reel <public-video-url> | <caption>"
+            payload = {"video_url": url.strip(), "caption": caption.strip()}
+            ok_now, aid = m.request_action("post_social",
+                                           f"post reel: {payload['caption'][:80]}",
+                                           json.dumps(payload))
+            return ("Queued." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to post the reel.")
         if low == "autostart status":
             from .autostart import status as autostart_status
             st = autostart_status()

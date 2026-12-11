@@ -17,8 +17,15 @@ from .keys_hub import test_keys
 PAGE = """<!doctype html><meta charset=utf-8><title>AURELIUS</title>
 <style>body{font-family:system-ui;background:#0b0e14;color:#dbe4f0;margin:2rem}
 input,button,textarea{background:#141b29;color:#dbe4f0;border:1px solid #26334d;border-radius:8px;padding:.5rem}
-button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;border-radius:8px}</style>
+button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;border-radius:8px}
+#starnotice{display:flex;gap:.8rem;align-items:center;justify-content:space-between;background:linear-gradient(90deg,#123524,#0f1622);border:1px solid #34d399;border-radius:12px;padding:.7rem 1rem;margin-bottom:1rem}
+#starnotice a{color:#34d399;font-weight:700;text-decoration:none}
+#starnotice button{background:#34d399;color:#04120b;font-weight:700;border:none}</style>
 <h1>AURELIUS — Boss panel</h1>
+<div id="starnotice" style="display:none">
+  <span>⭐ Enjoying AURELIUS? <a href="https://github.com/aazif2914-bit/aurelius" target="_blank" rel="noopener" onclick="starDone()">Star it on GitHub</a> — it helps the project grow.</span>
+  <span><button onclick="starDone()">Star ★</button> <button onclick="dismissStar()" style="background:#26334d;color:#dbe4f0">Dismiss</button></span>
+</div>
 <pre id=brief>loading…</pre>
 <h2>API Keys Hub</h2><div id=keys></div>
 <h2>Voice</h2>
@@ -31,6 +38,10 @@ button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;b
   <div id=orbstate style="color:#8aa0b8">standby</div>
 </div>
 <div id=insights>loading systems…</div>
+<canvas id=spark width=720 height=90 style="width:100%;background:#0f1622;border-radius:8px"></canvas>
+<h2>Audit &amp; Privacy</h2>
+<div id=privacy>loading…</div>
+<button onclick="loadprivacy()">↻ Refresh audit/privacy</button>
 <h2>Ask AURELIUS</h2>
 <input id=q size=70 placeholder="ask / command"> <button onclick=ask()>Send</button>
 <pre id=out></pre>
@@ -87,13 +98,42 @@ async function loadinsights(){
    `<pre>System: ${s.platform||''} · disk free ${s.disk_free_gb||'?'}GB · memory ${JSON.stringify(s.memory||{})}
 Proactive: ${(i.proactive||[]).join(' | ')}
 Top entities: ${(i.entities||[]).map(e=>e.name+' ×'+e.count).join(', ')}</pre>`;
+  const rev=i.revenue_series||[];const c=document.getElementById('spark');
+  if(c&&rev.length){const x=c.getContext('2d');x.clearRect(0,0,720,90);
+    const mx=Math.max(...rev,1);x.strokeStyle='#34d399';x.lineWidth=2;x.beginPath();
+    rev.forEach((v,idx)=>{const px=idx*(700/(rev.length-1||1))+10,py=82-(v/mx)*70;idx?x.lineTo(px,py):x.moveTo(px,py)});
+    x.stroke();x.fillStyle='#8aa0b8';x.font='11px system-ui';x.fillText('Revenue 14d (WooCommerce): max $'+mx,10,14);}
 }
+async function loadprivacy(){
+  const p=await j('/api/privacy');const a=await j('/api/audit');
+  document.getElementById('privacy').innerHTML=
+   `<pre>Stored facts by source/topic:\n${(p.facts||[]).map(r=>r.source+' · '+r.topic+' · '+r.n).join('\\n')||'(none)'}\n\nRecent audit:\n${(a.audit||[]).map(r=>r.actor+' '+r.action+' '+r.detail).join('\\n')}</pre>
+    <button onclick="purgeTopic()">Purge topic…</button>`;
+}
+async function purgeTopic(){const t=prompt('Topic to purge (exact):');if(!t)return;
+  await j('/api/privacy/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:t})});loadprivacy()}
 async function ask(){const q=document.getElementById('q').value;document.getElementById('out').textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});document.getElementById('out').textContent=r.reply}
 load();
 loadvoice();
 loadautostart();
 loadinsights();
+loadprivacy();
+// Star notice: shows for 10s on open; once starred/dismissed it never pops again (this browser).
+function dismissStar(){localStorage.setItem('aurelius_star_notice','done');document.getElementById('starnotice').style.display='none'}
+function starDone(){dismissStar()}
+if(!localStorage.getItem('aurelius_star_notice')){
+  const n=document.getElementById('starnotice');n.style.display='flex';
+  setTimeout(()=>{n.style.display='none'},10000);
+}
 </script>"""
+
+
+def _revenue() -> list:
+    try:
+        from .commerce2 import revenue_series
+        return revenue_series(days=14)
+    except Exception:
+        return []
 
 
 def make_handler(brain):
@@ -138,6 +178,10 @@ def make_handler(brain):
             if u.path == "/api/keys/test":
                 ok, report = test_keys()
                 return self._send(json.dumps({"ok": ok, "report": report}))
+            if u.path == "/api/privacy":
+                return self._send(json.dumps({"facts": brain.memory.facts_by_source()}))
+            if u.path == "/api/audit":
+                return self._send(json.dumps({"audit": brain.memory.recent_audit(limit=30)}))
             if u.path == "/api/insights":
                 from .perception import memory_graph, proactive_suggestions
                 from .workstation import system_status
@@ -150,6 +194,7 @@ def make_handler(brain):
                     "system": system_status(),
                     "pending_approvals": len(m.pending_approvals()),
                     "proactive": proactive_suggestions(m),
+                    "revenue_series": _revenue(),
                     "entities": graph.get("entities", [])}))
             if u.path == "/api/autostart":
                 from .autostart import status as autostart_status
@@ -175,6 +220,10 @@ def make_handler(brain):
             if u.path == "/api/chat":
                 text = str(body.get("text") or "")
                 return self._send(json.dumps({"reply": brain.handle(text)}))
+            if u.path == "/api/privacy/purge":
+                n = brain.memory.purge_facts(source=body.get("source") or None,
+                                             topic=body.get("topic") or None)
+                return self._send(json.dumps({"purged": n}))
             if u.path == "/api/approve":
                 aid = int(body.get("id") or 0)
                 brain.memory.decide(aid, approve=True)

@@ -38,7 +38,7 @@ def run_watcher(memory, watcher: dict) -> dict:
     return res
 
 
-def tick(memory) -> list[dict]:
+def tick(memory, brain=None) -> list[dict]:
     results = []
     # Due reminders surface once, then are marked done.
     try:
@@ -60,15 +60,33 @@ def tick(memory) -> list[dict]:
             results.append({"watcher": w["id"], "error": str(e)[:300]})
     for j in memory.due_jobs():
         memory.touch_job(j["id"])
-        results.append({"job": j["name"], "ran": True})
+        entry = {"job": j["name"], "ran": True}
+        # Scheduled natural-language commands execute through the brain.
+        if brain is not None and j.get("kind") == "scheduled_command" \
+                and str(j.get("name", "")).startswith("cmd:"):
+            try:
+                entry["result"] = brain.handle(j["name"][4:])[:300]
+            except Exception as e:  # noqa: BLE001
+                entry["result"] = f"error: {e}"
+        results.append(entry)
+    # Automation: rules, morning routine, nightly consolidation.
+    try:
+        from .automation import check_rules, consolidation_due, consolidate_memory
+        from .automation import morning_due, run_morning_routine
+        for fired in check_rules(memory, brain=brain):
+            results.append({"rule_fired": fired})
+        if morning_due():
+            results.append({"morning_routine": run_morning_routine(memory)})
+        if consolidation_due():
+            results.append({"consolidation": consolidate_memory(memory)})
+    except Exception:
+        pass
     return results
 
 
-def daemon(memory, interval_s: int = 60) -> None:
-    from .persona import SYSTEM_PROMPT  # noqa: F401  (kept for symmetry/debug)
-
+def daemon(memory, interval_s: int = 60, brain=None) -> None:
     print("AURELIUS scheduler running. Ctrl+C to stop.")
     while True:
-        for r in tick(memory):
+        for r in tick(memory, brain=brain):
             print(f"[scheduler] {r}")
         time.sleep(interval_s)

@@ -261,3 +261,61 @@ def paper_portfolio() -> dict:
                      "pnl": round(value - pos["qty"] * pos["avg"], 2)})
     return {"cash": round(state["cash"], 2), "equity": round(equity, 2),
             "positions": rows, "note": "PAPER ONLY simulation."}
+
+
+# ── store autopilot + revenue series (Tier 3) ──────────────────────────────
+
+def revenue_series(days: int = 14) -> list[float]:
+    """Daily revenue from WooCommerce orders (0s when unconfigured)."""
+    try:
+        orders = woo_request(f"orders?per_page=100&status=any")
+    except Exception:
+        return [0.0] * days
+    import datetime as _dt
+    today = _dt.date.today()
+    buckets = {today - _dt.timedelta(days=i): 0.0 for i in range(days)}
+    for o in orders if isinstance(orders, list) else []:
+        try:
+            d = _dt.date.fromisoformat((o.get("date_created") or "")[:10])
+            if d in buckets:
+                buckets[d] += float(o.get("total") or 0)
+        except Exception:
+            continue
+    return [round(buckets[today - _dt.timedelta(days=i)], 2)
+            for i in reversed(range(days))]
+
+
+def autopilot_suggestions(memory) -> list[str]:
+    """Dead-stock + competitor-drop suggestions (read-only; actions stay gated)."""
+    out: list[str] = []
+    try:
+        products = woo_request("products?per_page=50")
+        recent_orders = woo_request("orders?per_page=50&status=any")
+        sold_ids = set()
+        for o in recent_orders if isinstance(recent_orders, list) else []:
+            for line in o.get("line_items") or []:
+                sold_ids.add(line.get("product_id"))
+        dead = [p.get("name") for p in products if isinstance(p, dict)
+                and p.get("id") not in sold_ids and (p.get("stock_quantity") or 0) > 0]
+        if dead:
+            out.append(f"Dead stock (no recent sales): {', '.join(dead[:5])} — "
+                       "consider a promo or price review (`promo reel …`).")
+    except Exception:
+        pass
+    # Competitor price drops from stored facts: latest vs previous per topic.
+    seen: dict[str, list[float]] = {}
+    for f in reversed(memory.recall("competitor price", limit=100)):
+        nums = [float(x.replace(",", "")) for x in
+                re.findall(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+", f["text"])]
+        if nums:
+            seen.setdefault(f.get("source") or "competitor", []).append(min(nums))
+    for src, prices in seen.items():
+        if len(prices) >= 2 and prices[-1] < prices[0]:
+            out.append(f"Competitor drop on {src}: {prices[0]} → {prices[-1]} — "
+                       "review your price (`order set` is for orders; use "
+                       "WooCommerce drafts for price changes).")
+    low = [f for f in memory.recall("low stock", limit=20)]
+    if low:
+        out.append(f"{len(low)} low-stock signal(s) in memory — draft POs to "
+                   "suppliers in your vault (`supplier list`).")
+    return out or ["Autopilot clear, Boss — no dead stock or competitor drops detected."]
