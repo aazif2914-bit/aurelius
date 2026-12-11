@@ -8,13 +8,19 @@ A lightweight, local-first personal AI agent — your chief of staff for your
 workstation and your business. Original codebase, written from scratch
 (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
 
-One-line launch (deps auto-install on first run):
+One-line launch (deps auto-install on first run; first setup also
+auto-installs the OpenCode CLI + voice of your choice):
 
 ```powershell
 .\run.ps1            # Windows
 ./run.sh             # macOS / Linux
 # or: python aurelius.py
 ```
+
+**📖 Complete instructions — what it can do and how to use it properly:
+[`docs/USAGE.md`](docs/USAGE.md)** (first setup, commands, memory &
+grounding, Keys Hub, screen awareness, account learning, approvals,
+company mode, autostart, troubleshooting).
 
 ## What it does
 
@@ -64,6 +70,7 @@ dashboard                            # local web panel (keys, approvals, briefin
 voice test                           # hear the warped commander voice
 voice on                             # speak replies (REPL)
 voice list / voice set <profile>     # aurelius_prime / _cold / _brief / _natural
+autostart on|off|status              # start AURELIUS automatically at login
 ```
 
 ## Voice (free, no cloning) — best sound, your pick at setup

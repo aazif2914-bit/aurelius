@@ -1,0 +1,206 @@
+# AURELIUS — Complete Usage Guide
+
+What AURELIUS can do, how to set it up properly, and how to use it safely.
+For the 30-second tour see the [README](../README.md); this is the manual.
+
+---
+
+## 1. First setup (one-line launch)
+
+```powershell
+.\run.ps1            # Windows — or double-click Aurelius.bat
+./run.sh             # macOS / Linux
+python aurelius.py   # anywhere Python 3.11+ exists
+```
+
+On the **first interactive launch** AURELIUS walks you through setup:
+
+1. **Dependencies** — creates `.venv` and installs requirements automatically.
+2. **Voice setup** — plays a 3-second sample of each voice, you pick by
+   number, only your pick auto-installs (see §7). Skippable forever with
+   `AURELIUS_SKIP_VOICE_SETUP=1` or `--skip-voice`; redo anytime with the
+   `voice setup` command.
+3. **OpenCode install** — if OpenCode is not found, it auto-installs the
+   official OpenCode CLI (checksum-verified download from the
+   `sst/opencode` GitHub releases into `data/tools/`, no admin rights),
+   verifies it, and connects. It then downloads and opens the official
+   Desktop app installer as well — finish those clicks, and AURELIUS will
+   auto-connect through the desktop service next launch. Skip with
+   `AURELIUS_SKIP_OPENCODE_INSTALL=1`, `--skip-opencode`, or
+   `AURELIUS_SKIP_DESKTOP=1` (desktop part only).
+   Every step is announced with its download size, and any failure simply
+   continues to the API-keys path — setup never gets stuck.
+
+Later launches are instant: voice/presence checks are skipped once chosen,
+and OpenCode (installed locally under `data/tools/` or found on PATH /
+as the desktop app) is detected automatically.
+
+### What "connected" means
+AURELIUS tries brains in this order (`auto` mode):
+desktop-app service → local `opencode serve` free-model ladder →
+any filled direct API key. No configuration is needed when OpenCode is
+present; with `--skip-opencode` or on a machine where download failed,
+fill keys in the Keys Hub (§4) instead. Your consumer chat subscriptions
+(e.g. Gemini Pro) are **not** API access and are never scraped.
+
+---
+
+## 2. Talking to AURELIUS
+
+Start the REPL with `python main.py` or one-shot: `python main.py "briefing"`.
+Say `help` anytime. Address it normally — it answers as your personal
+agent ("Boss") and grounds factual answers in sources (see §5).
+
+| You type | What happens |
+|---|---|
+| `hi` / anything | Grounded chat (replies spoken if voice is on) |
+| `what do you see?` | Screen awareness: describes what's visible (§6) |
+| `remember: <fact>` | Stores a sourced fact in memory |
+| `memory about <topic>` | Recalls sourced facts with their sources |
+| `ask <question>` | Grounded Q&A over memory only |
+| `briefing` | Company morning briefing (§9) |
+
+---
+
+## 3. Memory & grounded (non-hallucinated) answers
+
+- Facts live in local SQLite (`data/aurelius.db`); **every fact carries
+  its source** (Boss, a URL, a file, the screen) and timestamp.
+- Factual replies must cite sources or abstain: *"I don't have a source
+  for that, Boss."* Numbers in answers are verified against source text
+  before speaking; unverifiable numbers are flagged for you.
+- Teach it deliberately: `remember:` for your facts, `learn` for videos.
+  Memory grows without a fixed cap (bounded by your disk); retrieval
+  fetches only relevant facts per answer.
+
+---
+
+## 4. API Keys Hub (your keys, your machine)
+
+Fill keys for Gemini, OpenAI, Claude, Groq, DeepSeek, OpenRouter, NVIDIA,
+OpenCode Console, or any custom OpenAI-compatible endpoint:
+
+- CLI: `keys set <provider> <key>` · `keys status` · `keys test`
+- Dashboard: Keys Hub section (password fields, masked status)
+- File: `config/keys.json` (git-ignored — never commit it) or env vars
+  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, …)
+
+Resolution order: hub file → config → environment. Status views mask
+keys (`•••1234`). A free Gemini key (Google AI Studio, same Google
+account as a Gemini subscription) unlocks Gemini vision/chat as a
+backup brain. Claude gets proper tool-calling (Messages API).
+
+---
+
+## 5. Screen awareness
+
+`what do you see?` captures the screen and answers **only from what is
+visible**, quoting on-screen text. Order: OpenCode service vision
+(keyless, multimodal session) → filled vision keys (Gemini/Claude/OpenAI)
+→ local OCR (needs `requirements-optional.txt` + Tesseract binary) →
+honest abstention. Screenshots are processed in memory and not kept on
+disk. Only ask it to look when you're comfortable with what's on screen —
+see `SECURITY.md`.
+
+---
+
+## 6. Learning by watching accounts
+
+- **YouTube:** `learn <video-url>` ingests one video (captions → sourced
+  facts); `learn channel <url>` ingests a whole channel (capped per run);
+  `watch youtube <url>` queues a recurring watcher. Transcript quality
+  needs `youtube-transcript-api` or `yt-dlp` from
+  `requirements-optional.txt` — otherwise metadata-only, said out loud.
+- **Instagram:** `ingest <post-url>` stores a post/reel link's visible
+  caption; `watch instagram <handle>` queues a whole-account watcher.
+  Honest limit: Instagram has no API for other accounts and login-walls
+  automated reads, so whole-account watching only sees what a normal
+  request (or your own logged-in browser profile) can see, under a strict
+  per-run cap — it never uses stored passwords.
+- New watchers need your **approval** before they run (§8). Deduped by
+  video/post ID: re-learning the same item costs nothing.
+
+---
+
+## 7. Voice (free, your pick, no cloning)
+
+Engines, in fallback order: Edge neural voices (best sound, online) →
+Piper offline neural → Windows SAPI built-ins → espeak-ng. Finished with
+AURELIUS's own DSP warp for the deep commander tone (pitch-floored so it
+never turns cartoonish). No voice cloning, no actor samples.
+
+- `voice test` — hear the current voice
+- `voice on` / `voice off` — speak REPL replies (or launch `--voice`)
+- `voice set <profile>` — `aurelius_villain` (default), `aurelius_offline`,
+  `aurelius_villain_sapi`, `aurelius_prime`, `aurelius_cold`,
+  `aurelius_brief`, `aurelius_natural`
+- `voice setup` — reopen the hear-and-pick installer picker
+- `voice list` — profiles + which engines are ready on this machine
+
+Best quality: `pip install -r requirements-optional.txt` once (Edge +
+miniaudio decoder; Piper model downloads during voice setup).
+
+---
+
+## 8. Automations, scheduler & approvals (autonomy tiers)
+
+- **Small decisions run themselves:** fetching, watching, summarizing,
+  storing memory, price checks, drafting.
+- **Important decisions wait for you** in the approvals queue: publishing
+  products, changing prices, sending messages, payments/purchases,
+  deletes, posting/following on socials, enabling new watchers.
+  `approvals` → `approve <id>` / `deny <id>` (dashboard has the same queue).
+- Everything is written to an audit log (`recent_audit` in the DB).
+- Watchers run on their cadence via the daemon (`python main.py daemon`)
+  or inside service mode (§10). `run watchers` runs approved ones now.
+
+---
+
+## 9. Company mode (your store, run with a chief of staff)
+
+Configure WooCommerce in `config/config.json`:
+`"store": {"site_url": "https://your-shop.example", "consumer_key": "ck_…", "consumer_secret": "cs_…"}` (Read/Write keys; HTTPS strongly recommended).
+
+| Command | Result |
+|---|---|
+| `briefing` | Morning briefing: orders, low stock, memory, watchers, pending approvals |
+| `store status` | WooCommerce pulse: open orders + low-stock items |
+| `profit <cost> <price> [fees] [shipping]` | Margin/markup/breakeven math |
+| `competitor <url>` | Reads the competitor page's listed price, stores it sourced |
+| `scout <query>` | Web scouting (no key needed) |
+| `draft listing <title> | <price>` | Grounded draft from your sourced facts; pushing to the store needs approval and creates a **draft**, never a live product silently |
+
+---
+
+## 10. Dashboard, service mode & autostart
+
+- **Dashboard:** `python main.py dashboard` → http://127.0.0.1:8765
+  (briefing, Keys Hub, voice picker+preview, autostart toggle, approvals,
+  chat). Localhost only.
+- **Service mode:** `python main.py service` runs dashboard + scheduler
+  daemon together — the mode autostart launches.
+- **Autostart at login:** `autostart on` / `autostart off` /
+  `autostart status` (or the dashboard toggle). Registers per-user
+  (Windows Startup folder / macOS LaunchAgent / Linux systemd user unit)
+  — no admin rights, removable anytime, setting mirrored in
+  `config.json` under `"autostart"`.
+
+---
+
+## 11. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "every brain path failed" | OpenCode missing + no keys: reinstall via setup (delete `data/tools` to redo), or fill a key in the Keys Hub |
+| Voice silent, text fine | `voice list` to see engine readiness; `pip install -r requirements-optional.txt`; Windows SAPI works with zero installs |
+| Screen says "cannot read reliably" | Keep the OpenCode desktop app running (service vision), or fill a Gemini key; OCR needs Tesseract binary |
+| YouTube learned metadata only | Install optional deps (`youtube-transcript-api` or `yt-dlp`) |
+| Store not reachable | Check `config.json` store block; site must allow its REST API (`/wp-json/wc/v3/`) |
+| Setup prompts annoy you | `AURELIUS_SKIP_OPENCODE_INSTALL=1`, `AURELIUS_SKIP_VOICE_SETUP=1`, flags `--skip-opencode` / `--skip-voice` |
+| Start over clean | Delete `data/` (memory) and/or `config/keys.json`; first-setup prompts return |
+
+## 12. Safety rules (the short version)
+
+Keys stay local and git-ignored · important actions need your approval ·
+screen-looking is on your request · watch only accounts you're entitled
+to follow, within caps · full text in `SECURITY.md`.

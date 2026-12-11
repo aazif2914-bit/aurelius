@@ -3,6 +3,19 @@
 All notable changes to AURELIUS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Added
+- First-setup OpenCode auto-install: detect → checksum-verified CLI install
+  (official sst/opencode releases, user-local under `data/tools/`) →
+  desktop-app installer download-and-open assist; skippable with
+  `AURELIUS_SKIP_OPENCODE_INSTALL=1` / `--skip-opencode`
+- OS autostart (`autostart on|off|status`, dashboard toggle): per-user
+  login registration (Windows Startup / macOS LaunchAgent / Linux systemd
+  user unit) launching new `service` mode (dashboard + scheduler daemon)
+- `docs/USAGE.md` — complete usage guide (capabilities, proper use,
+  troubleshooting), linked from the README
+
 ## [0.1.0] — 2026-12-11
 
 Initial public release. Original codebase written from scratch

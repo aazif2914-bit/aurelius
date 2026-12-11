@@ -23,6 +23,8 @@ button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;b
 <h2>API Keys Hub</h2><div id=keys></div>
 <h2>Voice</h2>
 <div id=voice></div>
+<h2>Autostart</h2>
+<div id=autostart>…</div>
 <h2>Ask AURELIUS</h2>
 <input id=q size=70 placeholder="ask / command"> <button onclick=ask()>Send</button>
 <pre id=out></pre>
@@ -48,9 +50,18 @@ async function preview(){
   if(r.wav_b64){new Audio('data:audio/wav;base64,'+r.wav_b64).play()}
 }
 async function setvoice(){const p=document.getElementById('vsel').value;await j('/api/voice/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});loadvoice()}
+async function loadautostart(){
+  const a=await j('/api/autostart');
+  document.getElementById('autostart').innerHTML=
+    `Status: <b>${a.registered?'ON — starts at next login':'OFF'}</b> (${a.platform})
+     <button onclick="setautostart(true)">Enable autostart</button>
+     <button onclick="setautostart(false)">Disable</button>`;
+}
+async function setautostart(on){await j('/api/autostart/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});loadautostart()}
 async function ask(){const q=document.getElementById('q').value;document.getElementById('out').textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});document.getElementById('out').textContent=r.reply}
 load();
 loadvoice();
+loadautostart();
 </script>"""
 
 
@@ -96,6 +107,9 @@ def make_handler(brain):
             if u.path == "/api/keys/test":
                 ok, report = test_keys()
                 return self._send(json.dumps({"ok": ok, "report": report}))
+            if u.path == "/api/autostart":
+                from .autostart import status as autostart_status
+                return self._send(json.dumps(autostart_status()))
             if u.path == "/api/voice":
                 from .voice import available_engines, current_profile, load_profiles
                 eng = available_engines()
@@ -121,6 +135,11 @@ def make_handler(brain):
                 aid = int(body.get("id") or 0)
                 brain.memory.decide(aid, approve=True)
                 return self._send(json.dumps({"ok": True}))
+            if u.path == "/api/autostart/set":
+                from .autostart import set_autostart, status as autostart_status
+                ok, msg = set_autostart(bool(body.get("enabled")))
+                return self._send(json.dumps({"ok": ok, "message": msg,
+                                               "status": autostart_status()}))
             if u.path == "/api/voice/set":
                 from .voice import set_default_profile
                 ok = set_default_profile(str(body.get("profile") or ""))
@@ -149,3 +168,13 @@ def serve(brain, host: str = "127.0.0.1", port: int = 8765) -> None:
         server.serve_forever()
     except KeyboardInterrupt:
         server.shutdown()
+
+
+def serve_async(brain, host: str = "127.0.0.1", port: int = 8765):
+    """Start the dashboard on a background thread (for `service` mode)."""
+    import threading
+
+    server = ThreadingHTTPServer((host, port), make_handler(brain))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server

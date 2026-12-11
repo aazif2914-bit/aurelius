@@ -50,6 +50,18 @@ def main(argv=None) -> int:
 
         daemon(brain.memory, interval_s=60)
         return 0
+    if argv and argv[0] == "service":
+        # Autostart target: dashboard (background thread) + scheduler loop.
+        from aurelius.dashboard import serve_async
+        from aurelius.scheduler import daemon
+
+        server = serve_async(brain, port=8765)
+        print("AURELIUS service online: dashboard http://127.0.0.1:8765 + scheduler.")
+        try:
+            daemon(brain.memory, interval_s=60)
+        except KeyboardInterrupt:
+            server.shutdown()
+        return 0
     if argv and argv[0] == "chat":
         return repl(brain)
     if argv:

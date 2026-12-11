@@ -25,6 +25,16 @@ def _port_of(url: str) -> int:
         return 4099
 
 
+def _find_opencode_exe() -> str:
+    found = shutil.which("opencode")
+    if found:
+        return found
+    # User-local CLI installed by first-setup (data/tools/opencode/).
+    from ..opencode_setup import extracted_cli_path
+    tools_bin = extracted_cli_path()
+    return str(tools_bin) if tools_bin.exists() else ""
+
+
 def ensure_server(base_url: str) -> str:
     base = (base_url or "http://127.0.0.1:4099").rstrip("/")
     try:
@@ -33,7 +43,7 @@ def ensure_server(base_url: str) -> str:
             return base
     except Exception:
         pass
-    exe = shutil.which("opencode")
+    exe = _find_opencode_exe()
     if not exe:
         raise ProviderError("unavailable", "opencode CLI not on PATH and no server running")
     subprocess.Popen(

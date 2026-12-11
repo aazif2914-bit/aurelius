@@ -79,6 +79,20 @@ def maybe_voice_setup() -> None:
     _run([str(PY), "-c", code], env=env)
 
 
+def maybe_opencode_setup() -> None:
+    """First-setup OpenCode auto-install (interactive launches only).
+
+    Runs inside the venv so requests/Pillow are available. Any failure is
+    non-fatal: AURELIUS continues on API-key paths. Opt out with
+    AURELIUS_SKIP_OPENCODE_INSTALL=1 or --skip-opencode.
+    """
+    code = ("from aurelius.opencode_setup import ensure_for_setup; "
+            "ensure_for_setup()")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    _run([str(PY), "-c", code], env=env)
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--check" in argv:
@@ -93,7 +107,14 @@ def main(argv=None) -> int:
     if interactive and not os.environ.get("AURELIUS_SKIP_VOICE_SETUP") \
             and "--skip-voice" not in argv:
         maybe_voice_setup()
-    extra = [a for a in argv if a not in ("--no-launch", "--skip-voice")]
+    _oc_missing = not shutil.which("opencode") and not desktop_cli_present() \
+        and not (ROOT / "data" / "tools" / "opencode"
+                 / ("opencode.exe" if sys.platform == "win32" else "opencode")).exists()
+    if interactive and _oc_missing \
+            and not os.environ.get("AURELIUS_SKIP_OPENCODE_INSTALL") \
+            and "--skip-opencode" not in argv:
+        maybe_opencode_setup()
+    extra = [a for a in argv if a not in ("--no-launch", "--skip-voice", "--skip-opencode")]
     return _run([str(PY), str(ROOT / "main.py"), *extra]).returncode
 
 

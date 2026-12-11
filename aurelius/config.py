@@ -49,6 +49,7 @@ def load_settings() -> dict:
     merged.setdefault("local_url", "http://127.0.0.1:4099")
     merged.setdefault("watch_caps", {"youtube_per_run": 10, "instagram_per_run": 20})
     merged.setdefault("store", {})
+    merged.setdefault("autostart", False)
     return merged
 
 

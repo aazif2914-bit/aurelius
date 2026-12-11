@@ -46,6 +46,7 @@ HELP = """Commands:
   draft listing <title> | <price>   grounded draft (approval to publish)
   keys status / keys test / keys set <provider> <key>
   voice list / voice set <profile> / voice setup / voice on|off / voice test / voice say <text>
+  autostart on|off|status        start AURELIUS automatically at login
   ask <question>           grounded Q&A over memory
   help / exit"""
 
@@ -249,6 +250,20 @@ class Brain:
                 except ValueError as e:
                     return str(e)
             return "Usage: keys set <provider> <key>"
+        if low == "autostart status":
+            from .autostart import status as autostart_status
+            st = autostart_status()
+            return (f"Autostart: {'ON' if st['registered'] else 'OFF'} "
+                    f"(platform {st['platform']}, {st['path']}). "
+                    "`autostart on` starts AURELIUS at next login.")
+        if low == "autostart on":
+            from .autostart import set_autostart
+            ok, msg = set_autostart(True)
+            return msg if ok else f"Could not enable autostart, Boss: {msg}"
+        if low == "autostart off":
+            from .autostart import set_autostart
+            _, msg = set_autostart(False)
+            return msg
         if low.startswith("ask "):
             return self.chat(t[4:].strip())
         if low == "voice on":
