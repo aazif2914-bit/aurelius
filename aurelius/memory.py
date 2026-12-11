@@ -185,8 +185,12 @@ class Memory:
         "publish_product", "price_change", "send_message", "payment",
         "purchase", "delete", "post_social", "follow_account",
         "store_write", "watch_enable",
+        "desktop_control", "web_action", "macro_run", "phone_action",
+        "network_scan", "system_command", "dev_task", "iot_action",
+        "purge_execute",
     }
-    SMALL_KINDS = {"fetch", "draft", "remember", "watch_run", "price_check", "summarize"}
+    SMALL_KINDS = {"fetch", "draft", "remember", "watch_run", "price_check", "summarize",
+                   "workstation_read", "weather", "reminder_set", "web_read"}
 
     def request_action(self, kind: str, detail: str, payload: str = "{}") -> tuple[bool, int]:
         """Return (executed_now, approval_id). Small kinds execute now."""

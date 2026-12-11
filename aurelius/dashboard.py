@@ -25,6 +25,12 @@ button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;b
 <div id=voice></div>
 <h2>Autostart</h2>
 <div id=autostart>…</div>
+<h2>War Room</h2>
+<div id=orbwrap style="text-align:center;padding:1rem">
+  <canvas id=orb width=220 height=220></canvas>
+  <div id=orbstate style="color:#8aa0b8">standby</div>
+</div>
+<div id=insights>loading systems…</div>
 <h2>Ask AURELIUS</h2>
 <input id=q size=70 placeholder="ask / command"> <button onclick=ask()>Send</button>
 <pre id=out></pre>
@@ -58,10 +64,35 @@ async function loadautostart(){
      <button onclick="setautostart(false)">Disable</button>`;
 }
 async function setautostart(on){await j('/api/autostart/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});loadautostart()}
+let orbT=0;
+function drawOrb(alert){
+  const c=document.getElementById('orb'),x=c.getContext('2d');orbT+=0.03;
+  x.clearRect(0,0,220,220);
+  const base=alert?'#f59e0b':'#34d399', r=58+Math.sin(orbT*2)*5;
+  const g=x.createRadialGradient(110,110,10,110,110,r*1.7);
+  g.addColorStop(0,base);g.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle=g;x.beginPath();x.arc(110,110,r*1.7,0,7);x.fill();
+  x.strokeStyle=base;x.lineWidth=3;x.beginPath();x.arc(110,110,r,0,7);x.stroke();
+  x.fillStyle='#0b0e14';x.beginPath();x.arc(110,110,r*0.55,0,7);x.fill();
+  x.fillStyle=base;x.font='bold 44px system-ui';x.textAlign='center';x.textBaseline='middle';
+  x.fillText('A',110,112);
+  document.getElementById('orbstate').textContent=alert?'attention — approvals waiting':'all systems nominal';
+  requestAnimationFrame(()=>drawOrb(alert));
+}
+async function loadinsights(){
+  const i=await j('/api/insights');
+  drawOrb(i.pending_approvals>0);
+  const s=i.system||{};
+  document.getElementById('insights').innerHTML=
+   `<pre>System: ${s.platform||''} · disk free ${s.disk_free_gb||'?'}GB · memory ${JSON.stringify(s.memory||{})}
+Proactive: ${(i.proactive||[]).join(' | ')}
+Top entities: ${(i.entities||[]).map(e=>e.name+' ×'+e.count).join(', ')}</pre>`;
+}
 async function ask(){const q=document.getElementById('q').value;document.getElementById('out').textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});document.getElementById('out').textContent=r.reply}
 load();
 loadvoice();
 loadautostart();
+loadinsights();
 </script>"""
 
 
@@ -107,6 +138,19 @@ def make_handler(brain):
             if u.path == "/api/keys/test":
                 ok, report = test_keys()
                 return self._send(json.dumps({"ok": ok, "report": report}))
+            if u.path == "/api/insights":
+                from .perception import memory_graph, proactive_suggestions
+                from .workstation import system_status
+                m = brain.memory
+                try:
+                    graph = memory_graph(m, limit=8)
+                except Exception:
+                    graph = {"entities": []}
+                return self._send(json.dumps({
+                    "system": system_status(),
+                    "pending_approvals": len(m.pending_approvals()),
+                    "proactive": proactive_suggestions(m),
+                    "entities": graph.get("entities", [])}))
             if u.path == "/api/autostart":
                 from .autostart import status as autostart_status
                 return self._send(json.dumps(autostart_status()))

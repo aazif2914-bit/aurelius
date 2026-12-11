@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- Phases A–J parity build (original implementations): workstation basics,
+  offline ears + wake word + meeting scribe + Hindi voice routing,
+  approval-gated desktop/browser hands + macros + workspaces, Android
+  bridge + Telegram/email/WhatsApp/SMS channels, gesture/background/
+  proactive/memory-graph/self-evolution, commerce depth (site forge,
+  promo reels, ad planning, order desk, supplier vault, flip hunter,
+  store doctor, business intel, paper-trading simulator), own-network
+  guard + PIN vault, IoT bridge + drone planner/simulator, HUD War Room
+  dashboard, dev utilities (git sentinel, code summary, OpenCode task
+  delegation, game/flight/bounty watchers)
 - First-setup OpenCode auto-install: detect → checksum-verified CLI install
   (official sst/opencode releases, user-local under `data/tools/`) →
   desktop-app installer download-and-open assist; skippable with

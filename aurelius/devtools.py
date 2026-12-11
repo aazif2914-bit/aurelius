@@ -1,0 +1,137 @@
+"""Phase J — developer & life utilities: git sentinel, dev task delegation,
+code summary, game checker, flight finder (link builder), bounty watcher.
+
+`dev task` delegates to the local `opencode run` CLI after approval —
+AURELIUS itself never edits code silently.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import quote_plus
+
+import requests
+
+from .config import DATA_DIR
+
+
+def git_check(path: str = ".") -> dict:
+    p = Path(path).expanduser()
+    if not (p / ".git").exists() and not _is_git_dir(p):
+        return {"ok": False, "detail": f"not a git repo: {p}"}
+    def run(*args):
+        r = subprocess.run(["git", "-C", str(p), *args], capture_output=True,
+                           text=True, timeout=30)
+        return (r.stdout or "").strip()
+    branch = run("rev-parse", "--abbrev-ref", "HEAD")
+    status = run("status", "--short")
+    ahead = run("rev-list", "--count", "origin/HEAD..HEAD") if branch else ""
+    try:
+        ahead_n = int(ahead)
+    except ValueError:
+        ahead_n = None
+    return {"ok": True, "path": str(p), "branch": branch,
+            "dirty": bool(status), "changed_files": len(status.splitlines()) if status else 0,
+            "commits_ahead": ahead_n, "dirty_sample": status[:300]}
+
+
+def _is_git_dir(p: Path) -> bool:
+    r = subprocess.run(["git", "-C", str(p), "rev-parse", "--is-inside-work-tree"],
+                       capture_output=True, text=True, timeout=15)
+    return (r.stdout or "").strip() == "true"
+
+
+def code_summarize(path: str = ".", max_files: int = 40) -> dict:
+    p = Path(path).expanduser()
+    if not p.exists():
+        return {"ok": False, "detail": f"not found: {p}"}
+    exts = {".py", ".js", ".ts", ".tsx", ".go", ".rs", ".java", ".md"}
+    files = [f for f in p.rglob("*") if f.is_file() and f.suffix in exts
+             and ".venv" not in f.parts and "__pycache__" not in f.parts]
+    todos = []
+    for f in files[:200]:
+        try:
+            for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                if "TODO" in line or "FIXME" in line:
+                    todos.append(f"{f.name}: {line.strip()[:100]}")
+                    if len(todos) >= 10:
+                        break
+        except OSError:
+            continue
+        if len(todos) >= 10:
+            break
+    readme = ""
+    for cand in ("README.md", "readme.md"):
+        if (p / cand).exists():
+            readme = (p / cand).read_text(encoding="utf-8", errors="replace")[:300]
+            break
+    return {"ok": True, "path": str(p), "files_sampled": min(len(files), 200),
+            "total_matching_files": len(files),
+            "sample": [str(f.relative_to(p)) for f in files[:max_files]],
+            "todos_or_fixmes": todos, "readme_head": readme}
+
+
+def run_dev_task(prompt: str, cwd: str = ".") -> dict:
+    """Run `opencode run` headlessly. Approval-gated by caller."""
+    exe = shutil.which("opencode")
+    if not exe:
+        from .opencode_setup import extracted_cli_path
+        tools_bin = extracted_cli_path()
+        exe = str(tools_bin) if tools_bin.exists() else ""
+    if not exe:
+        return {"ok": False, "detail": "opencode CLI not found (first-setup installer "
+                                       "puts it in data/tools)"}
+    try:
+        r = subprocess.run([exe, "run", prompt], cwd=str(Path(cwd).expanduser()),
+                           capture_output=True, text=True, timeout=900)
+        return {"ok": r.returncode == 0,
+                "output": ((r.stdout or "") + (r.stderr or ""))[:3000]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "detail": "opencode run timed out (15 min)"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:250]}
+
+
+def game_check(appid: str) -> dict:
+    """Steam store lookup (free public API): name + release info."""
+    try:
+        r = requests.get("https://store.steampowered.com/api/appdetails",
+                         params={"appids": appid}, timeout=25)
+        data = (r.json() or {}).get(str(appid), {})
+        if not data.get("success"):
+            return {"ok": False, "detail": f"no Steam app {appid}"}
+        d = data.get("data") or {}
+        return {"ok": True, "name": d.get("name"),
+                "release": (d.get("release_date") or {}).get("date"),
+                "coming_soon": (d.get("release_date") or {}).get("coming_soon"),
+                "price": ((d.get("price_overview") or {}).get("final_formatted")
+                          or "free or unavailable")}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+def flight_search(origin: str, dest: str, date: str = "") -> dict:
+    """Build a Google Flights search link (no keyed flight API in core)."""
+    q = f"flights {origin} to {dest} {date}".strip()
+    return {"ok": True, "query": q,
+            "url": "https://www.google.com/travel/flights?" + "q=" + quote_plus(q),
+            "note": "Live fares need a keyed flight API; this opens the search."}
+
+
+def bounty_watch(urls: list[str] | None = None) -> dict:
+    """Check public bounty/scope pages you list — watching only, no testing."""
+    targets = urls or []
+    out = []
+    for u in targets:
+        t0 = time.time()
+        try:
+            r = requests.get(u, timeout=20, headers={"User-Agent": "AURELIUS BountyWatch"})
+            out.append({"url": u, "ok": r.status_code < 400,
+                        "status": r.status_code,
+                        "ms": round((time.time() - t0) * 1000)})
+        except Exception as e:  # noqa: BLE001
+            out.append({"url": u, "ok": False, "detail": str(e)[:120]})
+    return {"ok": True, "checked": out,
+            "note": "Scope/status watching only. Test nothing outside a published scope."}

@@ -49,6 +49,15 @@ company mode, autostart, troubleshooting).
 - **Company mode** — WooCommerce store pulse (orders, low stock), profit
   math, competitor price watch, product scouting, grounded listing drafts,
   and a morning briefing. Publishing always needs approval.
+- **Full workstation agent** — apps/files/clipboard/system control,
+  reminders, weather, media keys, cleanup-to-trash (Phases A–J in
+  `docs/USAGE.md` §11): offline ears + wake word, approval-gated desktop/
+  browser hands and macros, Android bridge + official messaging channels,
+  gesture/background watching, memory graph + proactive suggestions,
+  complete commerce suite (site forge, promo reels, paper-trading
+  simulator), own-network guard + PIN vault, IoT/drone planners,
+  HUD War Room dashboard, and dev utilities (git/code summary/OpenCode
+  delegation, game/flight/bounty watchers).
 
 No Claude/Gemini API subscription? No problem: the OpenCode paths work
 keyless, and a free Google AI Studio key pasted into the Keys Hub unlocks

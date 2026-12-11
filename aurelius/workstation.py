@@ -1,0 +1,453 @@
+"""Phase A — workstation basics: apps, files, clipboard, system, reminders,
+weather, media keys, cleanup. All original, stdlib-first; platform extras
+degrade honestly when a tool is missing.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .config import DATA_DIR
+
+REMINDERS_FILE = DATA_DIR / "reminders.json"
+
+
+# ── apps ───────────────────────────────────────────────────────────────────
+
+APP_ALIASES = {
+    "notepad": "notepad", "calculator": "calc", "calc": "calc",
+    "paint": "mspaint", "explorer": "explorer", "chrome": "chrome",
+    "code": "code", "vscode": "code", "spotify": "spotify",
+    "terminal": "wt", "powershell": "powershell", "cmd": "cmd",
+    "wordpad": "write", "snipping": "snippingtool",
+}
+
+
+def open_app(name: str) -> dict:
+    """Launch an app by name/alias/path. Returns {ok, detail}."""
+    target = (name or "").strip()
+    if not target:
+        return {"ok": False, "detail": "no app name given"}
+    alias = APP_ALIASES.get(target.lower(), target)
+    try:
+        if sys.platform == "win32":
+            # startfile handles .exe, documents and shell apps uniformly.
+            os.startfile(alias)  # noqa: S606 - user's own requested app
+            return {"ok": True, "detail": f"launched {alias}"}
+        exe = shutil.which(alias) or alias
+        subprocess.Popen([exe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"ok": True, "detail": f"launched {alias}"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"could not launch {target!r}: {e}"}
+
+
+def list_processes(limit: int = 25) -> list[dict]:
+    """Running processes (Windows tasklist / POSIX ps), best-effort parse."""
+    try:
+        if sys.platform == "win32":
+            r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
+                               capture_output=True, text=True, timeout=30)
+            out = []
+            for line in (r.stdout or "").splitlines():
+                parts = [p.strip('"') for p in line.split('","')]
+                if len(parts) >= 2:
+                    out.append({"name": parts[0], "pid": parts[1]})
+                if len(out) >= limit:
+                    break
+            return out
+        r = subprocess.run(["ps", "-eo", "pid,comm"], capture_output=True,
+                           text=True, timeout=30)
+        out = []
+        for line in (r.stdout or "").splitlines()[1:]:
+            bits = line.split(None, 1)
+            if len(bits) == 2:
+                out.append({"pid": bits[0], "name": bits[1]})
+            if len(out) >= limit:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def kill_process(name_or_pid: str) -> dict:
+    """Kill by pid (or exact image name on Windows). Caller gates this."""
+    target = str(name_or_pid).strip()
+    if not target:
+        return {"ok": False, "detail": "no pid/name given"}
+    try:
+        if sys.platform == "win32":
+            args = ["taskkill", "/PID", target] if target.isdigit() \
+                else ["taskkill", "/IM", target, "/F"]
+            r = subprocess.run(args, capture_output=True, text=True, timeout=30)
+        else:
+            args = ["kill", target] if target.isdigit() else ["pkill", "-f", target]
+            r = subprocess.run(args, capture_output=True, text=True, timeout=30)
+        ok = r.returncode == 0
+        return {"ok": ok, "detail": (r.stdout or r.stderr or "").strip()[:200]}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+# ── files ──────────────────────────────────────────────────────────────────
+
+def list_files(path: str, limit: int = 30) -> dict:
+    p = Path(path).expanduser()
+    if not p.exists():
+        return {"ok": False, "detail": f"not found: {p}"}
+    if p.is_file():
+        return {"ok": True, "items": [{"name": p.name, "size": p.stat().st_size}]}
+    items = []
+    for child in sorted(p.iterdir(), key=lambda c: c.name.lower())[:limit]:
+        st = child.stat()
+        items.append({"name": child.name, "dir": child.is_dir(), "size": st.st_size})
+    return {"ok": True, "items": items}
+
+
+def search_files(root: str, query: str, limit: int = 20) -> list[str]:
+    p = Path(root).expanduser()
+    if not p.exists():
+        return []
+    q = query.lower()
+    hits = []
+    for f in p.rglob("*"):
+        if q in f.name.lower():
+            hits.append(str(f))
+            if len(hits) >= limit:
+                break
+    return hits
+
+
+def _recycle_path(path: Path) -> Path:
+    trash = DATA_DIR / "trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    dest = trash / f"{int(time.time())}_{path.name}"
+    shutil.move(str(path), str(dest))
+    return dest
+
+
+def move_to_trash(path: str) -> dict:
+    """Move a file/folder to AURELIUS trash (data/trash) — never hard-delete."""
+    p = Path(path).expanduser()
+    if not p.exists():
+        return {"ok": False, "detail": f"not found: {p}"}
+    if p.resolve() == Path.home().resolve() or str(p) in ("/", "\\"):
+        return {"ok": False, "detail": "refusing to trash a root/home directory"}
+    dest = _recycle_path(p)
+    return {"ok": True, "detail": f"moved to {dest}"}
+
+
+def read_text_file(path: str, max_chars: int = 4000) -> dict:
+    p = Path(path).expanduser()
+    if not p.is_file():
+        return {"ok": False, "detail": f"no such file: {p}"}
+    try:
+        return {"ok": True, "text": p.read_text(encoding="utf-8", errors="replace")[:max_chars]}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+# ── clipboard ──────────────────────────────────────────────────────────────
+
+def clipboard_get() -> str:
+    try:
+        if sys.platform == "win32":
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "Get-Clipboard -Raw"], capture_output=True,
+                               text=True, timeout=20)
+            return r.stdout or ""
+        if sys.platform == "darwin":
+            r = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=15)
+            return r.stdout or ""
+        for tool in ("xclip", "wl-paste"):
+            if shutil.which(tool):
+                args = [tool, "-selection", "clipboard", "-o"] if tool == "xclip" else [tool]
+                r = subprocess.run(args, capture_output=True, text=True, timeout=15)
+                return r.stdout or ""
+    except Exception:
+        pass
+    return ""
+
+
+def clipboard_set(text: str) -> bool:
+    try:
+        if sys.platform == "win32":
+            tmp = DATA_DIR / "_clip.txt"
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(text, encoding="utf-8")
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                f"Get-Content -Raw '{tmp}' | Set-Clipboard"],
+                               capture_output=True, timeout=20)
+            return r.returncode == 0
+        if sys.platform == "darwin":
+            r = subprocess.run(["pbcopy"], input=text.encode(), timeout=15)
+            return r.returncode == 0
+        if shutil.which("xclip"):
+            r = subprocess.run(["xclip", "-selection", "clipboard"],
+                               input=text.encode(), timeout=15)
+            return r.returncode == 0
+        if shutil.which("wl-copy"):
+            r = subprocess.run(["wl-copy"], input=text.encode(), timeout=15)
+            return r.returncode == 0
+    except Exception:
+        pass
+    return False
+
+
+# ── system status / settings / volume ──────────────────────────────────────
+
+def system_status() -> dict:
+    disk = shutil.disk_usage(str(Path.home()))
+    mem = {"total": None, "used_pct": None}
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            ms = MEMORYSTATUSEX()
+            ms.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):  # type: ignore[attr-defined]
+                mem = {"total_mb": ms.ullTotalPhys // (1024 * 1024),
+                       "used_pct": ms.dwMemoryLoad}
+        except Exception:
+            pass
+    battery = ""
+    if sys.platform == "win32":
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                "(Get-CimInstance Win32_Battery | Select-Object -First 1 "
+                                "BatteryStatus,EstimatedChargeRemaining | "
+                                "ForEach-Object { \"$($_.BatteryStatus):$($_.EstimatedChargeRemaining)\" })"],
+                               capture_output=True, text=True, timeout=20)
+            battery = (r.stdout or "").strip()
+        except Exception:
+            battery = ""
+    return {"platform": platform.platform(), "python": sys.version.split()[0],
+            "cpu_count": os.cpu_count(),
+            "disk_total_gb": round(disk.total / 1e9, 1),
+            "disk_free_gb": round(disk.free / 1e9, 1),
+            "memory": mem, "battery": battery or "unknown"}
+
+
+def open_settings(page: str = "") -> dict:
+    try:
+        if sys.platform == "win32":
+            target = "ms-settings:" + page if page else "ms-settings:"
+            os.startfile(target)  # noqa: S606
+            return {"ok": True, "detail": f"opened {target}"}
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "x-apple.systempreferences:" + page])
+            return {"ok": True, "detail": "opened System Settings"}
+        return {"ok": False, "detail": "settings pages are Windows/macOS; "
+                                        "Linux: use your desktop Settings app"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+def set_volume(level: int | None = None, mute: bool | None = None) -> dict:
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "volume control is Windows-only here; "
+                                        "macOS/Linux use system controls"}
+    try:
+        parts = []
+        if level is not None:
+            parts.append(f"(New-Object -ComObject WScript.Shell).SendKeys([char]175)")
+            # Precise level via CoreAudio COM is wordy; use steps from current guess.
+            steps = max(0, min(50, round(level / 2)))
+            script = ("$w=New-Object -ComObject WScript.Shell;"
+                      + "".join("$w.SendKeys([char]174);" for _ in range(50))
+                      + "".join("$w.SendKeys([char]175);" for _ in range(steps)))
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                               capture_output=True, timeout=30)
+            return {"ok": r.returncode == 0, "detail": f"volume steps={steps} (approx {level}%)"}
+        if mute is not None:
+            key = "[char]173" if mute else "[char]175"
+            script = f"(New-Object -ComObject WScript.Shell).SendKeys({key})"
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                               capture_output=True, timeout=30)
+            return {"ok": r.returncode == 0, "detail": "muted" if mute else "unmuted"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+    return {"ok": False, "detail": "give a level 0-100 or mute on/off"}
+
+
+def media_key(action: str) -> dict:
+    """Play/pause/next/prev/stop via Windows media keys."""
+    keys = {"playpause": 179, "play": 179, "pause": 179, "next": 176,
+            "prev": 177, "previous": 177, "stop": 178}
+    vk = keys.get((action or "").lower())
+    if vk is None:
+        return {"ok": False, "detail": f"unknown media action {action!r}"}
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "media keys are Windows-only here"}
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, 2, 0)  # KEYEVENTF_KEYUP
+        return {"ok": True, "detail": f"media {action} sent"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+def open_with_default_player(path: str) -> dict:
+    p = Path(path).expanduser()
+    if not p.exists():
+        return {"ok": False, "detail": f"not found: {p}"}
+    for player in ("mpv", "vlc", "ffplay"):
+        exe = shutil.which(player)
+        if exe:
+            args = [exe, str(p)] if player != "ffplay" else [exe, "-nodisp", "-autoexit", str(p)]
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"ok": True, "detail": f"playing via {player}"}
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(p))  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(p)])
+        else:
+            subprocess.Popen(["xdg-open", str(p)])
+        return {"ok": True, "detail": "opened with default player"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+# ── reminders & timers ─────────────────────────────────────────────────────
+
+def _load_reminders() -> list[dict]:
+    try:
+        return json.loads(REMINDERS_FILE.read_text(encoding="utf-8")) \
+            if REMINDERS_FILE.exists() else []
+    except Exception:
+        return []
+
+
+def _save_reminders(items: list[dict]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    REMINDERS_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+
+def add_reminder(text: str, due_in_seconds: float) -> dict:
+    items = _load_reminders()
+    item = {"text": text, "due_at": time.time() + max(0, due_in_seconds),
+            "created_at": time.time(), "done": False}
+    items.append(item)
+    _save_reminders(items)
+    return item
+
+
+def due_reminders(now: float | None = None) -> list[dict]:
+    now = time.time() if now is None else now
+    return [r for r in _load_reminders() if not r.get("done") and r["due_at"] <= now]
+
+
+def mark_reminders_done(items: list[dict]) -> None:
+    all_items = _load_reminders()
+    stamps = {(r["created_at"], r["text"]) for r in items}
+    for r in all_items:
+        if (r.get("created_at"), r.get("text")) in stamps:
+            r["done"] = True
+    _save_reminders(all_items)
+
+
+def list_reminders() -> list[dict]:
+    return sorted(_load_reminders(), key=lambda r: r["due_at"])
+
+
+def parse_duration(text: str) -> float | None:
+    """'10m', '1h30m', '45s', '2 hours' -> seconds (or None)."""
+    t = (text or "").lower()
+    total = 0.0
+    found = False
+    for num, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(h|hr|hour|hours|m|min|mins|minute|minutes|s|sec|secs|second|seconds)?", t):
+        if unit in ("h", "hr", "hour", "hours"):
+            total += float(num) * 3600; found = True
+        elif unit in ("m", "min", "mins", "minute", "minutes"):
+            total += float(num) * 60; found = True
+        elif unit in ("s", "sec", "secs", "second", "seconds"):
+            total += float(num); found = True
+        elif unit == "" and num:
+            continue
+    return total if found else None
+
+
+# ── weather (Open-Meteo, free, no key) ──────────────────────────────────────
+
+def weather(city: str = "") -> dict:
+    import requests
+
+    q = (city or "").strip()
+    params = {"current_weather": "true", "forecast_days": "1"}
+    if q:
+        geo = requests.get("https://geocoding-api.open-meteo.com/v1/search",
+                           params={"name": q, "count": "1"}, timeout=20)
+        results = (geo.json() or {}).get("results") or []
+        if not results:
+            return {"ok": False, "detail": f"place not found: {q}"}
+        lat, lon = results[0]["latitude"], results[0]["longitude"]
+        params.update({"latitude": lat, "longitude": lon})
+        place = results[0].get("name", q)
+    else:
+        params.update({"latitude": 13.08, "longitude": 80.27})  # Chennai default
+        place = "Chennai (default — say a city to change)"
+    r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=20)
+    r.raise_for_status()
+    cur = (r.json() or {}).get("current_weather") or {}
+    codes = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast",
+             45: "fog", 51: "light drizzle", 61: "light rain", 63: "rain",
+             71: "snow", 80: "rain showers", 95: "thunderstorm"}
+    return {"ok": True, "place": place, "temp_c": cur.get("temperature"),
+            "wind_kmh": cur.get("windspeed"),
+            "condition": codes.get(cur.get("weathercode"), "unknown")}
+
+
+# ── cleanup (Phase A purge: list first, trash only via approval) ───────────
+
+def find_cleanup_candidates(min_mb: float = 100.0, limit: int = 20) -> list[dict]:
+    """Large files in home Downloads/Desktop + temp dir, biggest first."""
+    import tempfile
+    roots = [Path.home() / "Downloads", Path.home() / "Desktop",
+             Path(tempfile.gettempdir())]
+    found = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for f in root.rglob("*"):
+            try:
+                if f.is_file() and f.stat().st_size >= min_mb * 1024 * 1024:
+                    found.append({"path": str(f),
+                                  "mb": round(f.stat().st_size / 1e6, 1)})
+            except OSError:
+                continue
+    found.sort(key=lambda x: -x["mb"])
+    return found[:limit]
+
+
+# ── shell (approval-gated by caller) ────────────────────────────────────────
+
+def run_shell(command: str, timeout: int = 120) -> dict:
+    try:
+        r = subprocess.run(command, shell=True, capture_output=True,
+                           text=True, timeout=timeout, cwd=str(Path.home()))
+        return {"ok": r.returncode == 0, "rc": r.returncode,
+                "stdout": (r.stdout or "")[:3000], "stderr": (r.stderr or "")[:1000]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "rc": -1, "stdout": "", "stderr": "timed out"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "rc": -1, "stdout": "", "stderr": str(e)[:300]}

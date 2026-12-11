@@ -46,6 +46,9 @@ _BUILTIN_PROFILES = {
     "aurelius_prime": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                        "pitch": 0.86, "intensity": 0.7, "rate": -1},
+    "aurelius_hindi": {"edge_voice": "hi-IN-MadhurNeural", "engine": "edge",
+                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
+                       "pitch": 0.85, "intensity": 0.5, "rate": 0},
     "aurelius_cold": {"edge_voice": "en-GB-ThomasNeural", "engine": "edge",
                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                       "pitch": 0.80, "intensity": 0.9, "rate": -2},
@@ -499,6 +502,15 @@ def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict
         return {"ok": False, "engine": "", "profile": current_profile(), "wav": "", "seconds": 0}
     if len(text) > 900:
         text = text[:900]
+    # Hindi auto-routing: Devanagari text speaks with the Hindi profile
+    # unless the Boss explicitly picked a voice for this utterance.
+    if profile_name is None:
+        from .ears import looks_hindi
+
+        cur = current_profile()
+        if cur in ("aurelius_villain", "aurelius_prime", "aurelius_natural") \
+                and looks_hindi(text):
+            profile_name = "aurelius_hindi"
     res = synthesize(text, profile_name)
     if res["ok"] and play:
         res["played"] = play_wav(Path(res["wav"]))

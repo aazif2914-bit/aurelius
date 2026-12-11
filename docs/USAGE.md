@@ -200,7 +200,62 @@ Configure WooCommerce in `config/config.json`:
 
 ---
 
-## 11. Troubleshooting
+## 11. Full capability map (Phases A–J)
+
+**Phase A — Workstation:** `open app <name>` · `files <path>` ·
+`find <query> in <path>` · `read file <path>` · `trash <path>` (approval →
+moves to `data/trash/`, never hard-deletes) · `clipboard` / `clipboard set …` ·
+`system status` · `processes` · `kill <pid>` (approval) · `run shell <cmd>`
+(approval) · `settings [page]` · `volume <0-100>|mute|unmute` · `media playpause|next|prev` ·
+`play <path>` · `remind <10m|1h> | <text>` · `reminders` · `weather [city]` ·
+`cleanup scan`
+
+**Phase B — Ears:** `listen [seconds]` (Windows built-in offline recognition;
+Vosk if you add a model) · `wake` (wake-word loop, then it acts on what you
+say next) · `meeting transcribe <wav>` · Hindi auto-routing (Devanagari text
+speaks with the `aurelius_hindi` profile)
+
+**Phase C — Hands:** `click <x> <y>` · `type <text>` · `press <ctrl+c>` ·
+`scroll <n>` · `macro create/run/list` — all execution approval-gated with the
+exact action described first · `windows` · `workspace left|right|quarters` ·
+`web read <url>` · `web task goto … ; fill … ; click … ; extract` (approval) ·
+`web search <q>`
+
+**Phase D — Phone & messaging:** `phone status` · `phone notifications` ·
+`phone open <package>` (approval, needs ADB + authorized device) ·
+`send telegram|whatsapp|sms <…> | <text>` and `send email <to> | <subject> | <body>`
+(all approval-gated; configure channels under `telegram`/`smtp`/`whatsapp`
+in `config/config.json`)
+
+**Phase E — Perception:** `gesture test` / `gesture watch` (local webcam,
+optional OpenCV) · `watch folder <path>` · `memory graph` · `proactive`
+(suggestions) · `evolve` (your most-run commands) · `recall today`
+
+**Phase F — Commerce depth:** `supplier add/list` · `site forge <title> | <price>`
+(real HTML page in `data/sites/`) · `promo reel <title> | <price>` (ffmpeg
+slideshow video, or PNG slides) · `ad plan <budget> <cpc> [ctr]` ·
+`flip <query> | <cost>` · `orders` · `order set <id> <status>` (approval) ·
+`store doctor` · `intel` · `paper buy/sell/portfolio` (simulator only)
+
+**Phase G — Network guard & vault:** `net scan` (approval; your local
+network only) · `net ports` · `net baseline` · `sentry` (new-device alerts) ·
+`watch urls <url,…>` · `vault set/unlock/status` (local PIN — no biometrics,
+no face/voice identification)
+
+**Phase H — Hardware:** `iot list` · `iot send <name> <msg>` (approval;
+webhook or MQTT devices you declare in `config.json`) · `drone plan <name> |
+<lat,lng> …` + `drone list/simulate` (planner/simulator only — nothing flies) ·
+`airspace <lat> <lng>` (honest checklist; no live airspace API wired)
+
+**Phase I — HUD/War Room:** dashboard orb + systems/insights panel
+(`/api/insights`: system status, proactive suggestions, top memory entities)
+
+**Phase J — Developer & life:** `git check [path]` · `code summary [path]` ·
+`dev task <prompt>` (approval → delegates to local OpenCode CLI) ·
+`game check <steam-appid>` · `flight <from> <to> [date]` (search link) ·
+`bounty watch <url,…>` (scope-page watcher only — test nothing out of scope)
+
+## 12. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -212,7 +267,7 @@ Configure WooCommerce in `config/config.json`:
 | Setup prompts annoy you | `AURELIUS_SKIP_OPENCODE_INSTALL=1`, `AURELIUS_SKIP_VOICE_SETUP=1`, flags `--skip-opencode` / `--skip-voice` |
 | Start over clean | Delete `data/` (memory) and/or `config/keys.json`; first-setup prompts return |
 
-## 12. Safety rules (the short version)
+## 13. Safety rules (the short version)
 
 Keys stay local and git-ignored · important actions need your approval ·
 screen-looking is on your request · watch only accounts you're entitled

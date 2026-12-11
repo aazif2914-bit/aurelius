@@ -53,6 +53,12 @@ HELP = """Commands:
   voice list / voice set <profile> / voice setup / voice on|off / voice test / voice say <text>
   autostart on|off|status        start AURELIUS automatically at login
   ask <question>           grounded Q&A over memory
+  Phase A-J (see docs/USAGE.md): open app/files/find/trash/clipboard/system status/
+  processes/weather/reminders · listen/wake/meeting transcribe · click/type/press/
+  macro/windows/workspace · web read/task/search · phone status/notifications/send ·
+  gesture/watch folder/memory graph/proactive · supplier/site forge/promo reel/ad plan/
+  flip/orders/store doctor/intel/paper · net scan/ports/baseline/sentry/vault ·
+  iot/drone/airspace · git check/code summary/dev task/game check/flight/bounty
   help / exit"""
 
 
@@ -105,6 +111,12 @@ class Brain:
         t = (text or "").strip()
         low = t.lower()
         m = self.memory
+        try:  # command-frequency tracking for self-evolution suggestions
+            first = low.split()[0] if low.split() else ""
+            if first:
+                m.audit("boss", f"cmd:{first}", t[:120])
+        except Exception:
+            pass
 
         if low in ("", "exit", "quit"):
             return "Standing by, Boss."
@@ -310,6 +322,613 @@ class Brain:
             return ("Post queued, Boss." if ok_now else
                     f"Approval #{aid} required before posting — "
                     f"`approvals`, then `approve {aid}`.")
+        # ── Phase A: workstation ───────────────────────────────────────────
+        if low.startswith("open app "):
+            from .workstation import open_app
+            r = open_app(t[9:].strip())
+            return f"{r['detail']}, Boss." if r["ok"] else f"Could not open that, Boss: {r['detail']}"
+        if low.startswith("files "):
+            from .workstation import list_files
+            r = list_files(t[6:].strip() or ".")
+            if not r.get("ok"):
+                return f"Boss: {r['detail']}"
+            return "\n".join(
+                f"• {'[dir] ' if i.get('dir') else ''}{i['name']}" for i in r["items"]) or "Empty, Boss."
+        if low.startswith("find "):
+            from .workstation import search_files
+            rest = t[5:].strip()
+            query, _, root = rest.partition(" in ")
+            hits = search_files(root.strip() or ".", query.strip())
+            return ("\n".join(f"• {h}" for h in hits) if hits
+                    else "Nothing found, Boss.")
+        if low.startswith("read file "):
+            from .workstation import read_text_file
+            r = read_text_file(t[10:].strip())
+            return r["text"] if r.get("ok") else f"Boss: {r['detail']}"
+        if low.startswith("trash "):
+            path = t[6:].strip()
+            ok_now, aid = m.request_action("purge_execute", f"move to trash: {path}",
+                                           json.dumps({"path": path}))
+            return ("Moved." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to move it to AURELIUS trash.")
+        if low == "clipboard":
+            from .workstation import clipboard_get
+            val = clipboard_get()
+            return f"Clipboard, Boss:\n{val[:2000]}" if val else "Clipboard is empty, Boss."
+        if low.startswith("clipboard set "):
+            from .workstation import clipboard_set
+            ok = clipboard_set(t[14:].strip())
+            return "Copied to clipboard, Boss." if ok else "Clipboard write failed, Boss."
+        if low == "system status":
+            from .workstation import system_status
+            st = system_status()
+            return (f"System, Boss: {st['platform']} · Python {st['python']} · "
+                    f"CPU cores {st['cpu_count']} · disk {st['disk_free_gb']}/"
+                    f"{st['disk_total_gb']} GB free · memory {st['memory']} · "
+                    f"battery {st['battery']}")
+        if low == "processes":
+            from .workstation import list_processes
+            procs = list_processes()
+            return "\n".join(f"• {p['pid']} {p['name']}" for p in procs) or "No process list, Boss."
+        if low.startswith("kill "):
+            target = t[5:].strip()
+            ok_now, aid = m.request_action("system_command", f"kill process: {target}",
+                                           json.dumps({"kill": target}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to kill {target}.")
+        if low.startswith("run shell "):
+            cmd_text = t[10:].strip()
+            ok_now, aid = m.request_action("system_command", f"run shell: {cmd_text[:120]}",
+                                           json.dumps({"shell": cmd_text}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to run it.")
+        if low.startswith("settings"):
+            from .workstation import open_settings
+            r = open_settings(t[8:].strip())
+            return r["detail"] if r["ok"] else f"Boss: {r['detail']}"
+        if low.startswith("volume "):
+            from .workstation import set_volume
+            rest = t[7:].strip().lower()
+            if rest == "mute":
+                r = set_volume(mute=True)
+            elif rest == "unmute":
+                r = set_volume(mute=False)
+            else:
+                try:
+                    r = set_volume(level=int(float(rest)))
+                except ValueError:
+                    return "Usage: volume <0-100> | mute | unmute"
+            return r["detail"] if r["ok"] else f"Boss: {r['detail']}"
+        if low.startswith("media "):
+            from .workstation import media_key
+            r = media_key(t[6:].strip())
+            return r["detail"] if r["ok"] else f"Boss: {r['detail']}"
+        if low.startswith("play "):
+            from .workstation import open_with_default_player
+            r = open_with_default_player(t[5:].strip())
+            return r["detail"] if r["ok"] else f"Boss: {r['detail']}"
+        if low.startswith("remind "):
+            from .workstation import add_reminder, parse_duration
+            rest = t[7:].strip()
+            head, sep, tail = rest.partition("|")
+            secs = parse_duration(head)
+            if secs is None or not sep:
+                return "Usage: remind <10m|1h30m> | <text>"
+            item = add_reminder(tail.strip(), secs)
+            return f"Reminder set for {int(secs)}s from now, Boss: {item['text']}"
+        if low == "reminders":
+            from .workstation import list_reminders
+            items = [r for r in list_reminders() if not r.get("done")]
+            if not items:
+                return "No pending reminders, Boss."
+            import time as _t
+            return "\n".join(
+                f"• in {max(0, int(r['due_at'] - _t.time()))}s: {r['text']}" for r in items)
+        if low.startswith("weather"):
+            from .workstation import weather
+            try:
+                w = weather(t[7:].strip())
+                if w.get("ok"):
+                    return (f"Weather in {w['place']}, Boss: {w['temp_c']}°C, "
+                            f"{w['condition']}, wind {w['wind_kmh']} km/h.")
+                return f"Boss: {w.get('detail')}"
+            except Exception as e:  # noqa: BLE001
+                return f"Weather unavailable, Boss: {str(e)[:150]}"
+        if low == "cleanup scan":
+            from .workstation import find_cleanup_candidates
+            cands = find_cleanup_candidates()
+            if not cands:
+                return "No large cleanup candidates found, Boss."
+            return "\n".join(f"• {c['mb']} MB — {c['path']}" for c in cands) \
+                + "\nTrash one with: trash <path>"
+
+        # ── Phase B: ears ──────────────────────────────────────────────────
+        if low.startswith("listen"):
+            from .ears import listen_once
+            bits = t.split()
+            timeout = int(bits[1]) if len(bits) > 1 and bits[1].isdigit() else 10
+            res = listen_once(timeout_s=timeout)
+            if res.get("ok"):
+                return f"Heard, Boss: {res['text']}"
+            return f"I couldn't hear anything, Boss ({res.get('detail')})"
+        if low == "wake":
+            from .ears import wake_loop
+            heard_box = {}
+            loop_res = wake_loop(max_cycles=24, timeout_s=5,
+                                 on_wake=lambda txt: heard_box.update(text=txt))
+            if not loop_res.get("woke"):
+                return "No wake word heard in 2 minutes, Boss. Standing by."
+            said = heard_box.get("text", "")
+            remainder = said.lower()
+            for w in ("hey aurelius", "aurelius", "aurellius"):
+                remainder = remainder.replace(w, " ")
+            remainder = remainder.strip(" ,")
+            return (f"Awake, Boss. Heard: {said}"
+                    + (f"\n» {self.handle(remainder)}" if remainder.strip()
+                       and remainder.strip() != said.strip().lower() else ""))
+        if low.startswith("meeting transcribe "):
+            from .ears import scribe_meeting
+            r = scribe_meeting(m, t[len("meeting transcribe "):].strip())
+            return (f"Meeting scribed, Boss: {r['transcript']} ({r['chars']} chars → memory)."
+                    if r.get("ok") else f"Boss: {r.get('detail') or r}")
+        if low == "audio status":
+            from .ears import audio_capabilities
+            caps = audio_capabilities()
+            return "Audio/ears, Boss: " + ", ".join(
+                f"{k}={'ready' if v else 'unavailable'}" for k, v in caps.items())
+
+        # ── Phase C: hands + web ───────────────────────────────────────────
+        if low.startswith("click "):
+            bits = t[6:].split()
+            if len(bits) < 2:
+                return "Usage: click <x> <y>"
+            action = {"do": "click", "x": float(bits[0]), "y": float(bits[1])}
+            ok_now, aid = m.request_action("desktop_control", f"click at ({bits[0]}, {bits[1]})",
+                                           json.dumps(action))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to click there.")
+        if low.startswith("type "):
+            action = {"do": "type", "text": t[5:].strip()}
+            ok_now, aid = m.request_action("desktop_control", f"type: {action['text'][:80]!r}",
+                                           json.dumps(action))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to type that.")
+        if low.startswith("press "):
+            action = {"do": "key", "key": t[6:].strip()}
+            ok_now, aid = m.request_action("desktop_control", f"press keys: {action['key']}",
+                                           json.dumps(action))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to press {action['key']}.")
+        if low.startswith("macro create "):
+            from .hands import parse_macro_steps, save_macro
+            rest = t[len("macro create "):].strip()
+            name, sep, steps_text = rest.partition("|")
+            if not sep:
+                return "Usage: macro create <name> | <step> ; <step> …"
+            steps = parse_macro_steps(steps_text)
+            save_macro(name.strip(), steps)
+            return f"Macro '{name.strip()}' saved ({len(steps)} steps), Boss. `macro run {name.strip()}` to execute (approval-gated)."
+        if low == "macro list":
+            from .hands import load_macros
+            macros = load_macros()
+            return ("\n".join(f"• {n}: {len(s)} steps" for n, s in macros.items())
+                    if macros else "No macros yet, Boss.")
+        if low.startswith("macro run "):
+            from .hands import load_macros
+            name = t[10:].strip()
+            steps = load_macros().get(name)
+            if not steps:
+                return f"No macro {name!r}, Boss. `macro list` to see them."
+            ok_now, aid = m.request_action("macro_run", f"run macro '{name}' ({len(steps)} steps)",
+                                           json.dumps({"steps": steps}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to run macro '{name}'.")
+        if low == "windows":
+            from .hands import list_windows
+            wins = list_windows()
+            return ("\n".join(f"• {w.get('app', '')} — {w.get('title', '')}" for w in wins)
+                    if wins else "No window list available, Boss (needs pygetwindow or PowerShell).")
+        if low.startswith("workspace "):
+            preset = t[10:].strip()
+            ok_now, aid = m.request_action("desktop_control", f"arrange windows: {preset}",
+                                           json.dumps({"do": "arrange", "preset": preset}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to arrange windows ({preset}).")
+        if low.startswith("web read "):
+            from .web_tasks import fetch_page
+            r = fetch_page(t[9:].strip())
+            if r.get("ok"):
+                return f"{r.get('title') or 'Page'}\n{r.get('text', '')[:2500]}"
+            return f"Boss: {r.get('detail') or 'fetch failed'}"
+        if low.startswith("web task "):
+            from .web_tasks import parse_steps
+            steps = parse_steps(t[9:].strip())
+            ok_now, aid = m.request_action("web_action", f"web task ({len(steps)} steps)",
+                                           json.dumps({"steps": steps}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to run these browser steps.")
+        if low.startswith("web search "):
+            rows = scout(t[len("web search "):].strip())
+            return ("\n".join(f"• {r['title']} — {r['url']}" for r in rows)
+                    if rows else "Search came back empty, Boss.")
+
+        # ── Phase D: phone & messaging ─────────────────────────────────────
+        if low == "phone status":
+            from .phone import capabilities, device_info
+            caps = capabilities()
+            info = device_info()
+            lines = [f"Phone bridge, Boss: adb={'ready' if caps['adb'] else 'missing'}, "
+                     f"devices={caps['devices']}, telegram={'ready' if caps['telegram'] else 'not set'}, "
+                     f"smtp={'ready' if caps['smtp'] else 'not set'}, "
+                     f"whatsapp={'ready' if caps['whatsapp'] else 'not set'}"]
+            if info.get("ok"):
+                lines.append(f"Device: {info.get('brand')} {info.get('model')} (Android {info.get('android')})")
+            else:
+                lines.append(f"Device: {info.get('detail')}")
+            return "\n".join(lines)
+        if low == "phone notifications":
+            from .phone import notifications as phone_notifications
+            items = phone_notifications()
+            return ("\n".join(f"• [{n['package']}] {n['title']}: {n['text']}" for n in items)
+                    if items else "No phone notifications visible (connect a device over ADB), Boss.")
+        if low.startswith("phone open "):
+            pkg = t[len("phone open "):].strip()
+            ok_now, aid = m.request_action("phone_action", f"open phone app: {pkg}",
+                                           json.dumps({"op": "open_app", "package": pkg}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to open it on the phone.")
+        if low.startswith("send telegram "):
+            payload = {"channel": "telegram", "text": t[len("send telegram "):].strip()}
+            ok_now, aid = m.request_action("send_message", f"telegram: {payload['text'][:80]}",
+                                           json.dumps(payload))
+            return ("Sent." if ok_now else f"Approval #{aid} required — `approve {aid}` to send.")
+        if low.startswith("send email "):
+            rest = t[len("send email "):].strip()
+            bits = rest.split("|")
+            if len(bits) < 3:
+                return "Usage: send email <to> | <subject> | <body>"
+            payload = {"channel": "email", "to": bits[0].strip(),
+                       "subject": bits[1].strip(), "body": "|".join(bits[2:]).strip()}
+            ok_now, aid = m.request_action("send_message", f"email to {payload['to']}",
+                                           json.dumps(payload))
+            return ("Sent." if ok_now else f"Approval #{aid} required — `approve {aid}` to send.")
+        if low.startswith("send whatsapp "):
+            rest = t[len("send whatsapp "):].strip()
+            phone, sep, text = rest.partition("|")
+            if not sep:
+                return "Usage: send whatsapp <phone> | <text>"
+            payload = {"channel": "whatsapp", "to": phone.strip(), "text": text.strip()}
+            ok_now, aid = m.request_action("send_message", f"whatsapp: {payload['text'][:80]}",
+                                           json.dumps(payload))
+            return ("Sent." if ok_now else f"Approval #{aid} required — `approve {aid}` to send.")
+        if low.startswith("send sms "):
+            rest = t[len("send sms "):].strip()
+            phone, sep, text = rest.partition("|")
+            if not sep:
+                return "Usage: send sms <number> | <text>"
+            payload = {"channel": "sms", "to": phone.strip(), "text": text.strip()}
+            ok_now, aid = m.request_action("send_message", f"sms: {payload['text'][:80]}",
+                                           json.dumps(payload))
+            return ("Sent." if ok_now else f"Approval #{aid} required — `approve {aid}` to send.")
+
+        # ── Phase E: perception & proactive ────────────────────────────────
+        if low == "gesture test":
+            from .perception import capture_frame
+            r = capture_frame()
+            return (f"Camera snapshot saved: {r['path']}, Boss." if r.get("ok")
+                    else f"Boss: {r.get('detail')}")
+        if low == "gesture watch":
+            from .perception import watch_motion
+            r = watch_motion(samples=3)
+            if r.get("ok"):
+                return (f"Gesture watch, Boss: max motion {r['max_motion']} — "
+                        f"{'movement detected' if r['moved'] else 'still scene'}.")
+            return f"Boss: {r.get('detail')}"
+        if low.startswith("watch folder "):
+            from .perception import scan_folder
+            r = scan_folder(t[len("watch folder "):].strip())
+            if not r.get("ok"):
+                return f"Boss: {r['detail']}"
+            news = r["new"] + r["changed"]
+            for f in news[:10]:
+                m.remember(f"folder change: {f}", source="background-monitor", topic="watcher")
+            return (f"Folder watch, Boss: {len(news)} new/changed file(s) stored to memory."
+                    if news else "No changes since last scan, Boss.")
+        if low == "memory graph":
+            from .perception import memory_graph
+            g = memory_graph(m)
+            lines = ["Memory graph, Boss:"]
+            lines += [f"• {e['name']} ×{e['count']}" for e in g["entities"]]
+            lines += [f"  link: {r['a']} ↔ {r['b']} ×{r['count']}" for r in g["relations"][:5]]
+            return "\n".join(lines)
+        if low == "proactive":
+            from .perception import proactive_suggestions
+            return "Proactive check, Boss:\n" + "\n".join(
+                f"• {s}" for s in proactive_suggestions(m))
+        if low == "evolve":
+            from .perception import top_commands
+            tops = top_commands(m)
+            if not tops:
+                return "No command history yet, Boss — use me a while first."
+            return ("Self-evolution scan, Boss — your most-run commands:\n"
+                    + "\n".join(f"• {c['command']} ×{c['count']}" for c in tops)
+                    + "\nTurn a repeated sequence into a macro: `macro create <name> | <steps>`")
+        if low == "recall today":
+            from .perception import recall_today
+            facts, audit_rows = recall_today(m)
+            lines = [f"Last 24h, Boss: {len(facts)} fact(s), {len(audit_rows)} action(s)."]
+            lines += [f"• {f['text'][:120]}" for f in facts[:10]]
+            return "\n".join(lines)
+
+        # ── Phase F: commerce depth ────────────────────────────────────────
+        if low.startswith("supplier add "):
+            from .commerce2 import supplier_add
+            bits = [b.strip() for b in t[len("supplier add "):].split("|")]
+            name = bits[0] if bits else ""
+            r = supplier_add(m, name, bits[1] if len(bits) > 1 else "",
+                             bits[2] if len(bits) > 2 else "")
+            return f"Supplier stored, Boss: {r['text']}" if r["ok"] else "Already in the vault, Boss."
+        if low == "supplier list":
+            from .commerce2 import supplier_list
+            rows = supplier_list(m)
+            return ("\n".join(f"• {r['detail']}" for r in rows)
+                    if rows else "Supplier vault is empty, Boss.")
+        if low.startswith("site forge "):
+            from .commerce2 import forge_site
+            rest = t[len("site forge "):].strip()
+            title, sep, ptxt = rest.partition("|")
+            price = None
+            if sep:
+                try:
+                    price = float(re.sub(r"[^\d.]", "", ptxt) or 0) or None
+                except ValueError:
+                    price = None
+            facts = [r["text"] for r in m.recall(title.strip(), limit=8)]
+            r = forge_site(title.strip(), facts, price)
+            return f"Site forged, Boss: {r['path']} (draft page — review before publishing)."
+        if low.startswith("promo reel "):
+            from .commerce2 import forge_reel
+            rest = t[len("promo reel "):].strip()
+            title, sep, ptxt = rest.partition("|")
+            price = None
+            if sep:
+                try:
+                    price = float(re.sub(r"[^\d.]", "", ptxt) or 0) or None
+                except ValueError:
+                    price = None
+            facts = [r["text"] for r in m.recall(title.strip(), limit=5)]
+            r = forge_reel(title.strip(), facts, price)
+            if r.get("video"):
+                return f"Promo reel ready, Boss: {r['video']}"
+            return f"Slides ready ({' · '.join(r.get('slides', []))}), Boss — {r.get('detail', '')}"
+        if low.startswith("ad plan "):
+            from .commerce2 import ad_plan
+            nums = [float(x) for x in re.findall(r"[\d.]+", t)]
+            if len(nums) < 2:
+                return "Usage: ad plan <budget> <cpc> [ctr_pct]"
+            r = ad_plan(nums[0], nums[1], nums[2] if len(nums) > 2 else 1.0)
+            return (f"Ad plan, Boss: budget {r['budget']} at CPC {r['cpc']} ≈ "
+                    f"{r['est_clicks']} clicks / {r['est_impressions']} impressions at {nums[2] if len(nums)>2 else 1.0}% CTR. {r['note']}")
+        if low.startswith("flip "):
+            from .commerce2 import flip_hunt
+            rest = t[5:].strip()
+            query, sep, ptxt = rest.partition("|")
+            nums = [float(x) for x in re.findall(r"[\d.]+", ptxt)] if sep else []
+            if not nums:
+                return "Usage: flip <query> | <your cost> [fees]"
+            r = flip_hunt(query.strip(), nums[0], nums[1] if len(nums) > 1 else 0.0)
+            if not r["results"]:
+                return "Flip hunt found no priced competitors, Boss (pages may not list machine-readable prices)."
+            return "\n".join(
+                f"• competitor ${x['competitor_price']} → your margin ${x['your_margin']} — {x['url']}"
+                for x in r["results"])
+        if low == "orders":
+            from .commerce2 import order_desk
+            try:
+                r = order_desk()
+                lines = [f"Order desk, Boss: {r['count']} processing order(s), totals {r['totals_by_currency']}."]
+                lines += [f"• #{o['id']} {o['total']} {o['currency']}" for o in r["orders"][:10]]
+                return "\n".join(lines)
+            except Exception as e:  # noqa: BLE001
+                return f"Store not reachable, Boss: {str(e)[:250]}"
+        if low.startswith("order set "):
+            bits = t[len("order set "):].split()
+            if len(bits) < 2 or not bits[0].isdigit():
+                return "Usage: order set <id> <status>"
+            ok_now, aid = m.request_action(
+                "store_write", f"order #{bits[0]} -> {bits[1]}",
+                json.dumps({"order_id": int(bits[0]), "status": bits[1]}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to change the order status.")
+        if low == "store doctor":
+            from .commerce2 import store_doctor
+            r = store_doctor()
+            if not r.get("checks"):
+                return f"Store Doctor, Boss: {r.get('detail')}"
+            return "Store Doctor, Boss:\n" + "\n".join(
+                f"• {c['name']}: {'OK' if c.get('ok') else 'FAIL'} "
+                f"{c.get('status', c.get('ms', c.get('detail', '')))}" for c in r["checks"])
+        if low == "intel":
+            from .commerce2 import business_intel
+            return business_intel(m)
+        if low.startswith("paper buy ") or low.startswith("paper sell "):
+            from .commerce2 import paper_trade
+            side = "buy" if low.startswith("paper buy ") else "sell"
+            rest = t[len("paper buy "):].strip() if side == "buy" else t[len("paper sell "):].strip()
+            bits = rest.split()
+            if len(bits) < 3:
+                return "Usage: paper buy|sell <SYMBOL> <qty> <price>"
+            try:
+                r = paper_trade(bits[0], float(bits[1]), float(bits[2]), side)
+            except ValueError:
+                return "Quantity and price must be numbers, Boss."
+            return (f"Paper {side} done, Boss: {r.get('symbol')} — cash {r.get('cash')}. {r.get('note', '')}"
+                    if r.get("ok") else f"Boss: {r.get('detail')}")
+        if low == "paper portfolio":
+            from .commerce2 import paper_portfolio
+            r = paper_portfolio()
+            lines = [f"Paper portfolio, Boss: cash {r['cash']}, equity {r['equity']} (SIMULATION)."]
+            lines += [f"• {p['symbol']} qty {p['qty']} avg {p['avg']} last {p['last']} pnl {p['pnl']}"
+                      for p in r["positions"]]
+            return "\n".join(lines)
+
+        # ── Phase G: network guard + vault ─────────────────────────────────
+        if low == "net scan":
+            ok_now, aid = m.request_action("network_scan", "scan local network (ping sweep + ARP)",
+                                           "{}")
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to scan your local network.")
+        if low == "net ports":
+            from .network_guard import listening_ports
+            r = listening_ports()
+            rows = r.get("sources") or []
+            return ("\n".join(f"• {x.get('local', x.get('raw', ''))} pid={x.get('pid', '')}"
+                              for x in rows[:20]) if rows
+                    else f"No listener data, Boss ({r.get('detail') or 'none found'}).")
+        if low == "net baseline":
+            from .network_guard import save_baseline, scan_network
+            r = scan_network()
+            if r.get("ok"):
+                save_baseline(r["devices"])
+                return f"Baseline saved, Boss: {len(r['devices'])} device(s) remembered."
+            return f"Boss: {r.get('detail')}"
+        if low == "sentry":
+            from .network_guard import scan_network, sentry_compare
+            r = scan_network()
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            cmp = sentry_compare(r["devices"])
+            if cmp["alert"]:
+                return ("⚠️ Sentry, Boss — NEW device(s) on your network:\n"
+                        + "\n".join(f"• {d['ip']} {d['mac']}" for d in cmp["new_devices"]))
+            return (f"Sentry clear, Boss: {cmp['current']} device(s), "
+                    f"{cmp['baseline']} in baseline, nothing new.")
+        if low.startswith("watch urls "):
+            from .network_guard import watch_urls
+            urls = [u.strip() for u in t[len("watch urls "):].split(",") if u.strip()]
+            rows = watch_urls(urls)
+            return "\n".join(f"• {x['url']} — {'OK ' + str(x.get('status')) if x.get('ok') else 'DOWN ' + str(x.get('detail') or x.get('status'))}"
+                             for x in rows) or "No URLs given, Boss."
+        if low.startswith("vault set "):
+            from .network_guard import vault_set
+            r = vault_set(t[len("vault set "):].strip())
+            return "PIN vault sealed, Boss." if r["ok"] else f"Boss: {r['detail']}"
+        if low.startswith("vault unlock "):
+            from .network_guard import vault_verify
+            pin = t[len("vault unlock "):].strip()
+            ok = vault_verify(pin)
+            m.audit("boss", "vault_unlock", "ok" if ok else "failed")
+            return "Vault unlocked, Boss." if ok else "Wrong PIN, Boss. Attempt logged."
+        if low == "vault status":
+            from .network_guard import vault_status
+            st = vault_status()
+            return ("PIN vault: set (use `vault unlock <pin>` to verify)."
+                    if st["set"] else "No PIN vault yet — `vault set <pin>`.")
+
+        # ── Phase H: IoT + drone planner ───────────────────────────────────
+        if low == "iot list":
+            from .hardware import iot_devices
+            devs = iot_devices()
+            return ("\n".join(f"• {d.get('name')} ({d.get('type')})" for d in devs)
+                    if devs else "No IoT devices in config.json `iot[]`, Boss.")
+        if low.startswith("iot send "):
+            rest = t[len("iot send "):].strip()
+            name, _, msg = rest.partition(" ")
+            ok_now, aid = m.request_action("iot_action", f"IoT {name} <- {msg[:60]}",
+                                           json.dumps({"name": name, "message": msg}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to send it.")
+        if low.startswith("drone plan "):
+            from .hardware import plan_mission
+            rest = t[len("drone plan "):].strip()
+            name, sep, pts = rest.partition("|")
+            if not sep:
+                return "Usage: drone plan <name> | <lat,lng> <lat,lng> …"
+            wps = []
+            for tok in pts.replace(";", " ").split():
+                try:
+                    la, lo = tok.split(",")
+                    wps.append((float(la), float(lo)))
+                except ValueError:
+                    continue
+            r = plan_mission(name.strip(), wps)
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            return (f"Drone mission planned (SIMULATION), Boss: {r['distance_m']}m, "
+                    f"~{r['eta_s']}s, battery ~{r['battery_pct']}%. "
+                    + (" ".join(r.get("warnings") or [])))
+        if low == "drone list":
+            from .hardware import list_missions
+            names = list_missions()
+            return ("\n".join(f"• {n}" for n in names) if names
+                    else "No drone missions planned yet, Boss.")
+        if low.startswith("drone simulate "):
+            from .hardware import simulate_mission
+            r = simulate_mission(t[len("drone simulate "):].strip())
+            return (f"Simulation, Boss: {r['mission']['name']} — "
+                    f"{r['mission']['distance_m']}m in ~{r['mission']['eta_s']}s. "
+                    "No drone was flown." if r.get("ok") else f"Boss: {r.get('detail')}")
+        if low.startswith("airspace "):
+            from .hardware import airspace_checklist
+            bits = t[len("airspace "):].split()
+            try:
+                lat, lng = float(bits[0]), float(bits[1])
+            except (ValueError, IndexError):
+                return "Usage: airspace <lat> <lng>"
+            r = airspace_checklist(lat, lng)
+            return (f"Airspace at {lat},{lng}, Boss: {r['status']}.\n"
+                    + "\n".join(f"• {c}" for c in r["checklist"]))
+
+        # ── Phase J: devtools & life ───────────────────────────────────────
+        if low.startswith("git check"):
+            from .devtools import git_check
+            path = t[len("git check"):].strip() or "."
+            r = git_check(path)
+            if not r.get("ok"):
+                return f"Boss: {r['detail']}"
+            return (f"Git, Boss: branch {r['branch']}, "
+                    f"{'dirty (' + str(r['changed_files']) + ' changed)' if r['dirty'] else 'clean'}"
+                    + (f", {r['commits_ahead']} ahead" if r["commits_ahead"] else ""))
+        if low.startswith("code summary"):
+            from .devtools import code_summarize
+            path = t[len("code summary"):].strip() or "."
+            r = code_summarize(path)
+            if not r.get("ok"):
+                return f"Boss: {r['detail']}"
+            lines = [f"Code summary for {r['path']}, Boss: {r['total_matching_files']} source files."]
+            lines += [f"• {s}" for s in r["sample"][:15]]
+            lines += [f"TODO: {x}" for x in r["todos_or_fixmes"][:5]]
+            return "\n".join(lines)
+        if low.startswith("dev task "):
+            prompt_text = t[len("dev task "):].strip()
+            ok_now, aid = m.request_action("dev_task", f"delegate to OpenCode: {prompt_text[:100]}",
+                                           json.dumps({"prompt": prompt_text, "cwd": "."}))
+            return ("Done." if ok_now else
+                    f"Approval #{aid} required — `approve {aid}` to run it in OpenCode.")
+        if low.startswith("game check "):
+            from .devtools import game_check
+            r = game_check(t[len("game check "):].strip())
+            return (f"{r['name']}, Boss: released {r['release']}, price {r['price']}."
+                    if r.get("ok") else f"Boss: {r.get('detail')}")
+        if low.startswith("flight "):
+            from .devtools import flight_search
+            bits = t[7:].split()
+            if len(bits) < 2:
+                return "Usage: flight <from> <to> [YYYY-MM-DD]"
+            r = flight_search(bits[0], bits[1], bits[2] if len(bits) > 2 else "")
+            m.remember(f"Flight search {r['query']}", source=r["url"], topic="travel")
+            return f"Flight search ready, Boss: {r['url']}"
+        if low.startswith("bounty watch"):
+            from .devtools import bounty_watch
+            rest = t[len("bounty watch"):].strip()
+            urls = [u.strip() for u in rest.split(",") if u.strip()] or None
+            r = bounty_watch(urls)
+            if not r["checked"]:
+                return "Usage: bounty watch <scope-url>[,<url>…] — watching only, no testing."
+            return "\n".join(f"• {x['url']} — {'OK' if x.get('ok') else 'DOWN'} "
+                             f"{x.get('status', x.get('detail', ''))}"
+                             for x in r["checked"]) + f"\n{r['note']}"
+
         if low == "autostart status":
             from .autostart import status as autostart_status
             st = autostart_status()
@@ -391,6 +1010,95 @@ class Brain:
                         f"{posted.get('permalink') or posted.get('id')}")
             except Exception as e:  # noqa: BLE001
                 return f"Approved, but the post failed: {str(e)[:300]}"
+        if kind == "desktop_control":
+            from .hands import arrange_windows, describe_action, perform
+            if data.get("do") == "arrange":
+                r = arrange_windows(data.get("preset", ""))
+                return f"Workspace: {r['detail']}" if r["ok"] else f"Workspace failed: {r['detail']}"
+            r = perform(data)
+            return f"Desktop: {r['detail']}" if r["ok"] else f"Desktop action failed: {r['detail']}"
+        if kind == "macro_run":
+            from .hands import run_macro
+            r = run_macro(data.get("steps") or [])
+            return f"Macro: {r['done']}/{r['total']} steps done, Boss."
+        if kind == "web_action":
+            from .web_tasks import run_steps
+            r = run_steps(data.get("steps") or [])
+            if not r.get("ok"):
+                return f"Web task failed: {r.get('detail')}"
+            extracts = [x for x in r.get("results", []) if "text" in x]
+            if extracts:
+                return "Web task done, Boss:\n" + "\n".join(
+                    f"• {x.get('title', '')}: {x.get('text', '')[:400]}" for x in extracts)
+            return "Web task done, Boss."
+        if kind == "phone_action":
+            from .phone import open_app
+            if data.get("op") == "open_app":
+                r = open_app(data.get("package", ""))
+                return f"Phone: {r['detail']}" if r["ok"] else f"Phone action failed: {r['detail']}"
+            return "Phone action done, Boss."
+        if kind == "send_message":
+            channel = data.get("channel")
+            try:
+                if channel == "telegram":
+                    from .phone import send_telegram
+                    r = send_telegram(data.get("text", ""))
+                elif channel == "email":
+                    from .phone import send_email
+                    r = send_email(data.get("to", ""), data.get("subject", ""),
+                                   data.get("body", ""))
+                elif channel == "whatsapp":
+                    from .phone import send_whatsapp
+                    r = send_whatsapp(data.get("to", ""), data.get("text", ""))
+                elif channel == "sms":
+                    from .phone import send_sms_via_adb
+                    r = send_sms_via_adb(data.get("to", ""), data.get("text", ""))
+                else:
+                    r = {"ok": False, "detail": f"unknown channel {channel!r}"}
+            except Exception as e:  # noqa: BLE001
+                r = {"ok": False, "detail": str(e)[:250]}
+            return f"Message: {r['detail']}" if r.get("ok") else f"Send failed: {r.get('detail')}"
+        if kind == "network_scan":
+            from .network_guard import scan_network, sentry_compare
+            r = scan_network()
+            if not r.get("ok"):
+                return f"Network scan failed: {r.get('detail')}"
+            cmp = sentry_compare(r["devices"])
+            lines = [f"Network scan, Boss: {r['alive']} device(s) on {r['network']}."]
+            lines += [f"• {d['ip']} {d['mac']}" for d in r["devices"][:20]]
+            if cmp["alert"]:
+                lines.append("⚠️ NEW device(s) vs baseline: "
+                             + ", ".join(d["ip"] for d in cmp["new_devices"]))
+            return "\n".join(lines)
+        if kind == "system_command":
+            from .workstation import kill_process, run_shell
+            if data.get("kill"):
+                r = kill_process(data["kill"])
+                return f"Kill: {r['detail']}" if r["ok"] else f"Kill failed: {r['detail']}"
+            r = run_shell(data.get("shell", ""))
+            return (f"Shell rc={r['rc']}:\n{r['stdout'][:1500]}" if r["stdout"]
+                    else f"Shell rc={r['rc']}: {r['stderr'][:500]}")
+        if kind == "purge_execute":
+            from .workstation import move_to_trash
+            r = move_to_trash(data.get("path", ""))
+            return f"Trash: {r['detail']}" if r["ok"] else f"Trash failed: {r['detail']}"
+        if kind == "store_write":
+            from .commerce2 import set_order_status
+            try:
+                updated = set_order_status(int(data.get("order_id", 0)),
+                                           data.get("status", ""))
+                return f"Order #{data.get('order_id')} updated, Boss: {updated.get('status')}"
+            except Exception as e:  # noqa: BLE001
+                return f"Order update failed: {str(e)[:300]}"
+        if kind == "dev_task":
+            from .devtools import run_dev_task
+            r = run_dev_task(data.get("prompt", ""), data.get("cwd", "."))
+            return (f"OpenCode task done, Boss:\n{r['output'][:1800]}" if r.get("ok")
+                    else f"Dev task failed: {r.get('detail') or r.get('output', '')[:300]}")
+        if kind == "iot_action":
+            from .hardware import iot_send
+            r = iot_send(data.get("name", ""), data.get("message", ""))
+            return f"IoT: {r['detail']}" if r["ok"] else f"IoT failed: {r['detail']}"
         if kind == "publish_product":
             from .ecommerce import push_draft_listing
             try:

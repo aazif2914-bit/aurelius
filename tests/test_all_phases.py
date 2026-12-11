@@ -1,0 +1,256 @@
+"""Phase A–J tests: pure logic + brain commands (heavy effects mocked)."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aurelius import (commerce2, devtools, ears, hands, hardware,
+                      network_guard, perception, web_tasks, workstation)
+
+
+class TestWorkstation(unittest.TestCase):
+    def test_parse_duration(self):
+        self.assertEqual(workstation.parse_duration("10m"), 600)
+        self.assertEqual(workstation.parse_duration("1h30m"), 5400)
+        self.assertEqual(workstation.parse_duration("45s"), 45)
+        self.assertIsNone(workstation.parse_duration("soon"))
+
+    def test_reminders_roundtrip(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(workstation, "REMINDERS_FILE", Path(td) / "r.json"):
+                item = workstation.add_reminder("stretch", 0)
+                due = workstation.due_reminders()
+                self.assertEqual(len(due), 1)
+                workstation.mark_reminders_done(due)
+                self.assertEqual(workstation.due_reminders(), [])
+                self.assertEqual(item["text"], "stretch")
+
+    def test_trash_refuses_home(self):
+        r = workstation.move_to_trash(str(Path.home()))
+        self.assertFalse(r["ok"])
+
+    def test_weather_parse_mocked(self):
+        class R:
+            status_code = 200
+            def raise_for_status(self): pass
+            def json(self):
+                return {"results": [{"latitude": 1, "longitude": 2, "name": "X"}]}
+
+        class R2:
+            status_code = 200
+            def raise_for_status(self): pass
+            def json(self):
+                return {"current_weather": {"temperature": 29.5, "windspeed": 12,
+                                            "weathercode": 0}}
+        calls = iter([R(), R2()])
+        with mock.patch("requests.get", side_effect=lambda *a, **k: next(calls)):
+            w = workstation.weather("Xville")
+        self.assertTrue(w["ok"])
+        self.assertEqual(w["temp_c"], 29.5)
+
+
+class TestEars(unittest.TestCase):
+    def test_wake_word(self):
+        self.assertTrue(ears.contains_wake_word("Hey Aurelius, status"))
+        self.assertTrue(ears.contains_wake_word("aurellius wake up"))
+        self.assertFalse(ears.contains_wake_word("hello there"))
+
+    def test_hindi_detection(self):
+        self.assertTrue(ears.looks_hindi("नमस्ते बॉस"))
+        self.assertFalse(ears.looks_hindi("hello boss"))
+
+    def test_reco_output_cleaning(self):
+        raw = "WARNING: culture en-US unavailable, using default\nopen notepad please"
+        self.assertEqual(ears._clean_reco_output(raw), "open notepad please")
+        self.assertEqual(ears._clean_reco_output("__NO_SPEECH__"), "__NO_SPEECH__")
+
+
+class TestHandsAndWeb(unittest.TestCase):
+    def test_parse_macro_steps(self):
+        steps = hands.parse_macro_steps("open_url https://x.test ; wait 2 ; type hello there ; key enter")
+        self.assertEqual([s["do"] for s in steps],
+                         ["open_url", "wait", "type", "key"])
+        self.assertEqual(steps[2]["text"], "hello there")
+
+    def test_perform_without_pyautogui_is_honest(self):
+        with mock.patch.object(hands, "_pyautogui", return_value=None):
+            r = hands.perform({"do": "click", "x": 1, "y": 2})
+        self.assertFalse(r["ok"])
+        self.assertIn("not installed", r["detail"])
+
+    def test_web_parse_steps(self):
+        steps = web_tasks.parse_steps("goto https://x.test ; fill #q shoes ; extract")
+        self.assertEqual([s["do"] for s in steps], ["goto", "fill", "extract_text"])
+        self.assertEqual(steps[1]["text"], "shoes")
+
+    def test_extract_text_strips_scripts(self):
+        got = web_tasks.extract_text(
+            "<html><title>Hi</title><script>evil()</script><body><p>Real text</p></body></html>")
+        self.assertEqual(got["title"], "Hi")
+        self.assertIn("Real text", got["text"])
+        self.assertNotIn("evil", got["text"])
+
+
+class TestPerception(unittest.TestCase):
+    def test_motion_score(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            a = Path(td) / "a.png"; b = Path(td) / "b.png"; c = Path(td) / "c.png"
+            Image.new("L", (32, 32), 0).save(a)
+            Image.new("L", (32, 32), 0).save(b)
+            Image.new("L", (32, 32), 255).save(c)
+            self.assertEqual(perception.motion_score(a, b), 0.0)
+            self.assertGreater(perception.motion_score(a, c), 200)
+
+
+class TestCommerce2(unittest.TestCase):
+    def test_ad_plan_math(self):
+        r = commerce2.ad_plan(100, 0.5, 2.0)
+        self.assertEqual(r["est_clicks"], 200)
+        self.assertEqual(r["est_impressions"], 10000)
+
+    def test_site_forge_writes_page(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(commerce2, "SITES_DIR", Path(td)):
+                r = commerce2.forge_site("Cool Widget", ["Widget fits M4 bolts"], 19.99)
+            page = Path(r["path"]).read_text(encoding="utf-8")
+            self.assertIn("Cool Widget", page)
+            self.assertIn("19.99", page)
+            self.assertIn("M4 bolts", page)
+
+    def test_supplier_vault(self):
+        from aurelius.memory import Memory
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            m = Memory(Path(td) / "m.db")
+            commerce2.supplier_add(m, "Acme", "a@x.test", "Net30")
+            rows = commerce2.supplier_list(m)
+            self.assertEqual(len(rows), 1)
+            self.assertIn("Acme", rows[0]["detail"])
+            m.close()
+
+    def test_paper_trading_math(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(commerce2, "PAPER_FILE", Path(td) / "p.json"):
+                self.assertTrue(commerce2.paper_trade("ACME", 10, 100)["ok"])
+                self.assertTrue(commerce2.paper_trade("ACME", 4, 120, "sell")["ok"])
+                pf = commerce2.paper_portfolio()
+                self.assertEqual(pf["cash"], 10000 - 1000 + 480)
+                self.assertEqual(pf["positions"][0]["qty"], 6)
+                self.assertEqual(pf["positions"][0]["pnl"], 120)
+
+
+class TestNetworkGuard(unittest.TestCase):
+    def test_parse_arp(self):
+        text = ("  192.168.1.1  aa-bb-cc-dd-ee-ff  dynamic\n"
+                "  192.168.1.5  11:22:33:44:55:66  dynamic\n garbage")
+        got = network_guard.parse_arp(text)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[0]["ip"], "192.168.1.1")
+
+    def test_parse_listeners(self):
+        text = " TCP 0.0.0.0:8765 0.0.0.0:0 LISTENING 1234\n TCP 0.0.0.0:80 0.0.0.0:0 LISTENING 99"
+        got = network_guard.parse_listeners(text)
+        self.assertEqual([g["port"] for g in got], ["8765", "80"])
+
+    def test_vault_roundtrip(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(network_guard, "PIN_FILE", Path(td) / "pin.json"):
+                self.assertTrue(network_guard.vault_set("0420")["ok"])
+                self.assertTrue(network_guard.vault_verify("0420"))
+                self.assertFalse(network_guard.vault_verify("9999"))
+
+
+class TestHardware(unittest.TestCase):
+    def test_mission_math(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(hardware, "MISSIONS_FILE", Path(td) / "m.json"):
+                r = hardware.plan_mission("test", [(13.0, 80.0), (13.01, 80.0)])
+                self.assertTrue(r["ok"])
+                self.assertGreater(r["distance_m"], 1000)  # ~1.1 km per 0.01° lat
+                sim = hardware.simulate_mission("test")
+                self.assertTrue(sim["simulated"])
+
+    def test_airspace_honest(self):
+        r = hardware.airspace_checklist(13.0, 80.0)
+        self.assertIn("unknown", r["status"])
+
+
+class TestDevtools(unittest.TestCase):
+    def test_flight_link(self):
+        r = devtools.flight_search("MAA", "DXB", "2026-12-20")
+        self.assertIn("MAA", r["url"])
+        self.assertIn("DXB", r["url"])
+
+    def test_git_check_self_repo(self):
+        from aurelius.config import ROOT
+        r = devtools.git_check(str(ROOT))
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["branch"], "main")
+
+
+class TestBrainPhases(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        from aurelius.brain import Brain
+        from aurelius.memory import Memory
+        self.brain = Brain(Memory(Path(self.tmp.name) / "p.db"))
+
+    def tearDown(self):
+        self.brain.memory.close()
+        self.tmp.cleanup()
+
+    def test_system_and_weather_commands(self):
+        out = self.brain.handle("system status")
+        self.assertIn("System, Boss", out)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(workstation, "REMINDERS_FILE", Path(td) / "r.json"):
+                out = self.brain.handle("remind 10m | stretch")
+                self.assertIn("Reminder set", out)
+                out = self.brain.handle("reminders")
+                self.assertIn("stretch", out)
+
+    def test_macro_create_and_run_gated(self):
+        out = self.brain.handle("macro create greet | type hello ; key enter")
+        self.assertIn("saved", out)
+        out = self.brain.handle("macro run greet")
+        self.assertIn("Approval #", out)
+        aid = self.brain.memory.pending_approvals()[0]["id"]
+        with mock.patch("aurelius.hands.perform", return_value={"ok": True, "detail": "done"}):
+            out = self.brain.handle(f"approve {aid}")
+        self.assertIn("Macro:", out)
+
+    def test_click_gated(self):
+        out = self.brain.handle("click 100 200")
+        self.assertIn("Approval #", out)
+        self.assertEqual(self.brain.memory.pending_approvals()[0]["kind"],
+                         "desktop_control")
+
+    def test_paper_and_vault_commands(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with mock.patch.object(commerce2, "PAPER_FILE", Path(td) / "p.json"), \
+                 mock.patch.object(network_guard, "PIN_FILE", Path(td) / "pin.json"):
+                out = self.brain.handle("paper buy ACME 5 100")
+                self.assertIn("Paper buy done", out)
+                out = self.brain.handle("paper portfolio")
+                self.assertIn("ACME", out)
+                out = self.brain.handle("vault set 1234")
+                self.assertIn("sealed", out)
+                out = self.brain.handle("vault unlock 0000")
+                self.assertIn("Wrong PIN", out)
+
+    def test_supplier_and_proactive_commands(self):
+        self.brain.handle("supplier add Acme | a@x.test | Net30")
+        out = self.brain.handle("supplier list")
+        self.assertIn("Acme", out)
+        out = self.brain.handle("proactive")
+        self.assertIn("Proactive check", out)
+
+    def test_dev_task_gated(self):
+        out = self.brain.handle("dev task add a docstring")
+        self.assertIn("Approval #", out)
+        self.assertEqual(self.brain.memory.pending_approvals()[0]["kind"], "dev_task")
+
+
+if __name__ == "__main__":
+    unittest.main()

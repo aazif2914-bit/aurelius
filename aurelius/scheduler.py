@@ -28,6 +28,9 @@ def run_watcher(memory, watcher: dict) -> dict:
                 res = watch_instagram_account(memory, target, cap=cap)
         else:
             res = watch_instagram_account(memory, target, cap=cap)
+    elif watcher["platform"] == "phone":
+        from .phone import relay_notifications
+        res = relay_notifications(memory, limit=cap)
     else:
         res = {"skipped": watcher["platform"]}
     memory.touch_watcher(watcher["id"])
@@ -37,6 +40,17 @@ def run_watcher(memory, watcher: dict) -> dict:
 
 def tick(memory) -> list[dict]:
     results = []
+    # Due reminders surface once, then are marked done.
+    try:
+        from .workstation import due_reminders, mark_reminders_done
+        due = due_reminders()
+        for r in due:
+            results.append({"reminder": r["text"], "due_at": r["due_at"]})
+            memory.audit("scheduler", "reminder_due", r["text"])
+        if due:
+            mark_reminders_done(due)
+    except Exception:
+        pass
     for w in memory.list_watchers(due_only=True):
         try:
             results.append({"watcher": w["id"], "platform": w["platform"],
