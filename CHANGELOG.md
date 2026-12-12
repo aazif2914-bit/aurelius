@@ -6,6 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- Command Deck bento redesign: single-page flight deck (sticky top bar +
+  section chips, hero reactor with dynamic greeting + ledger stat rows,
+  drawn SVG icons), light-laptop 3D loop (pauses off-screen/hidden,
+  DPR≤1.5, 150 particles, compiled shaders), impeccable audit clean
+  (0 anti-patterns; blueprint grid kept as the HUD surface)
 - Command Deck HUD redesign: cinematic sci-fi command interface (original
   design) — boot splash, live clock, corner-bracket holographic panels,
   animated reactor orb with rotating tick dial/segmented rings/sweep/
