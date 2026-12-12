@@ -1,4 +1,4 @@
-<# AURELIUS offline speech recognition helper (Windows built-in SAPI).
+<# ZENO offline speech recognition helper (Windows built-in SAPI).
    Dictation grammar, blocking recognize with timeout. Prints recognized text. #>
 param(
   [int]$TimeoutSeconds = 10,

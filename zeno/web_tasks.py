@@ -64,7 +64,7 @@ def fetch_page(url: str) -> dict:
     import requests
 
     try:
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (AURELIUS web)"},
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (ZENO web)"},
                          timeout=25)
         ctype = r.headers.get("Content-Type", "")
         if "html" not in ctype and "text" not in ctype:

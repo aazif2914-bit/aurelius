@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from aurelius import browser_profile, meta_api
+from zeno import browser_profile, meta_api
 
 
 class TestMetaApi(unittest.TestCase):
@@ -86,7 +86,7 @@ class TestBrowserProfile(unittest.TestCase):
 
     def test_scrape_requires_login(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-            from aurelius.memory import Memory
+            from zeno.memory import Memory
             m = Memory(Path(td) / "m.db")
             with mock.patch.object(browser_profile, "PROFILE_DIR", Path(td) / "nope"):
                 res = browser_profile.scrape_account(m, "@someone", cap=3)
@@ -98,8 +98,8 @@ class TestBrowserProfile(unittest.TestCase):
 class TestBrainInstagramCommands(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        from aurelius.brain import Brain
-        from aurelius.memory import Memory
+        from zeno.brain import Brain
+        from zeno.memory import Memory
         self.brain = Brain(Memory(Path(self.tmp.name) / "ig.db"))
 
     def tearDown(self):
@@ -109,20 +109,20 @@ class TestBrainInstagramCommands(unittest.TestCase):
     def test_connect_prints_steps_and_status(self):
         out = self.brain.handle("instagram connect")
         self.assertIn("long-lived", out)
-        with mock.patch("aurelius.meta_api.configured", return_value=False), \
-             mock.patch("aurelius.browser_profile.has_session", return_value=False):
+        with mock.patch("zeno.meta_api.configured", return_value=False), \
+             mock.patch("zeno.browser_profile.has_session", return_value=False):
             out = self.brain.handle("instagram status")
         self.assertIn("not logged in", out)
         self.assertIn("not configured", out)
 
     def test_post_requires_meta_connection(self):
-        with mock.patch("aurelius.meta_api.configured", return_value=False):
+        with mock.patch("zeno.meta_api.configured", return_value=False):
             out = self.brain.handle("instagram post https://x/i.jpg | hello")
         self.assertIn("isn't connected", out)
         self.assertEqual(self.brain.memory.pending_approvals(), [])
 
     def test_post_queues_approval_when_connected(self):
-        with mock.patch("aurelius.meta_api.configured", return_value=True):
+        with mock.patch("zeno.meta_api.configured", return_value=True):
             out = self.brain.handle("instagram post https://x/i.jpg | hello")
         self.assertIn("Approval #", out)
         pending = self.brain.memory.pending_approvals()
@@ -131,11 +131,11 @@ class TestBrainInstagramCommands(unittest.TestCase):
         self.assertEqual(payload["image_url"], "https://x/i.jpg")
 
     def test_approved_post_publishes_via_meta(self):
-        with mock.patch("aurelius.meta_api.configured", return_value=True):
+        with mock.patch("zeno.meta_api.configured", return_value=True):
             self.brain.handle("instagram post https://x/v.mp4 | reel time")
         aid = self.brain.memory.pending_approvals()[0]["id"]
         # decide() is called inside handle for "approve N" — simulate via command
-        with mock.patch("aurelius.meta_api.publish_media",
+        with mock.patch("zeno.meta_api.publish_media",
                         return_value={"id": "m9", "permalink": "https://instagram.com/reel/z/"}) as pub:
             out = self.brain.handle(f"approve {aid}")
         self.assertIn("Posted to your Instagram", out)

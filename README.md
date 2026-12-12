@@ -1,10 +1,10 @@
-<p align="center"><img src="assets/logo.png" alt="AURELIUS emblem" width="180"></p>
+<p align="center"><img src="assets/logo.png" alt="ZENO emblem" width="180"></p>
 
-# AURELIUS
+# ZENO
 
-![tests](https://github.com/aazif2914/aurelius/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
+![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-<p align="center"><img src="assets/demo.gif" alt="AURELIUS War Room dashboard tour" width="860"></p>
+<p align="center"><img src="assets/demo.gif" alt="ZENO War Room dashboard tour" width="860"></p>
 
 A lightweight, local-first personal AI agent — your chief of staff for your
 workstation and your business. Original codebase, written from scratch
@@ -16,7 +16,7 @@ auto-installs the OpenCode CLI + voice of your choice):
 ```powershell
 .\run.ps1            # Windows
 ./run.sh             # macOS / Linux
-# or: python aurelius.py
+# or: python zeno.py
 ```
 
 **📖 Complete instructions — what it can do and how to use it properly:
@@ -82,8 +82,8 @@ keys status                          # Keys Hub
 dashboard                            # local web panel (keys, approvals, briefing)
 voice test                           # hear the warped commander voice
 voice on                             # speak replies (REPL)
-voice list / voice set <profile>     # aurelius_prime / _cold / _brief / _natural
-autostart on|off|status              # start AURELIUS automatically at login
+voice list / voice set <profile>     # zeno_prime / _cold / _brief / _natural
+autostart on|off|status              # start ZENO automatically at login
 ```
 
 ## Voice (free, no cloning) — best sound, your pick at setup
@@ -94,10 +94,10 @@ candidate, you pick by number, and only the chosen engine auto-installs
 Windows voice, setup never breaks). Reopen anytime with `voice setup` or
 the dashboard Voice dropdown (with ▶ preview).
 
-- `aurelius_villain` (default) — Edge neural `en-GB-RyanNeural` + villain warp v2: pitch 0.78 (floored, never cartoonish), sub-octave weight, subtle comb resonance, peak-only saturation. The deep, calm commander.
-- `aurelius_offline` — Piper deep male (`en_GB-alan-medium`, downloaded once) + warp. Works fully offline.
-- `aurelius_villain_sapi` — built-in Windows voice + warp. Zero install.
-- `aurelius_natural` — same neural voice, clean/unwarped.
+- `zeno_villain` (default) — Edge neural `en-GB-RyanNeural` + villain warp v2: pitch 0.78 (floored, never cartoonish), sub-octave weight, subtle comb resonance, peak-only saturation. The deep, calm commander.
+- `zeno_offline` — Piper deep male (`en_GB-alan-medium`, downloaded once) + warp. Works fully offline.
+- `zeno_villain_sapi` — built-in Windows voice + warp. Zero install.
+- `zeno_natural` — same neural voice, clean/unwarped.
 
 Engines are free (Edge neural / Piper / SAPI / espeak-ng) with automatic
 fallback. No voice cloning and no actor samples are used or shipped;

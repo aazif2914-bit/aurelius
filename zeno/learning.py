@@ -4,7 +4,7 @@ YouTube: channel RSS + captions (youtube-transcript-api if installed, else
 yt-dlp auto-subtitles, else metadata-only). Whole channels/playlists are
 supported; ingestion dedupes by video id and extracts sourced facts.
 
-Instagram: no official API exists for other accounts. AURELIUS ingests
+Instagram: no official API exists for other accounts. ZENO ingests
 public post links you supply (caption/description visible in page meta),
 and whole-account watching is an approval-gated worker that reads only
 what your own logged-in browser session can see, under a strict per-run
@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (AURELIUS learner)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (ZENO learner)"}
 YT_ID_RE = re.compile(r"(?:v=|youtu\.be/|/shorts/)([\w-]{11})")
 YT_CHANNEL_RE = re.compile(r"youtube\.com/(channel/UC[\w-]+|@[\w.\-]+|c/[\w.\-]+|user/[\w.\-]+)")
 IG_POST_RE = re.compile(r"instagram\.com/(?:p|reel)/([\w-]+)")

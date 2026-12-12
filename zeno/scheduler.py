@@ -85,7 +85,7 @@ def tick(memory, brain=None) -> list[dict]:
 
 
 def daemon(memory, interval_s: int = 60, brain=None) -> None:
-    print("AURELIUS scheduler running. Ctrl+C to stop.")
+    print("ZENO scheduler running. Ctrl+C to stop.")
     while True:
         for r in tick(memory, brain=brain):
             print(f"[scheduler] {r}")

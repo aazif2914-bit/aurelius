@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign a release zip: write SHA256SUMS next to Downloads/AURELIUS.zip.
+"""Sign a release zip: write SHA256SUMS next to Downloads/ZENO.zip.
 
 Usage: python scripts/sign_zip.py [path-to-zip] [out-sums]
 Consumers verify with:  sha256sum -c SHA256SUMS   (or PowerShell Get-FileHash)
@@ -23,7 +23,7 @@ def sha256_of(path: Path) -> str:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    zip_path = Path(argv[0]) if argv else Path.home() / "Downloads" / "AURELIUS.zip"
+    zip_path = Path(argv[0]) if argv else Path.home() / "Downloads" / "ZENO.zip"
     out = Path(argv[1]) if len(argv) > 1 else zip_path.parent / "SHA256SUMS"
     if not zip_path.exists():
         print(f"zip not found: {zip_path}")

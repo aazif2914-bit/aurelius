@@ -2,7 +2,7 @@
 
 Scanning is defensive and scoped: local subnet + ARP table + listening
 ports on THIS machine. Remote targets are refused by design. The vault
-replaces biometrics: a salted PBKDF2 PIN hash stored locally — AURELIUS
+replaces biometrics: a salted PBKDF2 PIN hash stored locally — ZENO
 never identifies people from faces/voices.
 """
 from __future__ import annotations
@@ -112,7 +112,7 @@ def watch_urls(urls: list[str]) -> list[dict]:
     for u in urls:
         t0 = time.time()
         try:
-            r = requests.get(u, timeout=15, headers={"User-Agent": "AURELIUS Watchtower"})
+            r = requests.get(u, timeout=15, headers={"User-Agent": "ZENO Watchtower"})
             out.append({"url": u, "ok": r.status_code < 400,
                         "status": r.status_code,
                         "ms": round((time.time() - t0) * 1000)})

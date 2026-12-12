@@ -4,7 +4,7 @@ Everything that SENDS (SMS via adb, Telegram, email, WhatsApp Cloud API)
 runs only after an approval. Reading phone notifications is a watcher
 job. ADB itself is optional: install Android platform-tools and enable
 USB debugging / wireless debugging on the phone. No credentials are ever
-read from the phone by AURELIUS.
+read from the phone by ZENO.
 """
 from __future__ import annotations
 
@@ -138,7 +138,7 @@ def send_email(to: str, subject: str, body: str) -> dict:
         return {"ok": False, "detail": "smtp not configured (config.json: smtp.*)"}
     try:
         msg = EmailMessage()
-        msg["From"] = blk.get("from") or blk.get("username") or "aurelius@localhost"
+        msg["From"] = blk.get("from") or blk.get("username") or "zeno@localhost"
         msg["To"] = to
         msg["Subject"] = subject
         msg.set_content(body)

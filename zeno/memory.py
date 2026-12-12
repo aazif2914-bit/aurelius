@@ -77,7 +77,16 @@ def _hash(text: str, source: str) -> str:
 class Memory:
     def __init__(self, db_path: Path | None = None):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        self.db_path = db_path or (DATA_DIR / "aurelius.db")
+        self.db_path = db_path or (DATA_DIR / "zeno.db")
+        # One-time rename migration (default DB only): carry memory over
+        # from the pre-rename database name.
+        _legacy = DATA_DIR / "aurelius.db"
+        if db_path is None and not self.db_path.exists() and _legacy.exists():
+            try:
+                import shutil as _sh
+                _sh.copyfile(str(_legacy), str(self.db_path))
+            except Exception:
+                pass
         # check_same_thread=False + RLock (below) lets the threaded dashboard
         # share this connection safely; every public method is serialized.
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
@@ -195,7 +204,7 @@ class Memory:
 
     def request_action(self, kind: str, detail: str, payload: str = "{}") -> tuple[bool, int]:
         """Return (executed_now, approval_id). Small kinds execute now."""
-        self.audit("aurelius", f"action:{kind}", detail)
+        self.audit("zeno", f"action:{kind}", detail)
         if kind in self.IMPORTANT_KINDS:
             cur = self.conn.execute(
                 "INSERT INTO approvals(kind, detail, payload, created_at) VALUES (?,?,?,?)",

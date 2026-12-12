@@ -2,7 +2,7 @@
 code summary, game checker, flight finder (link builder), bounty watcher.
 
 `dev task` delegates to the local `opencode run` CLI after approval —
-AURELIUS itself never edits code silently.
+ZENO itself never edits code silently.
 """
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ def bounty_watch(urls: list[str] | None = None) -> dict:
     for u in targets:
         t0 = time.time()
         try:
-            r = requests.get(u, timeout=20, headers={"User-Agent": "AURELIUS BountyWatch"})
+            r = requests.get(u, timeout=20, headers={"User-Agent": "ZENO BountyWatch"})
             out.append({"url": u, "ok": r.status_code < 400,
                         "status": r.status_code,
                         "ms": round((time.time() - t0) * 1000)})

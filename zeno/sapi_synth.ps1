@@ -1,4 +1,4 @@
-<# AURELIUS offline SAPI synth helper (Windows built-in voices, free, no install).
+<# ZENO offline SAPI synth helper (Windows built-in voices, free, no install).
    Params: -TextFile (UTF-8) -OutFile (wav) -VoiceName -Rate (-10..10, default -1) #>
 param(
   [Parameter(Mandatory=$true)][string]$TextFile,

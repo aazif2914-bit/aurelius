@@ -1,5 +1,5 @@
 {
-  "aurelius_villain": {
+  "zeno_villain": {
     "edge_voice": "en-GB-RyanNeural",
     "engine": "edge",
     "sapi_voice": "Microsoft David Desktop",
@@ -9,7 +9,7 @@
     "rate": -1,
     "edge_rate": "-8%"
   },
-  "aurelius_villain_sapi": {
+  "zeno_villain_sapi": {
     "edge_voice": "en-GB-RyanNeural",
     "engine": "sapi",
     "sapi_voice": "Microsoft David Desktop",
@@ -18,7 +18,7 @@
     "intensity": 0.6,
     "rate": -2
   },
-  "aurelius_offline": {
+  "zeno_offline": {
     "edge_voice": "en-GB-RyanNeural",
     "engine": "piper",
     "sapi_voice": "Microsoft David Desktop",
@@ -27,7 +27,7 @@
     "intensity": 0.55,
     "rate": -1
   },
-  "aurelius_prime": {
+  "zeno_prime": {
     "edge_voice": "en-GB-RyanNeural",
     "engine": "edge",
     "sapi_voice": "Microsoft David Desktop",
@@ -36,7 +36,7 @@
     "intensity": 0.7,
     "rate": -1
   },
-  "aurelius_cold": {
+  "zeno_cold": {
     "edge_voice": "en-GB-ThomasNeural",
     "engine": "edge",
     "sapi_voice": "Microsoft David Desktop",
@@ -45,7 +45,7 @@
     "intensity": 0.9,
     "rate": -2
   },
-  "aurelius_brief": {
+  "zeno_brief": {
     "edge_voice": "en-US-GuyNeural",
     "engine": "edge",
     "sapi_voice": "Microsoft David Desktop",
@@ -54,7 +54,7 @@
     "intensity": 0.45,
     "rate": 0
   },
-  "aurelius_natural": {
+  "zeno_natural": {
     "edge_voice": "en-GB-RyanNeural",
     "engine": "edge",
     "sapi_voice": "Microsoft David Desktop",

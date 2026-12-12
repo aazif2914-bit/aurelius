@@ -1,11 +1,17 @@
 # Changelog
 
-All notable changes to AURELIUS are documented here.
+All notable changes to ZENO are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
 ### Added
+- **Zeno rename**: package `aurelius/` → `zeno/`, entry `zeno.py`, exe spec
+  `Zeno.spec`, voice profiles `zeno_*` (old `aurelius_*` ids auto-map),
+  DB migration `aurelius.db` → `zeno.db`, new Z-hexagon emblem
+- Quiet Command Deck redesign: single-page bento (hero reactor + greeting,
+  ledger stats, sentence-case Manrope type, solid surfaces — blueprint
+  grid/corner clutter removed); impeccable audit **0 anti-patterns**
 - Command Deck bento redesign: single-page flight deck (sticky top bar +
   section chips, hero reactor with dynamic greeting + ledger stat rows,
   drawn SVG icons), light-laptop 3D loop (pauses off-screen/hidden,
@@ -29,8 +35,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
   War Room revenue sparkline, Instagram reel posting, schedule/rule
   execution in scheduler tick
 - Dashboard star notice bar (10s, dismiss/star persists per-browser;
-  REPL prints once) pointing to github.com/aazif2914/aurelius
-- One-click exe build (Aurelius.spec/PyInstaller onedir, smoke-tested),
+  REPL prints once) pointing to github.com/aazif2914/zeno
+- One-click exe build (Zeno.spec/PyInstaller onedir, smoke-tested),
   signed-release helper (scripts/sign_zip.py → SHA256SUMS), live
   dashboard demo GIF (assets/demo.gif, scripts/make_demo_gif.py)
 - Phases A–J parity build (original implementations): workstation basics,
@@ -46,7 +52,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 - First-setup OpenCode auto-install: detect → checksum-verified CLI install
   (official sst/opencode releases, user-local under `data/tools/`) →
   desktop-app installer download-and-open assist; skippable with
-  `AURELIUS_SKIP_OPENCODE_INSTALL=1` / `--skip-opencode`
+  `ZENO_SKIP_OPENCODE_INSTALL=1` / `--skip-opencode`
 - OS autostart (`autostart on|off|status`, dashboard toggle): per-user
   login registration (Windows Startup / macOS LaunchAgent / Linux systemd
   user unit) launching new `service` mode (dashboard + scheduler daemon)
@@ -86,7 +92,7 @@ Initial public release. Original codebase written from scratch
   espeak-ng) with original DSP warp v2 (deep commander tone, pitch-floored);
   first-launch picker with played samples and auto-install, dashboard
   preview/picker
-- One-line bootstrap (`run.ps1`/`run.sh`/`Aurelius.bat`): creates venv,
+- One-line bootstrap (`run.ps1`/`run.sh`/`Zeno.bat`): creates venv,
   installs deps, probes OpenCode connectivity
 - Local dashboard (stdlib http.server): briefing, Keys Hub, approvals,
   voice picker, chat

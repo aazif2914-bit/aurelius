@@ -1,4 +1,4 @@
-"""AURELIUS voice: free TTS engines + original DSP warp (deep commander tone).
+"""ZENO voice: free TTS engines + original DSP warp (deep commander tone).
 
 No voice cloning, no actor samples, no copyrighted audio. Engines:
   1. Edge neural voices (free online; `pip install edge-tts miniaudio`)
@@ -30,40 +30,40 @@ from .config import CONFIG_DIR, DATA_DIR, ROOT
 
 TARGET_SR = 22050
 PITCH_FLOOR = 0.75
-DEFAULT_PROFILE = "aurelius_villain"
+DEFAULT_PROFILE = "zeno_villain"
 _BUILTIN_PROFILES = {
-    "aurelius_villain": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
+    "zeno_villain": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                          "pitch": 0.78, "intensity": 0.65, "rate": -1,
                          "edge_rate": "-8%"},
-    "aurelius_villain_sapi": {"edge_voice": "en-GB-RyanNeural", "engine": "sapi",
+    "zeno_villain_sapi": {"edge_voice": "en-GB-RyanNeural", "engine": "sapi",
                               "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                               "pitch": 0.78, "intensity": 0.6, "rate": -2},
-    "aurelius_offline": {"edge_voice": "en-GB-RyanNeural", "engine": "piper",
+    "zeno_offline": {"edge_voice": "en-GB-RyanNeural", "engine": "piper",
                          "sapi_voice": "Microsoft David Desktop",
                          "piper_model": "data/piper_models/en_GB-alan-medium.onnx",
                          "pitch": 0.80, "intensity": 0.55, "rate": -1},
-    "aurelius_prime": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
+    "zeno_prime": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                        "pitch": 0.86, "intensity": 0.7, "rate": -1},
-    "aurelius_hindi": {"edge_voice": "hi-IN-MadhurNeural", "engine": "edge",
+    "zeno_hindi": {"edge_voice": "hi-IN-MadhurNeural", "engine": "edge",
                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                        "pitch": 0.85, "intensity": 0.5, "rate": 0},
-    "aurelius_alert": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
+    "zeno_alert": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                        "pitch": 0.88, "intensity": 0.45, "rate": 1,
                        "edge_rate": "+6%"},
-    "aurelius_whisper": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
+    "zeno_whisper": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                          "pitch": 0.9, "intensity": 0.3, "rate": -4,
                          "edge_rate": "-15%"},
-    "aurelius_cold": {"edge_voice": "en-GB-ThomasNeural", "engine": "edge",
+    "zeno_cold": {"edge_voice": "en-GB-ThomasNeural", "engine": "edge",
                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                       "pitch": 0.80, "intensity": 0.9, "rate": -2},
-    "aurelius_brief": {"edge_voice": "en-US-GuyNeural", "engine": "edge",
+    "zeno_brief": {"edge_voice": "en-US-GuyNeural", "engine": "edge",
                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                        "pitch": 0.92, "intensity": 0.45, "rate": 0},
-    "aurelius_natural": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
+    "zeno_natural": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                          "pitch": 1.0, "intensity": 0.0, "rate": 0},
 }
@@ -87,9 +87,17 @@ def load_profiles() -> dict:
     return profiles
 
 
+def _normalize_profile_name(name: str) -> str:
+    """Map pre-rename profile ids (aurelius_*) onto current zeno_* ids."""
+    n = (name or "").lower().strip()
+    if n.startswith("aurelius_"):
+        n = "zeno_" + n[len("aurelius_"):]
+    return n
+
+
 def get_profile(name: str | None = None) -> tuple[str, dict]:
     profiles = load_profiles()
-    name = (name or DEFAULT_PROFILE).lower()
+    name = _normalize_profile_name(name or DEFAULT_PROFILE)
     if name not in profiles:
         name = DEFAULT_PROFILE
     return name, profiles[name]
@@ -103,7 +111,7 @@ def _read_voice_state() -> dict:
 
 
 def set_default_profile(name: str) -> bool:
-    name = (name or "").lower()
+    name = _normalize_profile_name(name or "")
     if name not in load_profiles():
         return False
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -119,7 +127,7 @@ def voice_chosen() -> bool:
 
 
 def current_profile() -> str:
-    name = str(_read_voice_state().get("profile") or DEFAULT_PROFILE)
+    name = _normalize_profile_name(str(_read_voice_state().get("profile") or DEFAULT_PROFILE))
     return name if name in load_profiles() else DEFAULT_PROFILE
 
 
@@ -190,7 +198,7 @@ def sapi_voices() -> list[str]:
 def voice_collection_report() -> str:
     profiles = load_profiles()
     engines = available_engines()
-    lines = ["VOICE COLLECTION (AURELIUS originals — free engines + DSP warp):"]
+    lines = ["VOICE COLLECTION (ZENO originals — free engines + DSP warp):"]
     cur = current_profile()
     for name, p in profiles.items():
         lines.append(
@@ -516,9 +524,9 @@ def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict
         from .ears import looks_hindi
 
         cur = current_profile()
-        if cur in ("aurelius_villain", "aurelius_prime", "aurelius_natural") \
+        if cur in ("zeno_villain", "zeno_prime", "zeno_natural") \
                 and looks_hindi(text):
-            profile_name = "aurelius_hindi"
+            profile_name = "zeno_hindi"
     res = synthesize(text, profile_name)
     if res["ok"] and play:
         res["played"] = play_wav(Path(res["wav"]))

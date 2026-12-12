@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .config import DATA_DIR
 
-WAKE_WORDS = ("aurelius", "aurellius", "hey aurelius")
+WAKE_WORDS = ("zeno", "aurellius", "hey zeno")
 MEETINGS_DIR = DATA_DIR / "meetings"
 VOSK_MODEL_DIR = DATA_DIR / "vosk_model"
 

@@ -12,5 +12,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements.txt
-      - run: python -m compileall -q aurelius main.py aurelius.py
+      - run: python -m compileall -q zeno main.py zeno.py
       - run: python -m unittest discover -s tests

@@ -1,6 +1,6 @@
-"""OS autostart for AURELIUS service mode (dashboard + scheduler daemon).
+"""OS autostart for ZENO service mode (dashboard + scheduler daemon).
 
-When enabled, AURELIUS starts automatically at next login:
+When enabled, ZENO starts automatically at next login:
 - Windows: a .bat in the per-user Startup folder running `main.py service`
 - macOS: a LaunchAgent plist (RunAtLoad)
 - Linux: a systemd --user unit (best-effort `systemctl --user enable`)
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .config import CONFIG_DIR, DATA_DIR, ROOT
 
-SERVICE_NAME = "aurelius"
+SERVICE_NAME = "zeno"
 
 
 def _venv_python() -> str:
@@ -35,10 +35,10 @@ def autostart_path(platform_name: str | None = None, home: Path | None = None,
     if system.startswith("win"):
         base = Path(appdata or os.environ.get("APPDATA", str(home / "AppData/Roaming")))
         return (base / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-                / "Startup" / "AURELIUS.bat")
+                / "Startup" / "ZENO.bat")
     if system == "darwin":
-        return home / "Library" / "LaunchAgents" / "com.aurelius.agent.plist"
-    return home / ".config" / "systemd" / "user" / "aurelius.service"
+        return home / "Library" / "LaunchAgents" / "com.zeno.agent.plist"
+    return home / ".config" / "systemd" / "user" / "zeno.service"
 
 
 def _win_bat_content() -> str:
@@ -52,7 +52,7 @@ def _plist_content() -> str:
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.aurelius.agent</string>
+  <key>Label</key><string>com.zeno.agent</string>
   <key>ProgramArguments</key>
   <array>
     <string>{_venv_python()}</string>
@@ -70,7 +70,7 @@ def _plist_content() -> str:
 
 def _unit_content() -> str:
     return f"""[Unit]
-Description=AURELIUS personal agent (dashboard + scheduler)
+Description=ZENO personal agent (dashboard + scheduler)
 After=network.target
 
 [Service]
@@ -127,12 +127,12 @@ def set_autostart(enabled: bool, out=print) -> tuple[bool, str]:
             try:
                 subprocess.run(["systemctl", "--user", "daemon-reload"],
                                capture_output=True, timeout=30)
-                subprocess.run(["systemctl", "--user", "enable", "aurelius.service"],
+                subprocess.run(["systemctl", "--user", "enable", "zeno.service"],
                                capture_output=True, timeout=30)
             except Exception:
                 pass  # unit file written; user can enable manually
         _write_setting(True)
-        msg = (f"AURELIUS will start automatically at next login ({path}). "
+        msg = (f"ZENO will start automatically at next login ({path}). "
                "It runs service mode: dashboard + scheduler daemon.")
         out(f"[autostart] {msg}")
         return path.exists(), msg
@@ -146,12 +146,12 @@ def set_autostart(enabled: bool, out=print) -> tuple[bool, str]:
         pass
     if not system.startswith("win") and system != "darwin":
         try:
-            subprocess.run(["systemctl", "--user", "disable", "aurelius.service"],
+            subprocess.run(["systemctl", "--user", "disable", "zeno.service"],
                            capture_output=True, timeout=30)
         except Exception:
             pass
     _write_setting(False)
-    msg = ("Autostart off, Boss. AURELIUS will no longer start at login."
+    msg = ("Autostart off, Boss. ZENO will no longer start at login."
            if removed else "Autostart was not registered; setting cleared.")
     out(f"[autostart] {msg}")
     return False, msg

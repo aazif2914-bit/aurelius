@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller onedir spec for AURELIUS.exe (Windows one-click portable).
+"""PyInstaller onedir spec for ZENO.exe (Windows one-click portable).
 
-Build:  pip install pyinstaller && pyinstaller Aurelius.spec
-Output: dist/Aurelius/Aurelius.exe  (console app; e.g. Aurelius.exe "system status")
-The spec bundles the aurelius package, SAPI helper scripts, assets and
+Build:  pip install pyinstaller && pyinstaller Zeno.spec
+Output: dist/Zeno/Zeno.exe  (console app; e.g. Zeno.exe "system status")
+The spec bundles the zeno package, SAPI helper scripts, assets and
 config examples. Optional engines (edge-tts/piper/playwright/vosk) are
 imported lazily and install on demand inside the app's voice setup.
 """
@@ -13,12 +13,12 @@ datas = [
     ("assets/logo.png", "assets"),
     ("config/config.example.json", "config"),
     ("config/voices.example.json", "config"),
-    ("aurelius/sapi_synth.ps1", "aurelius"),
-    ("aurelius/sapi_reco.ps1", "aurelius"),
+    ("zeno/sapi_synth.ps1", "zeno"),
+    ("zeno/sapi_reco.ps1", "zeno"),
     ("README.md", "."),
     ("docs/USAGE.md", "docs"),
 ]
-hidden = collect_submodules("aurelius") + ["PIL.Image", "PIL.ImageDraw"]
+hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw"]
 
 a = Analysis(
     ["main.py"],
@@ -39,7 +39,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Aurelius",
+    name="Zeno",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -57,5 +57,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="Aurelius",
+    name="Zeno",
 )

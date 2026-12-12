@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from aurelius import (commerce2, devtools, ears, hands, hardware,
+from zeno import (commerce2, devtools, ears, hands, hardware,
                       network_guard, perception, web_tasks, workstation)
 
 
@@ -52,7 +52,7 @@ class TestWorkstation(unittest.TestCase):
 
 class TestEars(unittest.TestCase):
     def test_wake_word(self):
-        self.assertTrue(ears.contains_wake_word("Hey Aurelius, status"))
+        self.assertTrue(ears.contains_wake_word("Hey Zeno, status"))
         self.assertTrue(ears.contains_wake_word("aurellius wake up"))
         self.assertFalse(ears.contains_wake_word("hello there"))
 
@@ -120,7 +120,7 @@ class TestCommerce2(unittest.TestCase):
             self.assertIn("M4 bolts", page)
 
     def test_supplier_vault(self):
-        from aurelius.memory import Memory
+        from zeno.memory import Memory
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             m = Memory(Path(td) / "m.db")
             commerce2.supplier_add(m, "Acme", "a@x.test", "Net30")
@@ -183,7 +183,7 @@ class TestDevtools(unittest.TestCase):
         self.assertIn("DXB", r["url"])
 
     def test_git_check_self_repo(self):
-        from aurelius.config import ROOT
+        from zeno.config import ROOT
         r = devtools.git_check(str(ROOT))
         self.assertTrue(r["ok"])
         self.assertEqual(r["branch"], "main")
@@ -192,8 +192,8 @@ class TestDevtools(unittest.TestCase):
 class TestBrainPhases(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        from aurelius.brain import Brain
-        from aurelius.memory import Memory
+        from zeno.brain import Brain
+        from zeno.memory import Memory
         self.brain = Brain(Memory(Path(self.tmp.name) / "p.db"))
 
     def tearDown(self):
@@ -216,7 +216,7 @@ class TestBrainPhases(unittest.TestCase):
         out = self.brain.handle("macro run greet")
         self.assertIn("Approval #", out)
         aid = self.brain.memory.pending_approvals()[0]["id"]
-        with mock.patch("aurelius.hands.perform", return_value={"ok": True, "detail": "done"}):
+        with mock.patch("zeno.hands.perform", return_value={"ok": True, "detail": "done"}):
             out = self.brain.handle(f"approve {aid}")
         self.assertIn("Macro:", out)
 
@@ -254,7 +254,7 @@ class TestBrainPhases(unittest.TestCase):
 
 class TestTierUpgrades(unittest.TestCase):
     def test_schedule_parsing(self):
-        from aurelius.automation import parse_schedule
+        from zeno.automation import parse_schedule
         r = parse_schedule("every morning briefing")
         self.assertEqual(r["every_seconds"], 86400)
         r2 = parse_schedule("every 2 hours run watchers")
@@ -263,8 +263,8 @@ class TestTierUpgrades(unittest.TestCase):
         self.assertIsNone(parse_schedule("whenever you feel like it"))
 
     def test_rule_price_below(self):
-        from aurelius.automation import _price_below
-        from aurelius.memory import Memory
+        from zeno.automation import _price_below
+        from zeno.memory import Memory
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             m = Memory(Path(td) / "r.db")
             m.remember("competitor price 42.50 for WidgetPro", source="https://x.test/p")
@@ -273,8 +273,8 @@ class TestTierUpgrades(unittest.TestCase):
             m.close()
 
     def test_consolidate_and_purge(self):
-        from aurelius.automation import consolidate_memory
-        from aurelius.memory import Memory
+        from zeno.automation import consolidate_memory
+        from zeno.memory import Memory
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             m = Memory(Path(td) / "c.db")
             for i in range(7):
@@ -294,18 +294,18 @@ class TestTierUpgrades(unittest.TestCase):
         self.assertFalse(ears.looks_hindi("the quick brown fox jumps"))
 
     def test_star_notice_markup(self):
-        from aurelius.dashboard import PAGE
+        from zeno.dashboard import PAGE
         self.assertIn('id="starnotice"', PAGE)
         self.assertIn("10000", PAGE)
-        self.assertIn("aurelius_star_notice", PAGE)
-        self.assertIn("github.com/aazif2914/aurelius", PAGE)
+        self.assertIn("zeno_star_notice", PAGE)
+        self.assertIn("github.com/aazif2914/zeno", PAGE)
         # Regression: a literal newline inside a JS single-quoted join() killed
         # the whole page script once (Python \n escaping). Runtime PAGE must
         # never contain a raw newline inside join('...').
         self.assertNotIn("join('" + chr(10) + "')", PAGE)
 
     def test_orb3d_markup(self):
-        from aurelius.dashboard import PAGE
+        from zeno.dashboard import PAGE
         self.assertIn('id="orb3d"', PAGE)
         self.assertIn("three@0.160.0", PAGE)
         self.assertIn("setOrbAlert", PAGE)
@@ -313,8 +313,8 @@ class TestTierUpgrades(unittest.TestCase):
 
     def test_brain_tier_commands(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-            from aurelius.brain import Brain
-            from aurelius.memory import Memory
+            from zeno.brain import Brain
+            from zeno.memory import Memory
             brain = Brain(Memory(Path(td) / "t.db"))
             with mock.patch.object(automation_mod, "RULES_FILE", Path(td) / "rules.json"):
                 out = brain.handle("when price below 50 for Widget then proactive")
@@ -330,7 +330,7 @@ class TestTierUpgrades(unittest.TestCase):
 
 automation_mod = None
 try:
-    from aurelius import automation as automation_mod  # noqa: E402
+    from zeno import automation as automation_mod  # noqa: E402
 except Exception:  # pragma: no cover
     automation_mod = None
 

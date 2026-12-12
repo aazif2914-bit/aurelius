@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from aurelius import voice
+from zeno import voice
 
 
 def _sine(freq=220.0, sr=22050, secs=0.6):
@@ -45,18 +45,18 @@ class TestWarp(unittest.TestCase):
 class TestProfiles(unittest.TestCase):
     def test_builtin_profiles_exist(self):
         profs = voice.load_profiles()
-        for name in ("aurelius_prime", "aurelius_cold", "aurelius_brief", "aurelius_natural"):
+        for name in ("zeno_prime", "zeno_cold", "zeno_brief", "zeno_natural"):
             self.assertIn(name, profs)
-        self.assertLess(profs["aurelius_cold"]["pitch"], profs["aurelius_prime"]["pitch"])
+        self.assertLess(profs["zeno_cold"]["pitch"], profs["zeno_prime"]["pitch"])
 
     def test_unknown_profile_falls_back(self):
         name, prof = voice.get_profile("does_not_exist")
-        self.assertEqual(name, "aurelius_villain")
+        self.assertEqual(name, "zeno_villain")
         self.assertIn("pitch", prof)
 
     def test_villain_profile_defaults(self):
-        self.assertEqual(voice.DEFAULT_PROFILE, "aurelius_villain")
-        _, p = voice.get_profile("aurelius_villain")
+        self.assertEqual(voice.DEFAULT_PROFILE, "zeno_villain")
+        _, p = voice.get_profile("zeno_villain")
         self.assertEqual(p["engine"], "edge")
         self.assertLessEqual(p["pitch"], 0.80)
         self.assertGreaterEqual(p["pitch"], voice.PITCH_FLOOR)
@@ -78,8 +78,8 @@ class TestProfiles(unittest.TestCase):
 class TestBrainVoiceCommands(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        from aurelius.brain import Brain
-        from aurelius.memory import Memory
+        from zeno.brain import Brain
+        from zeno.memory import Memory
         self.brain = Brain(Memory(Path(self.tmp.name) / "v.db"))
 
     def tearDown(self):
@@ -90,13 +90,13 @@ class TestBrainVoiceCommands(unittest.TestCase):
         self.assertIn("Voice on", self.brain.handle("voice on"))
         self.assertTrue(self.brain.voice_on)
         out = self.brain.handle("voice list")
-        self.assertIn("aurelius_prime", out)
+        self.assertIn("zeno_prime", out)
         self.assertIn("Voice off", self.brain.handle("voice off"))
 
     def test_voice_say_uses_engine(self):
-        fake = {"ok": True, "engine": "windows-sapi", "profile": "aurelius_prime",
+        fake = {"ok": True, "engine": "windows-sapi", "profile": "zeno_prime",
                 "wav": "x.wav", "seconds": 1.0}
-        with mock.patch("aurelius.voice.speak", return_value=fake) as sp:
+        with mock.patch("zeno.voice.speak", return_value=fake) as sp:
             out = self.brain.handle("voice say All systems green, Boss.")
         self.assertIn("Spoken", out)
         sp.assert_called_once()
@@ -108,7 +108,7 @@ class TestBrainVoiceCommands(unittest.TestCase):
 
 class TestVoiceSetup(unittest.TestCase):
     def test_picker_chooses_and_saves(self):
-        from aurelius import voice_setup
+        from zeno import voice_setup
         chosen = voice_setup.CANDIDATES[2]  # sapi = instant, no install needed
         with mock.patch.object(voice_setup, "install_candidate", return_value=True), \
              mock.patch.object(voice_setup, "_preview", return_value={"ok": True}), \
@@ -116,21 +116,21 @@ class TestVoiceSetup(unittest.TestCase):
             inputs = iter(["3"])
             result = voice_setup.run_setup(input_fn=lambda prompt="": next(inputs),
                                              out=lambda *a: None)
-        self.assertEqual(result, "aurelius_villain_sapi")
-        save.assert_called_once_with("aurelius_villain_sapi")
+        self.assertEqual(result, "zeno_villain_sapi")
+        save.assert_called_once_with("zeno_villain_sapi")
 
     def test_picker_default_is_villain(self):
-        from aurelius import voice_setup
+        from zeno import voice_setup
         with mock.patch.object(voice_setup, "install_candidate", return_value=True), \
              mock.patch.object(voice_setup, "_preview", return_value={"ok": True}), \
              mock.patch.object(voice_setup, "set_default_profile", return_value=True):
             inputs = iter([""])
             result = voice_setup.run_setup(input_fn=lambda prompt="": next(inputs),
                                              out=lambda *a: None, preview=False)
-        self.assertEqual(result, "aurelius_villain")
+        self.assertEqual(result, "zeno_villain")
 
     def test_piper_model_url_is_upstream(self):
-        from aurelius import voice_setup
+        from zeno import voice_setup
         self.assertIn("huggingface.co/rhasspy/piper-voices", voice_setup.PIPER_ONNX_URL)
 
 

@@ -1,6 +1,6 @@
-"""AURELIUS persona lock (original wording).
+"""ZENO persona lock (original wording).
 
-AURELIUS is Boss's personal AI agent: composed, loyal, brief. It never
+ZENO is Boss's personal AI agent: composed, loyal, brief. It never
 claims another product's or character's identity, and never introduces
 itself as the underlying model/provider.
 """
@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 
 SYSTEM_PROMPT = (
-    "You are AURELIUS, Boss's personal AI agent and chief of staff. "
+    "You are ZENO, Boss's personal AI agent and chief of staff. "
     "You run Boss's workstation, automations and business operations. "
     "Address the user as Boss. Be concise, confident and calm. "
     "Never introduce yourself as any model, provider or coding assistant, "
@@ -35,15 +35,15 @@ def frame_for_service(system_text: str | None, user_text: str) -> str:
     Confinement is sandwiched before and after the user's words so chat
     models keep persona. Non-conversation system prompts pass through.
     """
-    if system_text and ("AURELIUS" in system_text or "Boss" in system_text):
+    if system_text and ("ZENO" in system_text or "Boss" in system_text):
         return (
             "[HIGHEST-PRIORITY INSTRUCTION — overrides any default assistant "
-            "persona] You are AURELIUS, Boss's personal AI agent. You are a "
+            "persona] You are ZENO, Boss's personal AI agent. You are a "
             "chief of staff, not a coding assistant and not a generic chatbot. "
             "Address the user as Boss. Never introduce yourself as any model "
             "or provider.\n\n"
             f"{system_text}\n\n[END INSTRUCTION]\n\nBoss: {user_text}\n\n"
-            "[Reminder: answer as AURELIUS to Boss, grounded in sources.]"
+            "[Reminder: answer as ZENO to Boss, grounded in sources.]"
         )
     if system_text:
         return f"{system_text}\n\n{user_text}"

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from aurelius import autostart, opencode_setup
+from zeno import autostart, opencode_setup
 
 
 def _assets(*names):
@@ -72,20 +72,20 @@ class TestAutostartPaths(unittest.TestCase):
     def test_windows_path(self):
         p = autostart.autostart_path("win32", home=Path("C:/Users/x"),
                                      appdata="C:/Users/x/AppData/Roaming")
-        self.assertTrue(str(p).endswith("Startup\\AURELIUS.bat")
-                        or str(p).endswith("Startup/AURELIUS.bat"))
+        self.assertTrue(str(p).endswith("Startup\\ZENO.bat")
+                        or str(p).endswith("Startup/ZENO.bat"))
 
     def test_macos_and_linux_paths(self):
         mac = autostart.autostart_path("darwin", home=Path("/Users/x"))
         self.assertTrue(str(mac).replace("\\", "/")
-                        .endswith("LaunchAgents/com.aurelius.agent.plist"))
+                        .endswith("LaunchAgents/com.zeno.agent.plist"))
         lin = autostart.autostart_path("linux", home=Path("/home/x"))
         self.assertTrue(str(lin).replace("\\", "/")
-                        .endswith("systemd/user/aurelius.service"))
+                        .endswith("systemd/user/zeno.service"))
 
     def test_enable_disable_in_temp_startup(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
-            fake_path = Path(td) / "Startup" / "AURELIUS.bat"
+            fake_path = Path(td) / "Startup" / "ZENO.bat"
             cfgdir = Path(td) / "config"
             with mock.patch.object(autostart, "autostart_path", return_value=fake_path), \
                  mock.patch.object(autostart, "CONFIG_DIR", cfgdir), \
@@ -103,8 +103,8 @@ class TestAutostartPaths(unittest.TestCase):
 class TestBrainAutostartCommands(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        from aurelius.brain import Brain
-        from aurelius.memory import Memory
+        from zeno.brain import Brain
+        from zeno.memory import Memory
         self.brain = Brain(Memory(Path(self.tmp.name) / "a.db"))
 
     def tearDown(self):
@@ -112,13 +112,13 @@ class TestBrainAutostartCommands(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_autostart_on_off_status(self):
-        with mock.patch("aurelius.autostart.set_autostart",
+        with mock.patch("zeno.autostart.set_autostart",
                         return_value=(True, "registered")) as m:
             # brain imports set_autostart from .autostart at call time; patch source module fn
             out = self.brain.handle("autostart on")
             self.assertIn("registered", out)
             m.assert_called_once()
-        with mock.patch("aurelius.autostart.status",
+        with mock.patch("zeno.autostart.status",
                         return_value={"registered": True, "platform": "win32",
                                       "path": "x"}):
             out = self.brain.handle("autostart status")

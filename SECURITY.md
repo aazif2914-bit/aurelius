@@ -1,6 +1,6 @@
 # Security & responsible use
 
-AURELIUS runs locally and talks to services *you* configure. Keep these rules:
+ZENO runs locally and talks to services *you* configure. Keep these rules:
 
 - API keys live only in `config/keys.json` (git-ignored) or environment
   variables. Never commit them, never share the folder with keys filled in.

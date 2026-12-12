@@ -11,7 +11,7 @@ import requests
 
 from .config import load_settings
 
-HEADERS = {"User-Agent": "Mozilla/5.0 (AURELIUS company mode)"}
+HEADERS = {"User-Agent": "Mozilla/5.0 (ZENO company mode)"}
 
 
 def profit(cost: float, price: float, fees: float = 0.0, shipping: float = 0.0) -> dict:

@@ -1,4 +1,4 @@
-# Optional capabilities — AURELIUS runs fine without these, features degrade gracefully.
+# Optional capabilities — ZENO runs fine without these, features degrade gracefully.
 youtube-transcript-api>=1.0   # YouTube caption ingestion
 yt-dlp>=2024.0                # channel/video listing + auto-subtitles fallback
 pytesseract>=0.3              # local OCR for screen awareness (needs Tesseract binary)

@@ -1,4 +1,4 @@
-"""AURELIUS brain: grounded conversation + Boss commands.
+"""ZENO brain: grounded conversation + Boss commands.
 
 Factual answers are composed from retrieved memory/screen/tool sources
 and verified; when sources are missing the brain abstains or fetches.
@@ -51,7 +51,7 @@ HELP = """Commands:
   draft listing <title> | <price>   grounded draft (approval to publish)
   keys status / keys test / keys set <provider> <key>
   voice list / voice set <profile> / voice setup / voice on|off / voice test / voice say <text>
-  autostart on|off|status        start AURELIUS automatically at login
+  autostart on|off|status        start ZENO automatically at login
   ask <question>           grounded Q&A over memory
   Phase A-J (see docs/USAGE.md): open app/files/find/trash/clipboard/system status/
   processes/weather/reminders · listen/wake/meeting transcribe · click/type/press/
@@ -96,7 +96,7 @@ class Brain:
             res = call_brain(user_prompt, system=system)
             raw = res.get("content") or ""
         except ProviderError as e:
-            self.memory.audit("aurelius", "chat_failed", str(e)[:200])
+            self.memory.audit("zeno", "chat_failed", str(e)[:200])
             if sources:
                 top = sources[0]
                 return (f"Boss, my model paths are down right now ({str(e)[:140]}). "
@@ -350,7 +350,7 @@ class Brain:
             ok_now, aid = m.request_action("purge_execute", f"move to trash: {path}",
                                            json.dumps({"path": path}))
             return ("Moved." if ok_now else
-                    f"Approval #{aid} required — `approve {aid}` to move it to AURELIUS trash.")
+                    f"Approval #{aid} required — `approve {aid}` to move it to ZENO trash.")
         if low == "clipboard":
             from .workstation import clipboard_get
             val = clipboard_get()
@@ -460,7 +460,7 @@ class Brain:
                 return "No wake word heard in 2 minutes, Boss. Standing by."
             said = heard_box.get("text", "")
             remainder = said.lower()
-            for w in ("hey aurelius", "aurelius", "aurellius"):
+            for w in ("hey zeno", "zeno", "aurellius"):
                 remainder = remainder.replace(w, " ")
             remainder = remainder.strip(" ,")
             return (f"Awake, Boss. Heard: {said}"
@@ -1080,7 +1080,7 @@ class Brain:
             st = autostart_status()
             return (f"Autostart: {'ON' if st['registered'] else 'OFF'} "
                     f"(platform {st['platform']}, {st['path']}). "
-                    "`autostart on` starts AURELIUS at next login.")
+                    "`autostart on` starts ZENO at next login.")
         if low == "autostart on":
             from .autostart import set_autostart
             ok, msg = set_autostart(True)

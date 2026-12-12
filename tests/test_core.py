@@ -4,13 +4,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from aurelius import grounding
-from aurelius.config import mask
-from aurelius.ecommerce import make_listing, profit
-from aurelius.learning import (instagram_handle, instagram_post_id,
+from zeno import grounding
+from zeno.config import mask
+from zeno.ecommerce import make_listing, profit
+from zeno.learning import (instagram_handle, instagram_post_id,
                                youtube_channel_ref, youtube_video_id)
-from aurelius.memory import Memory
-from aurelius.persona import frame_for_service, is_persona_leak
+from zeno.memory import Memory
+from zeno.persona import frame_for_service, is_persona_leak
 
 
 class TestMemory(unittest.TestCase):
@@ -90,9 +90,9 @@ class TestPersonaAndKeys(unittest.TestCase):
         self.assertFalse(is_persona_leak("At your service, Boss."))
 
     def test_frame_for_service(self):
-        framed = frame_for_service("You are AURELIUS. Address Boss.", "hi")
+        framed = frame_for_service("You are ZENO. Address Boss.", "hi")
         self.assertIn("Boss: hi", framed)
-        self.assertIn("AURELIUS", framed)
+        self.assertIn("ZENO", framed)
         plain = frame_for_service("Summarize this CSV.", "data")
         self.assertNotIn("Boss:", plain)
 
@@ -130,7 +130,7 @@ class TestLearningParsers(unittest.TestCase):
 class TestBrainCommands(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        from aurelius.brain import Brain
+        from zeno.brain import Brain
         self.brain = Brain(Memory(Path(self.tmp.name) / "b.db"))
 
     def tearDown(self):
@@ -163,7 +163,7 @@ class TestBrainCommands(unittest.TestCase):
 class TestServiceDiscovery(unittest.TestCase):
     def test_find_desktop_cli_glob(self):
         import sys
-        from aurelius.providers import opencode_service as svc
+        from zeno.providers import opencode_service as svc
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         exe = "opencode-cli.exe" if sys.platform == "win32" else "opencode-cli"
@@ -175,7 +175,7 @@ class TestServiceDiscovery(unittest.TestCase):
         self.assertTrue(found.endswith(exe), found)
 
     def test_discover_service_url_shapes(self):
-        from aurelius.providers import opencode_service as svc
+        from zeno.providers import opencode_service as svc
         payloads = [
             '{"urls": ["http://127.0.0.1:28894"]}',
             '{"data": {"url": "http://127.0.0.1:1111"}}',
@@ -190,20 +190,20 @@ class TestServiceDiscovery(unittest.TestCase):
 
 class TestRouterFallback(unittest.TestCase):
     def test_router_falls_through_to_direct(self):
-        from aurelius.providers.router import call_brain
-        with mock.patch("aurelius.providers.router.call_service",
+        from zeno.providers.router import call_brain
+        with mock.patch("zeno.providers.router.call_service",
                         side_effect=Exception("service down")), \
-             mock.patch("aurelius.providers.router.call_local",
+             mock.patch("zeno.providers.router.call_local",
                         side_effect=Exception("local down")), \
-             mock.patch("aurelius.providers.router.call_direct") as direct, \
-             mock.patch("aurelius.providers.router.resolve_key", return_value=""):
+             mock.patch("zeno.providers.router.call_direct") as direct, \
+             mock.patch("zeno.providers.router.resolve_key", return_value=""):
             # no keys filled: direct skipped, clean unavailable error
             with self.assertRaises(Exception):
                 call_brain("hi")
             # now with a gemini key present, direct should be tried
             direct.return_value = {"content": "Standing by, Boss.", "model": "g",
                                    "via": "direct-gemini", "tool_calls": []}
-            with mock.patch("aurelius.providers.router.resolve_key",
+            with mock.patch("zeno.providers.router.resolve_key",
                             side_effect=lambda p: "k" if p == "gemini" else ""):
                 res = call_brain("hi")
             self.assertEqual(res["via"], "direct-gemini")

@@ -1,6 +1,6 @@
-# AURELIUS — Complete Usage Guide
+# ZENO — Complete Usage Guide
 
-What AURELIUS can do, how to set it up properly, and how to use it safely.
+What ZENO can do, how to set it up properly, and how to use it safely.
 For the 30-second tour see the [README](../README.md); this is the manual.
 
 ---
@@ -8,26 +8,26 @@ For the 30-second tour see the [README](../README.md); this is the manual.
 ## 1. First setup (one-line launch)
 
 ```powershell
-.\run.ps1            # Windows — or double-click Aurelius.bat
+.\run.ps1            # Windows — or double-click Zeno.bat
 ./run.sh             # macOS / Linux
-python aurelius.py   # anywhere Python 3.11+ exists
+python zeno.py   # anywhere Python 3.11+ exists
 ```
 
-On the **first interactive launch** AURELIUS walks you through setup:
+On the **first interactive launch** ZENO walks you through setup:
 
 1. **Dependencies** — creates `.venv` and installs requirements automatically.
 2. **Voice setup** — plays a 3-second sample of each voice, you pick by
    number, only your pick auto-installs (see §7). Skippable forever with
-   `AURELIUS_SKIP_VOICE_SETUP=1` or `--skip-voice`; redo anytime with the
+   `ZENO_SKIP_VOICE_SETUP=1` or `--skip-voice`; redo anytime with the
    `voice setup` command.
 3. **OpenCode install** — if OpenCode is not found, it auto-installs the
    official OpenCode CLI (checksum-verified download from the
    `sst/opencode` GitHub releases into `data/tools/`, no admin rights),
    verifies it, and connects. It then downloads and opens the official
-   Desktop app installer as well — finish those clicks, and AURELIUS will
+   Desktop app installer as well — finish those clicks, and ZENO will
    auto-connect through the desktop service next launch. Skip with
-   `AURELIUS_SKIP_OPENCODE_INSTALL=1`, `--skip-opencode`, or
-   `AURELIUS_SKIP_DESKTOP=1` (desktop part only).
+   `ZENO_SKIP_OPENCODE_INSTALL=1`, `--skip-opencode`, or
+   `ZENO_SKIP_DESKTOP=1` (desktop part only).
    Every step is announced with its download size, and any failure simply
    continues to the API-keys path — setup never gets stuck.
 
@@ -36,7 +36,7 @@ and OpenCode (installed locally under `data/tools/` or found on PATH /
 as the desktop app) is detected automatically.
 
 ### What "connected" means
-AURELIUS tries brains in this order (`auto` mode):
+ZENO tries brains in this order (`auto` mode):
 desktop-app service → local `opencode serve` free-model ladder →
 any filled direct API key. No configuration is needed when OpenCode is
 present; with `--skip-opencode` or on a machine where download failed,
@@ -45,7 +45,7 @@ fill keys in the Keys Hub (§4) instead. Your consumer chat subscriptions
 
 ---
 
-## 2. Talking to AURELIUS
+## 2. Talking to ZENO
 
 Start the REPL with `python main.py` or one-shot: `python main.py "briefing"`.
 Say `help` anytime. Address it normally — it answers as your personal
@@ -64,7 +64,7 @@ agent ("Boss") and grounds factual answers in sources (see §5).
 
 ## 3. Memory & grounded (non-hallucinated) answers
 
-- Facts live in local SQLite (`data/aurelius.db`); **every fact carries
+- Facts live in local SQLite (`data/zeno.db`); **every fact carries
   its source** (Boss, a URL, a file, the screen) and timestamp.
 - Factual replies must cite sources or abstain: *"I don't have a source
   for that, Boss."* Numbers in answers are verified against source text
@@ -115,7 +115,7 @@ see `SECURITY.md`.
   - *Learn from accounts (watching others):* `ingest <post-url>` stores one
     post's caption. For whole accounts: `instagram login` opens a browser
     window where **you** log in yourself (password/2FA never touch
-    AURELIUS code; needs `pip install playwright`, uses your installed
+    ZENO code; needs `pip install playwright`, uses your installed
     Chrome/Edge). Approved `watch instagram <handle>` watchers then run
     through that logged-in profile with caps and slow cadence. Without a
     session they fall back to public-page reads (often login-walled —
@@ -139,14 +139,14 @@ see `SECURITY.md`.
 
 Engines, in fallback order: Edge neural voices (best sound, online) →
 Piper offline neural → Windows SAPI built-ins → espeak-ng. Finished with
-AURELIUS's own DSP warp for the deep commander tone (pitch-floored so it
+ZENO's own DSP warp for the deep commander tone (pitch-floored so it
 never turns cartoonish). No voice cloning, no actor samples.
 
 - `voice test` — hear the current voice
 - `voice on` / `voice off` — speak REPL replies (or launch `--voice`)
-- `voice set <profile>` — `aurelius_villain` (default), `aurelius_offline`,
-  `aurelius_villain_sapi`, `aurelius_prime`, `aurelius_cold`,
-  `aurelius_brief`, `aurelius_natural`
+- `voice set <profile>` — `zeno_villain` (default), `zeno_offline`,
+  `zeno_villain_sapi`, `zeno_prime`, `zeno_cold`,
+  `zeno_brief`, `zeno_natural`
 - `voice setup` — reopen the hear-and-pick installer picker
 - `voice list` — profiles + which engines are ready on this machine
 
@@ -216,7 +216,7 @@ moves to `data/trash/`, never hard-deletes) · `clipboard` / `clipboard set …`
 **Phase B — Ears:** `listen [seconds]` (Windows built-in offline recognition;
 Vosk if you add a model) · `wake` (wake-word loop, then it acts on what you
 say next) · `meeting transcribe <wav>` · Hindi auto-routing (Devanagari text
-speaks with the `aurelius_hindi` profile)
+speaks with the `zeno_hindi` profile)
 
 **Phase C — Hands:** `click <x> <y>` · `type <text>` · `press <ctrl+c>` ·
 `scroll <n>` · `macro create/run/list` — all execution approval-gated with the
@@ -267,11 +267,11 @@ briefing via scheduler) · `schedule every morning briefing` /
 (memory summaries) · `privacy` + `purge source|topic …` ·
 `hotkey [ctrl+space]` (global push-to-talk, needs `pynput`) ·
 `instagram reel <public-video-url> | <caption>` (approval-gated posting) ·
-emotion voice profiles `aurelius_alert` / `aurelius_whisper`; Hindi profiles
+emotion voice profiles `zeno_alert` / `zeno_whisper`; Hindi profiles
 auto-route on Devanagari/Hinglish text; Tanglish/Hinglish detection in ears ·
 dashboard **star notice bar** (10-second, never repeats after star/dismiss in
 that browser; REPL prints it once) · **one-click exe**: `pip install pyinstaller
-&& pyinstaller Aurelius.spec` → `dist/Aurelius/Aurelius.exe` ·
+&& pyinstaller Zeno.spec` → `dist/Zeno/Zeno.exe` ·
 **signed releases**: `python scripts/sign_zip.py` writes `SHA256SUMS` ·
 demo GIF: `python scripts/make_demo_gif.py` (needs service mode running)
 
@@ -284,7 +284,7 @@ demo GIF: `python scripts/make_demo_gif.py` (needs service mode running)
 | Screen says "cannot read reliably" | Keep the OpenCode desktop app running (service vision), or fill a Gemini key; OCR needs Tesseract binary |
 | YouTube learned metadata only | Install optional deps (`youtube-transcript-api` or `yt-dlp`) |
 | Store not reachable | Check `config.json` store block; site must allow its REST API (`/wp-json/wc/v3/`) |
-| Setup prompts annoy you | `AURELIUS_SKIP_OPENCODE_INSTALL=1`, `AURELIUS_SKIP_VOICE_SETUP=1`, flags `--skip-opencode` / `--skip-voice` |
+| Setup prompts annoy you | `ZENO_SKIP_OPENCODE_INSTALL=1`, `ZENO_SKIP_VOICE_SETUP=1`, flags `--skip-opencode` / `--skip-voice` |
 | Start over clean | Delete `data/` (memory) and/or `config/keys.json`; first-setup prompts return |
 
 ## 13. Safety rules (the short version)

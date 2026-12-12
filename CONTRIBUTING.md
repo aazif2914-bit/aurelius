@@ -1,6 +1,6 @@
-# Contributing to AURELIUS
+# Contributing to ZENO
 
-Thanks for your interest. AURELIUS is a lightweight, local-first personal
+Thanks for your interest. ZENO is a lightweight, local-first personal
 AI agent — contributions that keep it light and honest are very welcome.
 
 ## Setup
@@ -18,7 +18,7 @@ without them.
 
 ```powershell
 python -m unittest discover -s tests
-python -m compileall -q aurelius main.py aurelius.py
+python -m compileall -q zeno main.py zeno.py
 ```
 
 - Keep the laptop-light rule: no heavy frameworks, no background daemons

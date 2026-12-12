@@ -5,9 +5,9 @@ Honest automation rules:
   HTTPS, with sizes announced before downloading and SHA256SUMS verification
   whenever the release publishes it.
 - Installs are user-local under data/tools/ (no admin rights, removable by
-  deleting the folder). Nothing here ever blocks AURELIUS from starting:
+  deleting the folder). Nothing here ever blocks ZENO from starting:
   any failure falls back to the API Keys Hub paths.
-- Opt out anytime: AURELIUS_SKIP_OPENCODE_INSTALL=1 or --skip-opencode.
+- Opt out anytime: ZENO_SKIP_OPENCODE_INSTALL=1 or --skip-opencode.
 """
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def pick_asset(assets: list[dict], kind: str, system: str | None = None,
 def latest_release(out=print) -> dict | None:
     try:
         r = requests.get(RELEASES_LATEST,
-                         headers={"User-Agent": "AURELIUS setup"}, timeout=30)
+                         headers={"User-Agent": "ZENO setup"}, timeout=30)
         r.raise_for_status()
         return r.json()
     except Exception as e:  # noqa: BLE001 - setup degrades, never dies
@@ -244,7 +244,7 @@ def download_and_open_desktop(out=print) -> str:
         if not download_verified(asset, dest, release, out=out):
             return ""
     out(f"[opencode setup] opening the OpenCode Desktop installer: {dest}")
-    out("[opencode setup] finish the installer clicks, then relaunch AURELIUS — "
+    out("[opencode setup] finish the installer clicks, then relaunch ZENO — "
         "it will auto-connect via the desktop service.")
     try:
         if sys.platform == "win32":
@@ -270,12 +270,12 @@ def ensure_for_setup(out=print) -> dict:
         if det["desktop_app"]:
             via.append("desktop app service")
         out(f"[opencode setup] OpenCode already installed ({', '.join(via)}). "
-            "AURELIUS will auto-connect.")
+            "ZENO will auto-connect.")
         return {**det, "action": "already-installed"}
     out("[opencode setup] OpenCode not found — installing the CLI automatically "
         "(official download, checksum-verified, user-local; no admin needed).")
     out("[opencode setup] skip anytime next time with "
-        "AURELIUS_SKIP_OPENCODE_INSTALL=1 or --skip-opencode.")
+        "ZENO_SKIP_OPENCODE_INSTALL=1 or --skip-opencode.")
     try:
         cli = install_cli(out=out)
     except KeyboardInterrupt:
@@ -286,9 +286,9 @@ def ensure_for_setup(out=print) -> dict:
         out(f"[opencode setup] connected via local OpenCode {det2['version']}".rstrip())
         det = det2
     else:
-        out("[opencode setup] CLI install did not complete — AURELIUS will use "
+        out("[opencode setup] CLI install did not complete — ZENO will use "
             "any API keys filled in the Keys Hub. Manual install: https://opencode.ai")
-    if not os.environ.get("AURELIUS_SKIP_DESKTOP"):
+    if not os.environ.get("ZENO_SKIP_DESKTOP"):
         try:
             download_and_open_desktop(out=out)
         except KeyboardInterrupt:

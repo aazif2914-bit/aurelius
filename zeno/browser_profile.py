@@ -1,7 +1,7 @@
 """Logged-in browser profile worker for watching Instagram accounts.
 
 The USER logs in themselves in a visible browser window (password/2FA
-never touch AURELIUS code). After that, a worker using the installed
+never touch ZENO code). After that, a worker using the installed
 system Chrome (via Playwright, no bundled-browser download needed)
 visits only allowlisted, approved accounts, slowly and under caps, and
 stores visible captions as sourced knowledge.
@@ -103,7 +103,7 @@ def _launch(pw, headless: bool):
 def open_login(out=print, input_fn=input) -> bool:
     """Open a visible browser for the USER to log in themselves."""
     if not (sys.stdin is not None and sys.stdin.isatty()):
-        out("[instagram] login needs an interactive terminal — run AURELIUS "
+        out("[instagram] login needs an interactive terminal — run ZENO "
             "in a real console window, then `instagram login`.")
         return False
     try:
@@ -118,14 +118,14 @@ def open_login(out=print, input_fn=input) -> bool:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.goto(LOGIN_URL, timeout=60000)
             out("[instagram] a browser window is open — log in yourself "
-                "(password/2FA stay with you; AURELIUS never sees them).")
+                "(password/2FA stay with you; ZENO never sees them).")
             try:
                 input_fn("Press Enter here AFTER you are logged in… ")
             except (EOFError, KeyboardInterrupt):
                 pass
             ok = has_session()
             ctx.close()
-            out("[instagram] login session saved in the AURELIUS browser profile."
+            out("[instagram] login session saved in the ZENO browser profile."
                 if ok else "[instagram] no session detected yet — you can retry "
                            "`instagram login` (profile keeps partial progress).")
             return ok

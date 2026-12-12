@@ -16,17 +16,17 @@ if str(ROOT) not in sys.path:
 OUT = ROOT / "assets" / "demo.gif"
 URL = "http://127.0.0.1:8765/"
 CAPTIONS = [
-    "Enjoying AURELIUS? Star it on GitHub",
+    "Enjoying ZENO? Star it on GitHub",
     "War Room orb + live system insights",
     "Keys Hub, voice picker, autostart - one panel",
-    "AURELIUS - github.com/aazif2914/aurelius",
+    "ZENO - github.com/aazif2914/zeno",
 ]
 
 
 def main() -> int:
     from PIL import Image, ImageDraw
 
-    from aurelius.browser_profile import chrome_executable
+    from zeno.browser_profile import chrome_executable
 
     try:
         from playwright.sync_api import sync_playwright

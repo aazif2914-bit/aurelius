@@ -133,7 +133,7 @@ def _recycle_path(path: Path) -> Path:
 
 
 def move_to_trash(path: str) -> dict:
-    """Move a file/folder to AURELIUS trash (data/trash) — never hard-delete."""
+    """Move a file/folder to ZENO trash (data/trash) — never hard-delete."""
     p = Path(path).expanduser()
     if not p.exists():
         return {"ok": False, "detail": f"not found: {p}"}

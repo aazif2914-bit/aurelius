@@ -24,13 +24,13 @@ PIPER_ONNX_URL = (
 PIPER_CONFIG_URL = PIPER_ONNX_URL + ".json"
 
 CANDIDATES = [
-    {"key": "villain", "profile": "aurelius_villain",
+    {"key": "villain", "profile": "zeno_villain",
      "label": "Best sound — deep British neural + villain warp (online)"},
-    {"key": "offline", "profile": "aurelius_offline",
+    {"key": "offline", "profile": "zeno_offline",
      "label": "Best offline — Piper deep male + villain warp (one-time 63 MB)"},
-    {"key": "sapi", "profile": "aurelius_villain_sapi",
+    {"key": "sapi", "profile": "zeno_villain_sapi",
      "label": "Instant — Windows built-in voice + villain warp (no download)"},
-    {"key": "natural", "profile": "aurelius_natural",
+    {"key": "natural", "profile": "zeno_natural",
      "label": "Clean natural — same neural voice, no warp"},
 ]
 
@@ -117,7 +117,7 @@ def _preview(candidate: dict, out=print) -> dict:
 
 def run_setup(input_fn=input, out=print, preview: bool = True) -> str:
     """Interactive picker. Returns chosen profile name (always picks something)."""
-    out("\nAURELIUS voice setup — hear a sample, then pick by number.")
+    out("\nZENO voice setup — hear a sample, then pick by number.")
     out("Free engines only. Nothing is cloned; models download from upstream.")
     for i, cand in enumerate(CANDIDATES, 1):
         out(f"  {i}. {cand['label']}")
