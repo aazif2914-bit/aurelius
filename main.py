@@ -25,7 +25,7 @@ def _star_notice_once() -> None:
         _DD.mkdir(parents=True, exist_ok=True)
         stamp.write_text(_json.dumps({"seen_at": "repl"}), encoding="utf-8")
         print("⭐ Enjoying AURELIUS? Star it on GitHub: "
-              "https://github.com/aazif2914-bit/aurelius (shown once; "
+              "https://github.com/aazif2914/aurelius (shown once; "
               "the dashboard keeps its own 10-second star bar).")
     except Exception:
         pass

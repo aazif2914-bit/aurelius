@@ -19,7 +19,7 @@ CAPTIONS = [
     "Enjoying AURELIUS? Star it on GitHub",
     "War Room orb + live system insights",
     "Keys Hub, voice picker, autostart - one panel",
-    "AURELIUS - github.com/aazif2914-bit/aurelius",
+    "AURELIUS - github.com/aazif2914/aurelius",
 ]
 
 

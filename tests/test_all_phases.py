@@ -298,7 +298,7 @@ class TestTierUpgrades(unittest.TestCase):
         self.assertIn('id="starnotice"', PAGE)
         self.assertIn("10000", PAGE)
         self.assertIn("aurelius_star_notice", PAGE)
-        self.assertIn("github.com/aazif2914-bit/aurelius", PAGE)
+        self.assertIn("github.com/aazif2914/aurelius", PAGE)
         # Regression: a literal newline inside a JS single-quoted join() killed
         # the whole page script once (Python \n escaping). Runtime PAGE must
         # never contain a raw newline inside join('...').

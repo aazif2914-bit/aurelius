@@ -104,7 +104,7 @@ table{width:100%;border-collapse:collapse;font-size:.86rem;font-family:Consolas,
 <main>
 <div class="topbar"><h1 id="pagetitle">Overview</h1><div id="clock">--:--:--</div></div>
 <div id="starnotice" style="display:none">
-  <span>⭐ Enjoying AURELIUS? <a href="https://github.com/aazif2914-bit/aurelius" target="_blank" rel="noopener" onclick="starDone()">Star it on GitHub</a> — it helps the project grow.</span>
+  <span>⭐ Enjoying AURELIUS? <a href="https://github.com/aazif2914/aurelius" target="_blank" rel="noopener" onclick="starDone()">Star it on GitHub</a> — it helps the project grow.</span>
   <span><button onclick="starDone()">Star ★</button> <button onclick="dismissStar()" style="background:#26334d;color:#dbe4f0">Dismiss</button></span>
 </div>
 

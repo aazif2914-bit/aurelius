@@ -2,7 +2,7 @@
 
 # AURELIUS
 
-![tests](https://github.com/aazif2914-bit/aurelius/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
+![tests](https://github.com/aazif2914/aurelius/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
 <p align="center"><img src="assets/demo.gif" alt="AURELIUS War Room dashboard tour" width="860"></p>
 
