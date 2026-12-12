@@ -47,7 +47,7 @@ def main() -> int:
         ctx = browser.new_context(viewport={"width": 1100, "height": 750})
         page = ctx.new_page()
         page.goto(URL, timeout=60000)
-        page.wait_for_timeout(1200)
+        page.wait_for_timeout(1900)
         # Frame 1: star notice bar visible (first 10s, fresh profile)
         shot = tmp / "frame0.png"
         page.screenshot(path=str(shot)); frames.append(shot)
