@@ -6,6 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- Command Deck HUD redesign: cinematic sci-fi command interface (original
+  design) — boot splash, live clock, corner-bracket holographic panels,
+  animated reactor orb with rotating tick dial/segmented rings/sweep/
+  particles, stat gauges with bars, system ticker; all previous tabs,
+  endpoints and the star notice preserved
 - Command Center dashboard UI: sidebar-tabbed interface (Overview stats +
   animated War Room orb, Approvals inbox, Keys Hub cards, Voice profile
   cards, Automation/autostart switch, Audit & Privacy tables, Ask with
