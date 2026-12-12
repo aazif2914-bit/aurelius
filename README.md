@@ -1,10 +1,10 @@
-<p align="center"><img src="assets/logo.png" alt="ZENO emblem" width="180"></p>
+<p align="center"><img src="assets/mark.svg" alt="ZENO emblem" width="72"></p>
 
 # ZENO
 
 ![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-<p align="center"><img src="assets/demo.gif" alt="ZENO War Room dashboard tour" width="860"></p>
+<p align="center"><img src="assets/workspace.png" alt="Zeno operations console with amber geometric core, command composer, and workspace status" width="1100"></p>
 
 A lightweight, local-first personal AI agent — your chief of staff for your
 workstation and your business. Original codebase, written from scratch
@@ -58,12 +58,35 @@ company mode, autostart, troubleshooting).
   gesture/background watching, memory graph + proactive suggestions,
   complete commerce suite (site forge, promo reels, paper-trading
   simulator), own-network guard + PIN vault, IoT/drone planners,
-  HUD War Room dashboard, and dev utilities (git/code summary/OpenCode
+  operations dashboard, and dev utilities (git/code summary/OpenCode
   delegation, game/flight/bounty watchers).
 
 No Claude/Gemini API subscription? No problem: the OpenCode paths work
 keyless, and a free Google AI Studio key pasted into the Keys Hub unlocks
 Gemini vision. Your consumer subscriptions are never scraped.
+
+## Operations workspace
+
+The dashboard takes visual cues from the engineering screens in JARVIS and
+*Age of Ultron*: dark structural panels, amber wireframe detail, technical
+type, and cool status accents. The original static core artwork keeps GPU use
+low. It is labeled a concept render; the adjacent status indicators show real
+workspace data. References and design tokens live in [`DESIGN.md`](DESIGN.md).
+
+The sidebar separates Operations, Approvals, Memory, Automations, Connections,
+Voice Studio, and Privacy & Activity. Press **Ctrl+K** (Mac: **⌘K**) to focus
+the command bar. **Enter** runs a directive; **Shift+Enter** adds a line. Views
+and memory searches have direct URLs. Fonts and artwork load locally.
+
+Talk to it: the mic button in the command bar is push-to-talk (browser speech
+recognition, falling back to the local system microphone on Windows). The wave
+button turns on always-on **“Hey Zeno”** listening while the dashboard tab
+stays open. Voice Studio can also enable the system-wide **Ctrl+Space**
+hotkey. Browser speech may use your browser’s speech service; the Windows
+system microphone path stays local.
+
+Run `python main.py dashboard`, then open `http://127.0.0.1:8765`.
+Use `python main.py service` when you also want scheduled jobs to run.
 
 ## Quick start
 
@@ -79,7 +102,10 @@ briefing                             # company morning briefing
 profit 40 99 12                      # cost, price, fees -> margin math
 store status                         # WooCommerce pulse
 keys status                          # Keys Hub
-dashboard                            # local web panel (keys, approvals, briefing)
+dashboard                            # local operations workspace
+listen                               # push-to-talk via the system microphone
+wake                                 # listen for the Zeno wake word
+hotkey                               # global Ctrl+Space push-to-talk (pynput)
 voice test                           # hear the warped commander voice
 voice on                             # speak replies (REPL)
 voice list / voice set <profile>     # zeno_prime / _cold / _brief / _natural
@@ -92,7 +118,7 @@ First launch runs a **voice picker**: it plays a 3-second sample of each
 candidate, you pick by number, and only the chosen engine auto-installs
 (pip wheels + at most one upstream Piper model download; failure → built-in
 Windows voice, setup never breaks). Reopen anytime with `voice setup` or
-the dashboard Voice dropdown (with ▶ preview).
+the dashboard Voice Studio (with a Preview button for every profile).
 
 - `zeno_villain` (default) — Edge neural `en-GB-RyanNeural` + villain warp v2: pitch 0.78 (floored, never cartoonish), sub-octave weight, subtle comb resonance, peak-only saturation. The deep, calm commander.
 - `zeno_offline` — Piper deep male (`en_GB-alan-medium`, downloaded once) + warp. Works fully offline.

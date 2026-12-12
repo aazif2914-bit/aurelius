@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign a release zip: write SHA256SUMS next to Downloads/ZENO.zip.
+"""Write a release ZIP checksum next to Downloads/ZENO.zip (not a signature).
 
 Usage: python scripts/sign_zip.py [path-to-zip] [out-sums]
 Consumers verify with:  sha256sum -c SHA256SUMS   (or PowerShell Get-FileHash)

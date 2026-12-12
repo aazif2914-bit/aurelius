@@ -10,6 +10,10 @@ imported lazily and install on demand inside the app's voice setup.
 from PyInstaller.utils.hooks import collect_submodules
 
 datas = [
+    ("zeno/ui", "zeno/ui"),
+    ("assets/fonts", "assets/fonts"),
+    ("assets/mark.svg", "assets"),
+    ("assets/core.svg", "assets"),
     ("assets/logo.png", "assets"),
     ("config/config.example.json", "config"),
     ("config/voices.example.json", "config"),

@@ -1,0 +1,87 @@
+# Zeno operations console
+
+## Intent and ownership
+
+Zeno is a personal assistant with a practical operations interface. Asking it to
+work is the main action. Configuration and review live in distinct addressable
+views. The web implementation owns this document, `zeno/ui/`, and dashboard
+delivery. Preserve Brain commands and approval execution.
+
+## Visual references
+
+Reviewed December 12, 2026, including the actual screen artwork:
+
+- [Territory Studio: Marvel’s Avengers, Age of Ultron](https://territorystudio.com/project/marvels-avengers-age-of-ultron/)
+  — Stark’s engineering panels, dark architecture, amber wireframe assemblies,
+  and restrained cyan diagnostics.
+- JARVIS / Iron Man interface image references found through Google Images
+  — technical typography, a central object study, and a clear display hierarchy.
+- https://linear.app/features — persistent workspace navigation and separators.
+- https://www.raycast.com/core-features/ai — command-first interaction and
+  useful starting actions next to the composer.
+
+No film frame, screenshot, logo, character, or third-party UI source is shipped.
+The static Zeno core illustration is original and reproducible using
+`python scripts/make_core.py`. It is explicitly labeled a concept render,
+not a live sensor or a visualization of AI activity.
+
+## Direction and tokens
+
+An engineering console: deep navy surfaces, amber linework, cool steel text,
+precise rules and a disciplined layout. Chakra Petch display type; DM Sans for
+reading and controls; IBM Plex Mono for short technical labels. Fonts are local
+and distributed with their SIL OFL notices.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| Background | `#090e13` | Main work area |
+| Surface | `#0e1720` | Composer and settings |
+| Text | `#e2e9ee` | Body text |
+| Muted | `#8e9fae` | Secondary text |
+| Rule | `#24313c` | Structural separators |
+| Navigation | `#0b1118` | Sidebar |
+| Amber | `#daa267` | Main action and identity |
+| Cyan steel | `#88b8c2` | Secondary illustration and status |
+
+Desktop sidebar: 216px. Context rail: 256px, hidden below 1180px. At 760px,
+navigation becomes an explicit expandable menu. Content stays readable at
+small laptop widths. Controls are at least 44px; coarse pointer targets grow
+to 48px. Small technical captions are decorative; critical state and control
+labels use readable body sizes.
+
+## Behavior and performance
+
+- URL fragments identify each view; back/forward and direct links work.
+- Enter runs a directive; Shift+Enter adds a line. Ctrl/Cmd+K focuses the
+  command bar. The home surface is an operations log, not a chat transcript:
+  directives and responses are ledger rows under a slim command bar.
+- Microphone input is explicit and visible. Push-to-talk uses browser speech
+  recognition when available and falls back to the local system microphone
+  (`POST /api/listen`, Windows SAPI or Vosk). Always-on wake-word listening is
+  opt-in, runs only while the dashboard tab is open, restarts after browser
+  recognition ends, and stops when toggled off or permission is denied. A
+  system-wide Ctrl+Space hotkey can be enabled from Voice Studio when pynput
+  is installed. Browser speech recognition may use the browser vendor’s
+  service; the system-microphone path is local.
+- Async work shows pending state immediately and prevents duplicate submits.
+- Errors remain close to the action. Failed requests never report success.
+- Fetched/user text uses DOM text nodes. Actions carry data via closures.
+- Empty states suggest a useful next step without invented activity.
+- Source deletion requires explicit confirmation. Approvals execute via Brain.
+- No WebGL, animation loop, CDN script, or frontend build runtime. The static
+  SVG is an intentional performance choice for a 2-core / 8 GB machine.
+- CSS feedback uses 120–160ms. Reduced-motion disables transitions.
+- System metrics use a fast endpoint that skips the Windows battery probe and
+  external store requests. Poll local status every 30 seconds while visible.
+
+## Validation
+
+Run the Python suite and `python scripts/check_dashboard.py`. The latter uses
+a temporary database and the real HTTP handler, checks all views at desktop,
+laptop, tablet and phone sizes, submits commands, exercises real approval
+execution for a local watcher, checks source text escaping, API failures,
+keyboard input, local assets and reduced-motion. It records screenshots and
+results in `data/ui-check/`. Credential writes, startup registration and voice
+synthesis are mocked or replaced with a fake speech device for the interaction
+checks. Live external providers, a real microphone and
+actual voice quality need configured accounts/engines to validate separately.

@@ -202,7 +202,7 @@ def clipboard_set(text: str) -> bool:
 
 # ── system status / settings / volume ──────────────────────────────────────
 
-def system_status() -> dict:
+def system_status(include_battery: bool = True) -> dict:
     disk = shutil.disk_usage(str(Path.home()))
     mem = {"total": None, "used_pct": None}
     if sys.platform == "win32":
@@ -228,7 +228,7 @@ def system_status() -> dict:
         except Exception:
             pass
     battery = ""
-    if sys.platform == "win32":
+    if include_battery and sys.platform == "win32":
         try:
             r = subprocess.run(["powershell", "-NoProfile", "-Command",
                                 "(Get-CimInstance Win32_Battery | Select-Object -First 1 "

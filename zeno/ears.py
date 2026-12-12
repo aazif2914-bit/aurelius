@@ -238,6 +238,14 @@ def audio_capabilities() -> dict:
     return caps
 
 
+def hotkey_status() -> dict:
+    """Dashboard-safe status for the optional global push-to-talk hotkey."""
+    import importlib.util
+    return {"active": _hotkey_state["listener"] is not None,
+            "available": importlib.util.find_spec("pynput") is not None,
+            "combo": "ctrl+space"}
+
+
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 
 

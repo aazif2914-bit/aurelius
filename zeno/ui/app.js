@@ -1,0 +1,364 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const ICONS = {
+  plus:'M12 5v14M5 12h14', home:'m3 10 9-7 9 7v10H3ZM9 20v-7h6v7',
+  inbox:'M4 4h16l2 11v5H2v-5ZM2 15h6l2 3h4l2-3h6',
+  layers:'m3 7 9-5 9 5-9 5ZM3 12l9 5 9-5M3 17l9 5 9-5',
+  flow:'M5 3v12a4 4 0 0 0 4 4h9M5 7h10a4 4 0 0 1 4 4v8M2 3h6M16 16l3 3 3-3',
+  plug:'M8 2v5M16 2v5M5 7h14M7 7v5a5 5 0 0 0 10 0V7M12 17v5',
+  wave:'M3 10v4M7 6v12M12 3v18M17 6v12M21 10v4',
+  shield:'m12 2 8 3v6c0 5-4 8-8 11-4-3-8-6-8-11V5ZM8 12l3 3 5-6',
+  github:'M8 21v-4c-5 1-5-3-7-3M16 21v-4c0-2-1-3-1-3 5 0 6-3 6-6 0-2-1-3-2-4 0-1 0-2-1-3-3 0-4 2-6 2S9 1 6 1C5 2 5 3 5 4 4 5 3 6 3 8c0 3 1 6 6 6 0 0-1 1-1 3',
+  menu:'M4 6h16M4 12h16M4 18h16', 'arrow-up':'M12 19V5m-6 6 6-6 6 6',
+  sun:'M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M5 19l1-1M18 6l1-1M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  screen:'M3 3h18v14H3ZM8 21h8M12 17v4', bookmark:'M6 3h12v18l-6-4-6 4Z',
+  refresh:'M20 7V2l-4 4M4 17v5l4-4M20 7a9 9 0 0 0-16 1M4 17a9 9 0 0 0 16-1',
+  search:'M21 21l-6-6M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
+  clock:'M12 7v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  check:'m5 12 4 4L19 6', sliders:'M4 7h16M4 17h16M8 4v6M16 14v6', close:'m6 6 12 12M6 18 18 6',
+  play:'m9 5 11 7-11 7Z', file:'M6 2h8l5 5v15H5V2ZM14 2v6h5M8 13h8M8 17h6',
+  mic:'M12 2a3 3 0 0 1 3 3v6a3 3 0 1 1-6 0V5a3 3 0 0 1 3-3ZM5 11a7 7 0 0 0 14 0M12 18v3M9 21h6'
+};
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.5','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'})) svg.setAttribute(key, value);
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', ICONS[name] || ICONS.file); svg.append(path); return svg;
+}
+document.querySelectorAll('[data-icon]').forEach(el => el.append(icon(el.dataset.icon)));
+function node(tag, className, text) {
+  const el = document.createElement(tag); if (className) el.className = className;
+  if (text != null) el.textContent = String(text); return el;
+}
+function action(label, onClick, className = 'secondary', iconName) {
+  const el = node('button', className); el.type = 'button';
+  if (iconName) el.append(icon(iconName)); el.append(document.createTextNode(label));
+  el.addEventListener('click', () => onClick(el)); return el;
+}
+function empty(target, title, description, iconName='layers', command) {
+  const box=node('div','empty-state'), symbol=node('span','empty-symbol');symbol.append(icon(iconName));
+  box.append(symbol,node('h3','',title),node('p','',description));
+  if(command) box.append(action('Add some context ↗',()=>compose(command)));
+  target.replaceChildren(box);
+}
+function errorIn(target, error, retry) {
+  empty(target,'Couldn’t load this view',error.message || 'Check that Zeno is running, then try again.','refresh');
+  if (retry) target.firstChild.append(action('Try again', retry));
+}
+async function api(path, body, timeout=30000, signal) {
+  const controller = new AbortController();
+  const relay = () => controller.abort();
+  if(signal) {if(signal.aborted) controller.abort(); else signal.addEventListener('abort', relay, {once:true});}
+  const timer = setTimeout(()=>controller.abort(), timeout);
+  try {
+    const options = {signal:controller.signal,cache:'no-store'};
+    if(body !== undefined) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const response = await fetch(path,options);
+    const result = await response.json();
+    if(!response.ok || result.error || (result.ok === false && !result.report)) throw new Error(result.error || result.message || `Request failed (${response.status}). Try again.`);
+    return result;
+  } catch(error) {
+    if(error.name==='AbortError') throw new Error('The request stopped responding. Check Zeno before trying again; an action may still be running.');
+    if(error instanceof TypeError) throw new Error('Can’t reach Zeno. Start the local service, then try again.');
+    throw error;
+  } finally {clearTimeout(timer); if(signal) signal.removeEventListener('abort', relay);}
+}
+function setError(id, message='') {$(id).textContent=message;$(id).hidden=!message;}
+let notifyTimer;
+function notify(text) {clearTimeout(notifyTimer);$('notification').textContent=text;$('notification').hidden=false;notifyTimer=setTimeout(()=>$('notification').hidden=true,4500);}
+async function busy(button, label, fn) {
+  const saved=Array.from(button.childNodes);button.disabled=true;button.setAttribute('aria-busy','true');button.textContent=label;
+  try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
+}
+const titles={home:'Operations',approvals:'Approvals',memory:'Memory',automation:'Automations',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
+let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
+const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,connections:loadKeys,voice:loadVoice,privacy:loadPrivacy};
+function closeMenu() {$('sidebar').classList.remove('open');$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').setAttribute('aria-label','Open navigation');}
+function route() {
+  const [view, params='']=location.hash.slice(1).split('?');activeView=titles[view]?view:'home';
+  document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+activeView);
+  document.querySelectorAll('[data-view]').forEach(el=>{if(el.dataset.view===activeView)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
+  $('view-title').textContent=titles[activeView];document.title=`Zeno · ${titles[activeView]}`;closeMenu();
+  if(activeView==='memory') $('memory-query').value=new URLSearchParams(params).get('q')||'';
+  if(viewLoaders[activeView]) viewLoaders[activeView]();
+}
+window.addEventListener('hashchange',()=>{route();$('main').focus({preventScroll:true});window.scrollTo(0,0);});
+$('menu-toggle').addEventListener('click',()=>{const open=$('sidebar').classList.toggle('open');$('menu-toggle').setAttribute('aria-expanded',String(open));$('menu-toggle').setAttribute('aria-label',open?'Close navigation':'Open navigation');});
+document.addEventListener('click',e=>{if(!e.target.closest('#sidebar,#menu-toggle'))closeMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('sidebar').classList.contains('open')){closeMenu();$('menu-toggle').focus();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();compose();}});
+function compose(text) {
+  const focus=()=>requestAnimationFrame(()=>$('q').focus());
+  if(location.hash!=='#home'){window.addEventListener('hashchange',focus,{once:true});location.hash='home';}else focus();
+  if(text!==undefined)$('q').value=text;
+}
+$('command-shortcut').addEventListener('click',()=>compose());
+$('new-chat').addEventListener('click',()=>{if(chatBusy){compose();return;} $('conversation').replaceChildren();$('conversation').hidden=true;$('log-heading').hidden=true;$('welcome').hidden=false;setError('command-error');compose('');});
+document.querySelectorAll('[data-compose]').forEach(el=>el.addEventListener('click',()=>compose(el.dataset.compose)));
+document.querySelectorAll('[data-command]').forEach(el=>el.addEventListener('click',()=>{if(!chatBusy){compose(el.dataset.command);$('command-form').requestSubmit();}else notify('A command is already running.');}));
+$('all-commands').addEventListener('click',()=>compose('help'));
+$('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
+if(/Mac|iPhone|iPad/.test(navigator.platform)) document.querySelector('.command-shortcut kbd').textContent='⌘ K';
+function setConnected(connected) {
+  $('sidebar-status').textContent=connected?'Connected locally':'Service unavailable';
+  for(const id of ['local-dot','connection-dot'])$(id).className='status-dot '+(connected?'online':'offline');
+  $('connection-status').textContent=connected?'Zeno is connected':'Connection interrupted';
+  $('connection-description').textContent=connected?'The local service is reachable. Provider availability depends on your connections.':'Start the local service or check your connection. This page will try again.';
+}
+function updateInbox(count) {
+  $('approval-count').textContent=String(count);
+  $('review-title').textContent=count?`${count} action${count===1?'':'s'} to review`:'You’re all caught up';
+  $('review-description').textContent=count?'Take a look before Zeno carries them out.':'No actions are waiting for your approval.';
+}
+async function loadStatus() {
+  try {
+    const status=await api('/api/status');setConnected(true);
+    $('facts-count').textContent=new Intl.NumberFormat().format(status.facts||0);
+    $('knowledge-count').textContent=new Intl.NumberFormat().format(status.knowledge||0);
+    const watchers=status.watchers||[];$('watcher-count').textContent=String(watchers.filter(w=>w.approved).length);
+    updateInbox(status.pending_approvals||0);renderWatchers(watchers);
+  } catch(error) {setConnected(false);for(const id of ['facts-count','knowledge-count','watcher-count','approval-count'])$(id).textContent='–';$('review-title').textContent='Inbox unavailable';$('review-description').textContent='Reconnect to check pending actions.';}
+}
+async function loadInsights() {
+  try {
+    const insights=await api('/api/system'), system=insights.system||{}, used=system.memory?.used_pct;
+    $('memory-used').textContent=used!=null?`${used}%`:'Unavailable';
+    $('disk-free').textContent=system.disk_free_gb!=null?`${system.disk_free_gb} GB`:'Unavailable';
+    $('memory-bar').style.width=used!=null?`${Math.max(0,Math.min(100,used))}%`:'0%';
+    if(used!=null)$('memory-meter').setAttribute('aria-valuenow',used);else $('memory-meter').removeAttribute('aria-valuenow');
+    $('system-note').textContent=system.platform?`${system.platform} · Updated ${new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'}).format(new Date())}`:'System details are unavailable.';
+  } catch(error){$('system-note').textContent='System information is unavailable. Refresh the page to retry.';}
+}
+async function loadBrief(button) {
+  const render=async()=>{
+    try {
+      const result=await api('/api/briefing');const lines=(result.text||'').split('\n').filter(line=>line.startsWith('• '));
+      $('brief').replaceChildren();
+      if(!lines.length){$('brief').append(node('p','muted','Your briefing is ready when you are. Ask Zeno for a briefing.'));return;}
+      for(const line of lines.slice(0,4)) {
+        const raw=line.slice(2), split=raw.indexOf(':'), title=split<0?'Update':raw.slice(0,split);
+        let detail=split<0?raw:raw.slice(split+1).trim();
+        if(title==='Store'&&detail.includes('not reachable'))detail=detail.includes('not configured')?'Connect WooCommerce to include orders and stock in your briefing.':'Your store could not be reached. Check its connection settings.';
+        const item=node('div','brief-item'), p=node('p');
+        item.append(icon(({Store:'plug',Memory:'layers',Watchers:'flow',Approvals:'inbox','Approvals waiting (1)':'inbox'})[title]||'file'));
+        p.append(node('strong','',title),node('span','',detail));item.append(p);$('brief').append(item);
+      }
+    } catch(error){$('brief').replaceChildren(node('p','muted',error.message));}
+  };
+  if(button) await busy(button,'Refreshing…',render);else await render();
+}
+$('refresh-brief').addEventListener('click',e=>loadBrief(e.currentTarget));
+function when(timestamp) {if(!timestamp)return 'Not recorded';const date=new Date(Number(timestamp)*1000);return Number.isNaN(date.valueOf())?'Not recorded':new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(date);}
+function renderActivity(list, target, limit) {
+  target.replaceChildren();
+  if(!list.length){target.append(node('p','muted','No activity yet. Your recorded actions will appear here.'));return;}
+  for(const entry of list.slice(0,limit)) {
+    const row=node('div','activity-item'), body=node('div');row.append(node('span','activity-dot'));body.append(node('strong','',String(entry.action||'Action').replaceAll('_',' ')),node('p','',entry.detail||entry.actor||'Zeno'),node('time','',when(entry.created_at)));row.append(body);target.append(row);
+  }
+}
+async function loadActivity(){try{const {audit=[]}=await api('/api/audit');renderActivity(audit,$('home-activity'),3);}catch(error){$('home-activity').replaceChildren(node('p','muted','Activity is unavailable. Open Privacy & activity to retry.'));}}
+async function loadApprovals() {
+  try {
+    const {approvals=[]}=await api('/api/approvals');updateInbox(approvals.length);$('approvals').replaceChildren();
+    if(!approvals.length){empty($('approvals'),'Nothing waiting on you','Important actions will appear here before Zeno carries them out.','check');return;}
+    for(const item of approvals) {
+      const row=node('article','item-row'),body=node('div','item-body'),actions=node('div','item-actions');
+      body.append(node('h3','',String(item.kind).replaceAll('_',' ')),node('p','',item.detail),node('div','item-meta',`Request #${item.id} · ${when(item.created_at)}`));
+      for(const approved of [false,true]) actions.append(action(approved?'Approve & execute':'Decline',async button=>{
+        Array.from(actions.children).forEach(child=>child.disabled=true);
+        try {
+          await busy(button,approved?'Executing…':'Declining…',async()=>{
+            const result=await api(approved?'/api/approve':'/api/deny',{id:item.id},120000);
+            $('approval-result').hidden=false;$('approval-result').textContent=result.reply||'Decision recorded.';
+          });await loadApprovals();loadStatus();loadActivity();
+        }catch(error){$('approval-result').hidden=false;$('approval-result').textContent=error.message;}
+        finally{Array.from(actions.children).forEach(child=>child.disabled=false);}
+      },approved?'primary':'secondary'));
+      row.append(body,actions);$('approvals').append(row);
+    }
+  }catch(error){errorIn($('approvals'),error,loadApprovals);}
+}
+$('refresh-approvals').addEventListener('click',e=>busy(e.currentTarget,'Refreshing…',loadApprovals));
+function sourceNode(source) {
+  const text=String(source||'Unspecified source');
+  try {const url=new URL(text);if(['http:','https:'].includes(url.protocol)){const link=node('a','source-link',text);link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';return link;}}catch(error){}
+  return node('span','',text);
+}
+async function loadMemory() {
+  if(memoryRequest)memoryRequest.abort();memoryRequest=new AbortController();const request=memoryRequest;
+  try {
+    const query=$('memory-query').value.trim(),{facts=[]}=await api('/api/memory?q='+encodeURIComponent(query),undefined,30000,request.signal);
+    if(request!==memoryRequest)return;
+    $('memory-results').replaceChildren();$('memory-count').textContent=`${facts.length} shown · newest first`;
+    if(!facts.length){empty($('memory-results'),query?'No matching facts':'A fresh page','Save something useful with “remember:”, or learn from a source.','bookmark','remember: ');return;}
+    for(const fact of facts) {const row=node('article','item-row'),body=node('div','item-body'),meta=node('div','item-meta');body.append(node('p','',fact.text));meta.append(sourceNode(fact.source),node('span','',when(fact.created_at)));if(fact.topic)meta.append(node('span','',fact.topic));body.append(meta);row.append(body);$('memory-results').append(row);}
+  } catch(error){if(request===memoryRequest)errorIn($('memory-results'),error,loadMemory);}
+}
+$('memory-search').addEventListener('submit',e=>{e.preventDefault();const query=$('memory-query').value.trim(), hash='#memory'+(query?'?q='+encodeURIComponent(query):'');if(location.hash===hash)loadMemory();else location.hash=hash;});
+function renderWatchers(watchers) {
+  $('watchers').replaceChildren();
+  if(!watchers.length){empty($('watchers'),'Nothing on watch yet','Add a YouTube or Instagram account. Zeno asks for your approval before watching.','flow','watch youtube ');return;}
+  for(const watcher of watchers){const row=node('div','item-row'),body=node('div','item-body');body.append(node('h3','',watcher.platform),node('p','',watcher.target),node('div','item-meta',`${watcher.approved?'Approved':'Awaiting approval'} · Last run: ${watcher.last_run?when(watcher.last_run):'Not run yet'}`));row.append(body);$('watchers').append(row);}
+}
+async function loadAutomation() {
+  loadStatus();
+  try{const state=await api('/api/autostart');$('autostart-switch').checked=!!state.registered;$('autostart-status').textContent=state.registered?`Enabled · Starts at your next login (${state.platform}).`:`Disabled · Start Zeno manually (${state.platform||'this machine'}).`;}
+  catch(error){setError('autostart-error',error.message);}
+}
+$('autostart-switch').addEventListener('change',async e=>{const input=e.currentTarget,enabled=input.checked;input.disabled=true;setError('autostart-error');try{await api('/api/autostart/set',{enabled});notify(enabled?'Zeno will start at your next login.':'Startup disabled.');await loadAutomation();}catch(error){input.checked=!enabled;setError('autostart-error',error.message);}finally{input.disabled=false;}});
+const providerNames={gemini:'Google Gemini',openai:'OpenAI',claude:'Anthropic Claude',groq:'Groq',deepseek:'DeepSeek',openrouter:'OpenRouter',nvidia:'NVIDIA',opencode:'OpenCode',meta:'Meta / Instagram',custom:'Custom endpoint'};
+async function loadKeys() {
+  // Keep in-progress key edits intact when navigating within the workspace.
+  if($('keys').querySelector('form'))return;
+  $('keys').replaceChildren(node('p','muted','Loading providers…'));
+  try {
+    const result=await api('/api/keys');$('keys').replaceChildren();
+    for(const [provider,masked] of Object.entries(result.status||{})) {
+      const row=node('form','provider-row'),symbol=node('span','provider-symbol',(providerNames[provider]||provider).slice(0,1)),info=node('div'),wrap=node('div','provider-input-wrap'),controls=node('div','provider-input'),input=node('input'),label=node('label','',providerNames[provider]||provider),error=node('p','provider-error');
+      const hasKey=!!masked&&!String(masked).includes('missing');input.type='password';input.id='key-'+provider;input.name=provider;input.autocomplete='off';input.spellcheck=false;input.placeholder=hasKey?'Replace saved key…':'Paste API key…';label.htmlFor=input.id;error.id=input.id+'-error';error.setAttribute('role','alert');input.setAttribute('aria-describedby',error.id);
+      info.append(label,node('p','provider-status',hasKey?`Saved · ${masked} · Not tested`:'No API key saved'));
+      const save=node('button','secondary','Save key');save.type='submit';controls.append(input,save);wrap.append(controls,error);row.append(symbol,info,wrap);
+      row.addEventListener('submit',async e=>{e.preventDefault();if(!input.value.trim()){error.textContent='Paste a key to save it.';input.focus();return;}error.textContent='';input.readOnly=true;try{await busy(save,'Saving…',async()=>{await api('/api/keys',{provider,key:input.value.trim()});input.value='';});info.lastChild.textContent='Saved on this machine · Not tested';input.placeholder='Replace saved key…';notify(`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
+      $('keys').append(row);
+    }
+  }catch(error){errorIn($('keys'),error,loadKeys);}
+}
+$('test-keys').addEventListener('click',async e=>{const output=$('key-result');output.hidden=false;output.textContent='Testing configured keys. Providers may take a moment…';try{await busy(e.currentTarget,'Testing…',async()=>{const result=await api('/api/keys/test',undefined,120000);output.textContent=result.report||'Checks completed.';});}catch(error){output.textContent=error.message;}});
+function voiceName(profile){return String(profile).replace(/^zeno_/, '').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());}
+async function loadVoice() {
+  try {
+    const data=await api('/api/voice');$('selected-voice').textContent=voiceName(data.current||'No voice selected');$('voice-engines').textContent=data.engines||'No engines detected';$('voices').replaceChildren();
+    for(const [index,profile] of (data.profiles||[]).entries()) {
+      const selected=profile===data.current,row=node('article','item-row voice-row'+(selected?' selected':'')),body=node('div','item-body'),title=node('h3','',voiceName(profile)),actions=node('div','item-actions');
+      if(selected)title.append(node('span','selected-label','Selected'));
+      body.append(title,node('p','',profile.includes('natural')?'Clean delivery, without the voice effect.':profile.includes('sapi')?'Built-in Windows voice with a deeper tone.':profile.includes('offline')?'Local synthesis with a deeper tone.':'Original voice profile · Engine fallback enabled'));
+      actions.append(action('Preview',async button=>{setError('voice-error');if(audio){audio.pause();audio=null;}try{await busy(button,'Preparing…',async()=>{const result=await api('/api/voice/preview',{profile},120000);if(!result.wav_b64)throw new Error('No audio was returned. Check the voice engine setup.');audio=new Audio('data:audio/wav;base64,'+result.wav_b64);try{await audio.play();}catch(error){throw new Error('Playback was blocked. Press Preview again to retry.');}notify('Playing '+voiceName(profile));});}catch(error){setError('voice-error',error.message);}},'secondary','play'));
+      if(!selected)actions.append(action('Use voice',async button=>{setError('voice-error');try{await busy(button,'Selecting…',()=>api('/api/voice/set',{profile}));await loadVoice();notify('Voice selected: '+voiceName(profile));}catch(error){setError('voice-error',error.message);}}));
+      row.append(node('span','voice-number',String(index+1).padStart(2,'0')),body,actions);$('voices').append(row);
+    }
+    if(!data.profiles?.length)empty($('voices'),'No voice profiles found','Run voice setup from the terminal to install a voice.','wave');
+    loadMicStatus();
+  }catch(error){errorIn($('voices'),error,loadVoice);}
+}
+async function loadPrivacy() {
+  const results=await Promise.allSettled([api('/api/privacy'),api('/api/audit')]);
+  if(results[0].status==='fulfilled') {
+    const facts=results[0].value.facts||[];$('privacy').replaceChildren();
+    if(!facts.length)empty($('privacy'),'Your memory is clear','Sources will appear here when Zeno saves facts.','shield');
+    for(const item of facts) {
+      const row=node('div','item-row'),body=node('div','item-body');body.append(sourceNode(item.source),node('p','',`${item.n} fact${item.n===1?'':'s'} · ${item.topic||'General context'}`));
+      row.append(body,action('Delete source',async button=>{
+        if(!confirm(`Permanently delete all saved facts from “${item.source}”? This cannot be undone.`))return;
+        try{await busy(button,'Deleting…',async()=>{const result=await api('/api/privacy/purge',{source:item.source});$('privacy-result').textContent=`Deleted ${result.purged} saved facts.`;});loadPrivacy();loadStatus();}catch(error){$('privacy-result').textContent=error.message;}
+      },'danger'));$('privacy').append(row);
+    }
+  }else errorIn($('privacy'),results[0].reason,loadPrivacy);
+  if(results[1].status==='fulfilled'){renderActivity(results[1].value.audit||[],$('audit'),30);renderActivity(results[1].value.audit||[],$('home-activity'),3);}else errorIn($('audit'),results[1].reason,loadPrivacy);
+}
+$('refresh-privacy').addEventListener('click',e=>busy(e.currentTarget,'Refreshing…',loadPrivacy));
+function showLog(){$('conversation').hidden=false;$('log-heading').hidden=false;$('welcome').hidden=true;}
+function message(role,text){const el=node('article','message '+role),label=node('div','message-label',role==='user'?'DIRECTIVE':'ZENO'),body=node('div','',text);el.append(label,body);$('conversation').append(el);return {el,body};}
+function appendExchange(userText,assistantText,failed=false){showLog();message('user',userText);const reply=message('assistant',assistantText);if(failed)reply.el.classList.add('failed');return reply;}
+async function runCommand(rawText){
+  const text=(rawText||'').trim();if(!text||chatBusy)return false;
+  chatBusy=true;setError('command-error');showLog();
+  message('user',text);const reply=message('assistant','Working…');$('q').value='';$('send').disabled=true;$('send').setAttribute('aria-busy','true');
+  const longWait=setTimeout(()=>{reply.body.textContent='Still working. This directive is waiting for the local service or a provider.';},10000);
+  try{const result=await api('/api/chat',{text},120000);reply.body.textContent=result.reply||'The command returned no response. Check the activity log before trying again.';loadStatus();loadActivity();return true;}
+  catch(error){reply.el.classList.add('failed');reply.body.textContent=error.message;setError('command-error','Your directive is kept in the command bar so you can review it before trying again.');$('q').value=text;return false;}
+  finally{clearTimeout(longWait);chatBusy=false;$('send').disabled=false;$('send').removeAttribute('aria-busy');}
+}
+$('command-form').addEventListener('submit',e=>{e.preventDefault();runCommand($('q').value);});
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('command-form').requestSubmit();}});
+
+/* Microphone input: browser speech first, local system microphone as the
+   fallback, plus an opt-in always-on wake word while this tab stays open. */
+const SpeechCtor=window.SpeechRecognition||window.webkitSpeechRecognition||null;
+let pushRec=null,pushFinal='',pushFallbackUsed=false;
+let wakeRec=null,wakeEnabled=false,wakeArmed=false,wakeTimer=null;
+function setMicStatus(text,mode='ready'){
+  $('mic-status-text').textContent=text;
+  $('mic-dot').className='status-dot '+((mode==='ready'||mode==='wake')?'online':mode==='error'?'offline':'');
+  $('mic-status').classList.toggle('listening',mode==='listening'||mode==='wake');
+  $('mic-button').setAttribute('aria-pressed',String(!!pushRec||mode==='listening'&&!wakeEnabled));
+  $('wake-toggle').setAttribute('aria-pressed',String(wakeEnabled));
+}
+function transcriptFromEvent(event){
+  let interim='',final='';
+  for(let i=event.resultIndex||0;i<event.results.length;i++){const r=event.results[i];const t=(r[0]&&r[0].transcript)||'';if(r.isFinal)final+=t;else interim+=t;}
+  return {interim:interim.trim(),final:final.trim()};
+}
+function stopWake(){
+  wakeEnabled=false;wakeArmed=false;clearTimeout(wakeTimer);
+  if(wakeRec){const rec=wakeRec;wakeRec=null;rec.onend=null;try{rec.stop();}catch(e){}}
+  $('wake-toggle').setAttribute('aria-pressed','false');
+}
+async function backendListen(){
+  if(chatBusy){notify('A directive is already running.');return;}
+  stopWake();pushRec=null;setMicStatus('Listening through the system microphone…','listening');
+  $('mic-button').disabled=true;$('mic-button').setAttribute('aria-pressed','true');
+  try{
+    const result=await api('/api/listen',{timeout_s:10,execute:true},45000);
+    appendExchange(result.text,result.reply||'Directive received.');
+    setMicStatus('Microphone ready','ready');loadStatus();loadActivity();
+  }catch(error){setError('command-error',error.message);setMicStatus('Microphone unavailable','error');}
+  finally{$('mic-button').disabled=false;$('mic-button').setAttribute('aria-pressed','false');}
+}
+function startPushToTalk(){
+  if(pushRec){try{pushRec.stop();}catch(e){}return;}
+  if(chatBusy){notify('A directive is already running.');return;}
+  stopWake();
+  if(!SpeechCtor){backendListen();return;}
+  pushFallbackUsed=false;pushFinal='';
+  const rec=new SpeechCtor();pushRec=rec;
+  rec.continuous=false;rec.interimResults=true;rec.lang=navigator.language||'en-US';
+  rec.onresult=event=>{const t=transcriptFromEvent(event);if(t.final)pushFinal=t.final;const shown=t.final||t.interim;if(shown)$('q').value=shown;};
+  rec.onerror=event=>{if(event.error==='aborted'||pushFallbackUsed)return;pushFallbackUsed=true;pushRec=null;setMicStatus('Browser speech unavailable. Trying the system microphone…','listening');backendListen();};
+  rec.onend=()=>{const wasCurrent=pushRec===rec;pushRec=null;$('mic-button').setAttribute('aria-pressed','false');if(!wasCurrent||pushFallbackUsed)return;const text=pushFinal||$('q').value.trim();setMicStatus('Microphone ready','ready');if(text)runCommand(text);};
+  $('mic-button').setAttribute('aria-pressed','true');setMicStatus('Listening… speak your directive','listening');
+  try{rec.start();}catch(e){pushRec=null;backendListen();}
+}
+function startWakeRec(){
+  if(!wakeEnabled||wakeRec)return;
+  const rec=new SpeechCtor();wakeRec=rec;
+  rec.continuous=true;rec.interimResults=true;rec.lang=navigator.language||'en-US';
+  rec.onresult=event=>{const t=transcriptFromEvent(event);if(!t.final)return;
+    const match=t.final.match(/(?:^|\s)(?:hey\s+)?zeno\b[\s,:]*(.*)$/i);
+    if(!wakeArmed&&match){const rest=(match[1]||'').trim();if(rest){wakeArmed=false;runCommand(rest);}else{wakeArmed=true;setMicStatus('Zeno awake · Speak your directive','wake');}return;}
+    if(wakeArmed){wakeArmed=false;runCommand(t.final);}
+  };
+  rec.onerror=event=>{if(event.error==='not-allowed'||event.error==='service-not-allowed'){stopWake();setMicStatus('Microphone permission denied','error');setError('command-error','Allow microphone access in the browser, then enable the wake word again.');}};
+  rec.onend=()=>{if(wakeRec===rec)wakeRec=null;if(wakeEnabled){setMicStatus('Wake word on · Say “Hey Zeno”','wake');clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{if(wakeEnabled&&!document.hidden)startWakeRec();},1200);}};
+  try{rec.start();}catch(e){wakeRec=null;clearTimeout(wakeTimer);wakeTimer=setTimeout(startWakeRec,1500);}
+}
+function toggleWake(){
+  if(wakeEnabled){stopWake();setMicStatus('Microphone ready','ready');return;}
+  if(!SpeechCtor){setMicStatus('Wake word needs Chrome or Edge speech recognition','error');notify('Always-on wake word is not supported in this browser. Use push-to-talk or the Ctrl+Space hotkey.');return;}
+  if(pushRec){try{pushRec.stop();}catch(e){}pushRec=null;}
+  wakeEnabled=true;wakeArmed=false;$('wake-toggle').setAttribute('aria-pressed','true');
+  setMicStatus('Wake word on · Say “Hey Zeno”','wake');startWakeRec();
+}
+$('mic-button').addEventListener('click',startPushToTalk);
+$('wake-toggle').addEventListener('click',toggleWake);
+$('top-mic').addEventListener('click',()=>{const wasHome=!location.hash||location.hash==='#home';compose();setTimeout(startPushToTalk,wasHome?0:160);});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&wakeEnabled&&!wakeRec)startWakeRec();});
+async function loadMicStatus(){
+  try{
+    const status=await api('/api/mic/status');
+    const parts=[];
+    if(SpeechCtor)parts.push('browser speech ready');
+    parts.push(status.backend_listen?`system mic (${status.engine}) ready`:'no system mic engine');
+    parts.push(status.hotkey?.active?'Ctrl+Space hotkey active':status.hotkey?.available?'Ctrl+Space hotkey available':'Ctrl+Space hotkey needs pynput');
+    if($('mic-panel-status'))$('mic-panel-status').textContent=parts.join(' · ');
+    if(!wakeEnabled&&!pushRec)setMicStatus((SpeechCtor||status.backend_listen)?'Microphone ready':'Text ready · No mic engine','ready');
+    const hotkeyButton=$('hotkey-start');
+    if(hotkeyButton){hotkeyButton.disabled=!status.hotkey?.available||!!status.hotkey?.active;hotkeyButton.textContent=status.hotkey?.active?'Ctrl+Space hotkey active':'Enable Ctrl+Space hotkey';}
+  }catch(error){if($('mic-panel-status'))$('mic-panel-status').textContent='Microphone status unavailable. Check that Zeno is connected.';}
+}
+$('system-listen').addEventListener('click',()=>{compose();backendListen();});
+$('hotkey-start').addEventListener('click',async e=>{setError('mic-panel-error');try{await busy(e.currentTarget,'Enabling…',()=>api('/api/hotkey/start',{combo:'ctrl+space'}));notify('Ctrl+Space voice hotkey active.');loadMicStatus();}catch(error){setError('mic-panel-error',error.message);}});
+function dismissStar(){try{localStorage.setItem('zeno_star_notice','done');}catch(error){}$('starnotice').hidden=true;}
+$('dismiss-star').addEventListener('click',dismissStar);$('star-link').addEventListener('click',dismissStar);
+try{if(!localStorage.getItem('zeno_star_notice')&&!localStorage.getItem('aurelius_star_notice')){$('starnotice').hidden=false;setTimeout(()=>$('starnotice').hidden=true,10000);}}catch(error){}
+window.addEventListener('beforeunload',e=>{if($('q').value.trim()||Array.from(document.querySelectorAll('#keys input')).some(el=>el.value.trim())){e.preventDefault();e.returnValue='';}});
+route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();
+setInterval(()=>{if(!document.hidden)loadStatus();},30000);

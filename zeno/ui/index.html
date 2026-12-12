@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#090e13">
+  <meta name="description" content="Zeno local operations console: directives by voice or text, approvals, memory, connections and automations.">
+  <title>Zeno · Operations</title>
+  <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/chakra-petch.woff2" as="font" type="font/woff2" crossorigin>
+  <style>__ZENO_STYLE__</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="#home"><span class="brand-mark">Z</span><span>ZENO<span class="brand-note">PERSONAL INTELLIGENCE</span></span></a>
+  <button id="new-chat" class="new-chat"><span data-icon="plus"></span>New directive<kbd>↗</kbd></button>
+  <p class="nav-label">Workspace</p>
+  <nav aria-label="Workspace">
+    <a href="#home" data-view="home"><span data-icon="home"></span>Operations</a>
+    <a href="#approvals" data-view="approvals"><span data-icon="inbox"></span>Approvals<span class="nav-count" id="approval-count">–</span></a>
+    <a href="#memory" data-view="memory"><span data-icon="layers"></span>Memory</a>
+    <a href="#automation" data-view="automation"><span data-icon="flow"></span>Automations</a>
+  </nav>
+  <p class="nav-label settings-label">Preferences</p>
+  <nav aria-label="Preferences">
+    <a href="#connections" data-view="connections"><span data-icon="plug"></span>Connections</a>
+    <a href="#voice" data-view="voice"><span data-icon="wave"></span>Voice studio</a>
+    <a href="#privacy" data-view="privacy"><span data-icon="shield"></span>Privacy &amp; activity</a>
+  </nav>
+  <div class="sidebar-bottom">
+    <a href="https://github.com/aazif2914/zeno" target="_blank" rel="noopener" class="project-link"><span data-icon="github"></span>Open-source, by you<span aria-hidden="true">↗</span></a>
+    <div class="local-profile"><span class="avatar">A</span><div><strong>Your workspace</strong><span id="sidebar-status">Connecting to Zeno…</span></div><span class="status-dot" id="local-dot"></span></div>
+  </div>
+</aside>
+<div class="app">
+  <header class="topbar">
+    <button id="menu-toggle" class="icon-button mobile-menu" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><span data-icon="menu"></span></button>
+    <div class="breadcrumb">Zeno<span aria-hidden="true">/</span><strong id="view-title">Operations</strong></div>
+    <div class="topbar-right"><span class="local-label"><span class="status-dot"></span>Local workspace</span><button class="icon-button top-mic" id="top-mic" aria-label="Operations home and push to talk"><span data-icon="mic"></span></button><button class="command-shortcut" id="command-shortcut">Command <kbd>Ctrl K</kbd></button></div>
+  </header>
+  <div class="workspace">
+    <main id="main" tabindex="-1">
+      <section class="view" id="view-home" aria-labelledby="home-heading">
+        <div class="dateline"><span id="today">Your daily workspace</span><span class="edition">Personal intelligence / Human authority</span></div>
+        <div class="welcome" id="welcome">
+          <div class="hero-copy"><div class="eyebrow"><span class="tiny-mark" aria-hidden="true">◈</span> Zeno / Operations console</div>
+          <h1 id="home-heading">At your<br><em>command.</em></h1>
+          <p>Standing by, Boss.<br>Voice and text directives ready.</p>
+          <div class="hero-signature"><span></span>Intelligence, with intent.</div></div>
+          <figure class="core-study" aria-label="Original geometric illustration of the Zeno core"><span class="core-label">Z / CORE STUDY</span><img src="/assets/core.svg" width="400" height="330" alt=""><figcaption><span>01 · Zeno architecture</span><span>Concept render</span></figcaption></figure>
+        </div>
+        <div class="log-heading" id="log-heading" hidden><h2>Operations log</h2><span>Directive / Response</span></div>
+        <div id="conversation" class="conversation" role="log" aria-label="Operations log" aria-live="polite" hidden></div>
+        <form id="command-form" class="composer command-bar">
+          <div class="command-line"><span class="command-prompt" aria-hidden="true">›</span><label for="q" class="sr-only">Directive for Zeno</label><textarea id="q" name="command" rows="1" placeholder="Issue a directive…" autocomplete="off"></textarea></div>
+          <div class="composer-bottom">
+            <span class="mic-status" id="mic-status" role="status"><span class="status-dot" id="mic-dot"></span><span id="mic-status-text">Text ready · Microphone available</span></span>
+            <span class="command-actions">
+              <button type="button" id="wake-toggle" class="tool-button" aria-label="Toggle always-on wake word listening" aria-pressed="false" title="Always-on wake word: say Hey Zeno"><span data-icon="wave"></span></button>
+              <button type="button" id="mic-button" class="tool-button mic-button" aria-label="Push to talk" aria-pressed="false" title="Push to talk"><span data-icon="mic"></span></button>
+              <button type="submit" id="send" class="send-button" aria-label="Run directive"><span data-icon="arrow-up"></span></button>
+            </span>
+          </div>
+          <p id="command-error" class="inline-error" role="alert" hidden></p>
+        </form>
+        <div class="composer-hint"><span>Enter runs directive<span class="hint-dot">·</span>Shift + Enter for a new line<span class="hint-dot">·</span>Ctrl + K to focus</span><span>Important actions wait for your approval.</span></div>
+        <div class="section-heading first-section"><h2>Frequent operations</h2><button class="text-button" id="all-commands">Explore commands<span aria-hidden="true">↗</span></button></div>
+        <div class="quick-actions">
+          <button data-command="briefing"><span class="action-icon" data-icon="sun"></span><strong>Plan my day</strong><span>Get your daily briefing</span><span class="action-arrow" aria-hidden="true">↗</span></button>
+          <button data-command="what do you see?"><span class="action-icon" data-icon="screen"></span><strong>Look at my screen</strong><span>Make sense of what’s open</span><span class="action-arrow" aria-hidden="true">↗</span></button>
+          <button data-compose="remember: "><span class="action-icon" data-icon="bookmark"></span><strong>Remember something</strong><span>Keep useful context close</span><span class="action-arrow" aria-hidden="true">↗</span></button>
+        </div>
+        <div class="home-bottom">
+          <section class="briefing-section" aria-labelledby="briefing-heading"><div class="section-heading"><h2 id="briefing-heading">The daily brief</h2><button class="text-button" id="refresh-brief" aria-label="Refresh daily briefing"><span data-icon="refresh"></span></button></div><div id="brief" class="brief-content" aria-live="polite"><p class="muted">Putting your briefing together…</p></div></section>
+          <section class="activity-section" aria-labelledby="activity-heading"><div class="section-heading"><h2 id="activity-heading">Recent activity</h2><a href="#privacy" class="text-link">View all <span aria-hidden="true">↗</span></a></div><div id="home-activity"><p class="muted">Loading activity…</p></div></section>
+        </div>
+        <footer class="workspace-footer"><span class="footer-mark">Z</span><span>Intelligence, with intent.</span><span>Local first / Human in command</span></footer>
+      </section>
+      <section class="view" id="view-approvals" aria-labelledby="approvals-heading" hidden>
+        <div class="page-heading"><h1 id="approvals-heading">Approvals</h1><p>Review important actions before Zeno carries them out.</p></div>
+        <div class="section-heading"><h2>Waiting for your review</h2><button id="refresh-approvals" class="text-button"><span data-icon="refresh"></span>Refresh</button></div>
+        <div id="approvals" class="item-list" aria-live="polite"></div><pre id="approval-result" class="result" role="status" hidden></pre>
+      </section>
+      <section class="view" id="view-memory" aria-labelledby="memory-heading" hidden>
+        <div class="page-heading"><h1 id="memory-heading">Memory</h1><p>Find the facts Zeno has saved, with their original sources.</p></div>
+        <form id="memory-search" class="search-form"><span data-icon="search"></span><label class="sr-only" for="memory-query">Search saved facts</label><input type="search" id="memory-query" name="query" placeholder="Search facts or topics…" autocomplete="off"><button type="submit" class="secondary">Search</button></form>
+        <div class="section-heading"><h2>Saved facts</h2><span class="muted" id="memory-count"></span></div><div id="memory-results" class="item-list" aria-live="polite"></div>
+      </section>
+      <section class="view" id="view-automation" aria-labelledby="automation-heading" hidden>
+        <div class="page-heading"><h1 id="automation-heading">Automations</h1><p>Keep Zeno ready and see the accounts you’ve asked it to watch.</p></div>
+        <div class="setting-row"><div><h2>Start at login</h2><p id="autostart-status">Checking your startup preference…</p></div><label class="switch"><input type="checkbox" id="autostart-switch" aria-label="Start Zeno at login"><span></span></label></div><p class="inline-error" id="autostart-error" role="alert" hidden></p>
+        <div class="section-heading"><h2>Account watchers</h2><button class="text-button" data-compose="watch youtube ">Add a watcher<span aria-hidden="true">↗</span></button></div><div id="watchers" class="item-list"></div>
+        <div class="note"><span data-icon="clock"></span><div><strong>Build a routine</strong><p>Use a command like <code>schedule every morning briefing</code>. Watchers and scheduled tasks run while Zeno’s service is running.</p><button class="text-button" data-compose="schedule every morning briefing">Set up a schedule<span aria-hidden="true">↗</span></button></div></div>
+      </section>
+      <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
+        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Connect a provider with your own API key. Saved keys stay on this machine.</p></div>
+        <div class="connection-note"><span data-icon="plug"></span><div><strong>Already using OpenCode?</strong><p>Zeno can use the desktop or local service. A key is only needed for providers that require one.</p></div></div>
+        <div class="section-heading"><h2>API providers</h2><button id="test-keys" class="secondary"><span data-icon="check"></span>Test saved keys</button></div><div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
+      </section>
+      <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
+        <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>
+        <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
+        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Push-to-talk lives in the operations command bar. Always-on wake word listens in this open tab while you enable it. Browser speech recognition may use your browser’s speech service; the Windows system microphone stays on this machine.</p></div><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div>
+        <div class="section-heading"><h2>Your voice collection</h2><span class="muted">Free engines · Original profiles</span></div><div id="voices" class="item-list"></div><p id="voice-error" class="inline-error" role="alert" hidden></p>
+      </section>
+      <section class="view" id="view-privacy" aria-labelledby="privacy-heading" hidden>
+        <div class="page-heading"><h1 id="privacy-heading">Privacy &amp; activity</h1><p>Review stored sources and the actions recorded by Zeno.</p></div>
+        <div class="section-heading"><h2>Memory by source</h2><button id="refresh-privacy" class="text-button"><span data-icon="refresh"></span>Refresh</button></div><p class="muted">Deleting a source permanently removes its saved facts.</p><div id="privacy" class="item-list"></div><p id="privacy-result" role="status"></p>
+        <div class="section-heading"><h2>Activity log</h2></div><div id="audit" class="item-list"></div>
+      </section>
+    </main>
+    <aside class="context-rail" aria-label="Workspace context">
+      <div class="rail-top"><span class="eyebrow">At a glance</span><span data-icon="sliders"></span></div>
+      <div class="connection-status"><span class="status-dot" id="connection-dot"></span><strong id="connection-status">Connecting…</strong></div><p class="rail-description" id="connection-description">Checking the local workspace.</p>
+      <div class="rail-section"><div class="rail-heading"><h2>Your workspace</h2><span data-icon="layers"></span></div><a href="#memory" class="metric-row"><span>Saved facts</span><strong id="facts-count">–</strong></a><div class="metric-row"><span>Learned items</span><strong id="knowledge-count">–</strong></div><a href="#automation" class="metric-row"><span>Active watchers</span><strong id="watcher-count">–</strong></a></div>
+      <div class="rail-section review-section"><span class="review-icon" data-icon="inbox"></span><h2 id="review-title">Your approval inbox</h2><p id="review-description">Important actions wait here for your review.</p><a href="#approvals" class="text-link">Open inbox<span aria-hidden="true">↗</span></a></div>
+      <div class="rail-section"><div class="rail-heading"><h2>This machine</h2><span data-icon="screen"></span></div><div class="metric-row"><span>Memory in use</span><strong id="memory-used">–</strong></div><div class="usage-track" role="meter" aria-label="System memory usage" aria-valuemin="0" aria-valuemax="100" id="memory-meter"><span id="memory-bar"></span></div><div class="metric-row"><span>Free disk space</span><strong id="disk-free">–</strong></div><p class="rail-footnote" id="system-note">Waiting for system information…</p></div>
+      <div class="rail-end"><span class="mini-mark" aria-hidden="true">Z</span><p>Built to work with you.<br>Always in your control.</p></div>
+    </aside>
+  </div>
+</div>
+<div id="starnotice" class="star-notice" role="status" hidden><span class="tiny-mark" aria-hidden="true">✳</span><div><strong>Make Zeno a little bigger.</strong><a href="https://github.com/aazif2914/zeno" target="_blank" rel="noopener" id="star-link">Star the project on GitHub <span aria-hidden="true">↗</span></a></div><button id="dismiss-star" class="icon-button" aria-label="Dismiss GitHub notice"><span data-icon="close"></span></button></div>
+<div id="notification" class="notification" role="status" hidden></div>
+<script>__ZENO_SCRIPT__</script>
+</body>
+</html>

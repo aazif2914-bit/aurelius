@@ -1,0 +1,125 @@
+"""HTTP regressions for dashboard execution, failures and local UI delivery."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from zeno.dashboard import serve_async
+from zeno.memory import Memory
+
+
+class DashboardHTTPTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.memory = Memory(Path(self.temp.name) / "dashboard.db")
+        self.brain = Mock(memory=self.memory)
+        self.brain.handle.return_value = "Action executed"
+        self.server = serve_async(self.brain, port=0)
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.memory.close()
+        self.temp.cleanup()
+
+    def request(self, path, body=None, raw=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        request = Request(self.base + path, data=data, headers={"Content-Type": "application/json"})
+        try:
+            response = urlopen(request, timeout=5)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, response.headers, response.read()
+
+    def test_approval_runs_brain_and_not_just_decision_flag(self):
+        status, _, body = self.request("/api/approve", {"id": 42})
+        self.assertEqual(status, 200)
+        self.brain.handle.assert_called_once_with("approve 42")
+        self.assertEqual(json.loads(body)["reply"], "Action executed")
+
+    def test_bad_json_and_invalid_approval_do_not_execute(self):
+        for raw in (b"{broken", b"[]", b'{"id":"nope"}', b'{"id":0}'):
+            status, _, body = self.request("/api/approve", raw=raw)
+            self.assertEqual(status, 400)
+            self.assertIn("error", json.loads(body))
+        self.brain.handle.assert_not_called()
+
+    def test_execution_error_is_json_not_disconnected_request(self):
+        self.brain.handle.side_effect = RuntimeError("private implementation detail")
+        status, _, body = self.request("/api/chat", {"text": "briefing"})
+        self.assertEqual(status, 500)
+        self.assertIn("error", json.loads(body))
+        self.assertNotIn(b"private implementation", body)
+
+    def test_purge_without_scope_cannot_delete_all_memory(self):
+        self.memory.remember("Keep this useful fact", source="test")
+        status, _, _ = self.request("/api/privacy/purge", {})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.memory.fact_count(), 1)
+
+    def test_local_assets_delivered_and_arbitrary_paths_rejected(self):
+        status, _, body = self.request("/")
+        self.assertEqual(status, 200)
+        self.assertNotIn(b"__ZENO_SCRIPT__", body)
+        for path in ("/assets/fonts/dm-sans.woff2", "/assets/fonts/newsreader.woff2"):
+            status, headers, font = self.request(path)
+            self.assertEqual((status, headers.get_content_type(), font[:4]), (200, "font/woff2", b"wOF2"))
+        for path in ("/assets/../config/keys.json", "/config/keys.json", "/assets/fonts/../../zeno.db"):
+            self.assertEqual(self.request(path)[0], 404)
+
+    def test_failed_provider_checks_still_return_report(self):
+        with patch("zeno.dashboard.test_keys", return_value=(False, "Gemini: unavailable")):
+            status, _, body = self.request("/api/keys/test")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"ok": False, "report": "Gemini: unavailable"})
+
+    def test_mic_status_reports_engine_and_hotkey(self):
+        with patch("zeno.ears.audio_capabilities", return_value={"windows-sapi-reco": True, "vosk": False, "ffmpeg": False}), \
+             patch("zeno.ears.hotkey_status", return_value={"active": False, "available": True, "combo": "ctrl+space"}):
+            status, _, body = self.request("/api/mic/status")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertTrue(payload["backend_listen"])
+        self.assertEqual(payload["engine"], "windows-sapi-reco")
+        self.assertTrue(payload["hotkey"]["available"])
+
+    def test_system_listen_executes_heard_speech_through_brain(self):
+        heard = {"ok": True, "text": "system status", "engine": "windows-sapi-reco"}
+        with patch("zeno.ears.listen_once", return_value=heard) as listen:
+            status, _, body = self.request("/api/listen", {"timeout_s": 10, "execute": True})
+        self.assertEqual(status, 200)
+        listen.assert_called_once_with(timeout_s=10)
+        self.brain.handle.assert_called_once_with("system status")
+        payload = json.loads(body)
+        self.assertEqual((payload["text"], payload["reply"]), ("system status", "Action executed"))
+
+    def test_system_listen_without_speech_is_json_503(self):
+        silent = {"ok": False, "text": "", "engine": "windows-sapi-reco", "detail": "no speech recognized"}
+        with patch("zeno.ears.listen_once", return_value=silent):
+            status, _, body = self.request("/api/listen", {"execute": True})
+        self.assertEqual(status, 503)
+        self.assertIn("no speech recognized", json.loads(body)["error"])
+        self.brain.handle.assert_not_called()
+
+    def test_listen_rejects_non_boolean_execute(self):
+        status, _, body = self.request("/api/listen", {"execute": "yes"})
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(body))
+        self.brain.handle.assert_not_called()
+
+    def test_hotkey_start_uses_brain_and_returns_status(self):
+        with patch("zeno.ears.start_hotkey", return_value={"ok": True, "detail": "hotkey active: ctrl+space"}) as start:
+            status, _, body = self.request("/api/hotkey/start", {"combo": "ctrl+space"})
+        self.assertEqual(status, 200)
+        start.assert_called_once()
+        self.assertEqual(start.call_args.args[1], "ctrl+space")
+        self.assertIn("hotkey active", json.loads(body)["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

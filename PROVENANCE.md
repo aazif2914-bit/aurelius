@@ -1,11 +1,14 @@
 # Provenance
 
 ZENO is an original codebase written from scratch for this project.
-No source code, prompts, images, or other copyrighted material from any
-third-party project (including any earlier reference experiments) was copied
-into this repository. Third-party *ideas* (a voice agent with tools, memory,
-multiple LLM providers, store helpers) are generic concepts, not protected
-expression.
+Application source, prompts, icons and the geometric core artwork are original
+to this project. No film frames, Marvel character assets, or source from earlier
+reference experiments are included. Design reference sources and the visual
+decisions they informed are documented in `DESIGN.md`.
+
+The dashboard bundles DM Sans, Chakra Petch, and IBM Plex Mono from Fontsource
+(Google Fonts upstream). Each font is distributed under the SIL Open Font
+License; copyright and license notices are included in `assets/fonts/`.
 
 External runtime dependencies are listed in `requirements.txt` /
 `requirements-optional.txt` and keep their own licenses. ZENO talks to

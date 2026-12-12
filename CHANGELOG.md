@@ -5,6 +5,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+### Changed
+- Rebuilt the dashboard as a navigable operations workspace: a slim command
+  bar with an operations log (not a chat composer), sourced memory search,
+  approval inbox, connection forms, voice studio, automation preferences and
+  privacy/activity views.
+- Microphone input in the dashboard: push-to-talk with local system-mic
+  fallback, opt-in always-on “Hey Zeno” wake-word listening while the tab is
+  open, a system-mic test, and an optional Ctrl+Space global hotkey.
+- New original geometric core artwork and dark engineering visual direction,
+  informed by JARVIS and Territory Studio's Age of Ultron screen references.
+  All fonts and artwork load locally; removed the external Three.js dependency
+  and continuous rendering loop.
+- Added explicit loading/failure states, duplicate-submit prevention, safe DOM
+  rendering, keyboard shortcuts, URL-based view state and mobile navigation.
+- Fast system metrics endpoint skips the Windows battery probe. Dashboard
+  source is split into HTML/CSS/JS files; no frontend build tool is required.
+- Added HTTP regressions and a browser verification script using isolated
+  memory, including actual approval execution and responsive layouts.
+
 ### Added
 - **Zeno rename**: package `aurelius/` → `zeno/`, entry `zeno.py`, exe spec
   `Zeno.spec`, voice profiles `zeno_*` (old `aurelius_*` ids auto-map),
@@ -37,7 +56,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 - Dashboard star notice bar (10s, dismiss/star persists per-browser;
   REPL prints once) pointing to github.com/aazif2914/zeno
 - One-click exe build (Zeno.spec/PyInstaller onedir, smoke-tested),
-  signed-release helper (scripts/sign_zip.py → SHA256SUMS), live
+  checksum helper (scripts/sign_zip.py → SHA256SUMS), live
   dashboard demo GIF (assets/demo.gif, scripts/make_demo_gif.py)
 - Phases A–J parity build (original implementations): workstation basics,
   offline ears + wake word + meeting scribe + Hindi voice routing,
