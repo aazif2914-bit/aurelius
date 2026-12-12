@@ -141,7 +141,7 @@ pre{min-height:96px}
 
 <section class="tabpage on" data-page="overview">
   <div class="ovtop">
-    <div class="card" id="orbwrap"><canvas id="orb" width="300" height="300"></canvas><div id="orbstate">standby</div></div>
+    <div class="card" id="orbwrap"><div id="orb3d" style="width:300px;height:300px;position:relative"><canvas id="orb" width="300" height="300"></canvas></div><div id="orbstate">standby</div></div>
     <div class="grid stats">
       <div class="card stat"><b id="st-facts">–</b><span>Memory facts</span><div class="bar"><i id="bar-facts"></i></div></div>
       <div class="card stat"><b id="st-knowledge">–</b><span>Learned items</span><div class="bar"><i id="bar-knowledge"></i></div></div>
@@ -274,7 +274,8 @@ async function loadautostart(){
 async function setautostart(on){await j('/api/autostart/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});loadautostart()}
 let orbT=0;
 const REDUCED=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-function drawOrb(alert){
+function drawOrb2D(alert){
+  if(window.__orb3d)return;
   const c=$('orb');if(!c)return;const x=c.getContext('2d');orbT+=REDUCED?0:0.016;
   const W=c.width,H=c.height,cx=W/2,cy=H/2;
   x.clearRect(0,0,W,H);
@@ -304,11 +305,12 @@ function drawOrb(alert){
   for(let i=0;i<7;i++){const a=orbT*(0.8+i*0.13)+i*0.9;const rr=92+Math.sin(orbT*2+i)*7;
     x.beginPath();x.arc(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr,2.2,0,7);x.fill();}
   $('orbstate').textContent=alert?'attention — approvals waiting':'all systems nominal';
-  if(!REDUCED)requestAnimationFrame(()=>drawOrb(alert));
+  if(!REDUCED)requestAnimationFrame(()=>drawOrb2D(alert));
 }
 async function loadinsights(){
   const i=await j('/api/insights');
-  drawOrb(i.pending_approvals>0);
+  if(window.__orb3d){window.setOrbAlert&&window.setOrbAlert(i.pending_approvals>0)}
+  else{drawOrb2D(i.pending_approvals>0)}
   const s=i.system||{};
   $('st-disk').textContent=s.disk_free_gb!=null?(s.disk_free_gb+' GB'):'–';
   $('st-mem').textContent=s.memory&&s.memory.used_pct!=null?(s.memory.used_pct+'%'):'–';
@@ -334,6 +336,13 @@ async function purge(kind,val){if(!confirm('Permanently purge '+kind+' "'+val+'"
 function quick(t){$('q').value=t;ask()}
 async function ask(){const q=$('q').value;const o=$('out');o.style.display='block';o.textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});o.textContent=r.reply||r.error||'(no reply)';loadstatus()}
 loadstatus();load();loadvoice();loadautostart();loadinsights();loadprivacy();loadapprovals();
+// Pointer tilt on stat cards (3D lift, disabled for reduced motion)
+if(!REDUCED){document.querySelectorAll('.stat').forEach(card=>{
+  card.addEventListener('pointermove',e=>{const r=card.getBoundingClientRect();
+    const px=(e.clientX-r.left)/r.width-0.5, py=(e.clientY-r.top)/r.height-0.5;
+    card.style.transform='perspective(800px) rotateX('+(-py*7)+'deg) rotateY('+(px*9)+'deg) translateY(-2px)';});
+  card.addEventListener('pointerleave',()=>{card.style.transform='';});
+});}
 // Star notice: shows for 10s on open; once starred/dismissed it never pops again (this browser).
 function dismissStar(){localStorage.setItem('aurelius_star_notice','done');document.getElementById('starnotice').style.display='none'}
 function starDone(){dismissStar()}
@@ -341,7 +350,74 @@ if(!localStorage.getItem('aurelius_star_notice')){
   const n=document.getElementById('starnotice');n.style.display='flex';
   setTimeout(()=>{n.style.display='none'},10000);
 }
-</script></body></html>"""
+</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+try{
+  const THREE=await import('three');
+  const container=document.getElementById('orb3d');
+  const canvas=document.getElementById('orb');
+  const REDUCED=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const renderer=new THREE.WebGLRenderer({canvas:canvas,antialias:true,alpha:true});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  renderer.setSize(300,300,false);
+  const scene=new THREE.Scene();
+  const camera=new THREE.PerspectiveCamera(42,1,0.1,100);
+  camera.position.set(0,0,5.4);
+  const group=new THREE.Group();scene.add(group);
+  const CYAN=new THREE.Color(0x2fd8ff), AMBER=new THREE.Color(0xffb454);
+  let targetColor=CYAN.clone();
+  const coreMat=new THREE.MeshStandardMaterial({color:0x062a3a,emissive:CYAN.clone(),emissiveIntensity:1.6,roughness:0.25,metalness:0.1});
+  const core=new THREE.Mesh(new THREE.SphereGeometry(0.62,48,48),coreMat);group.add(core);
+  const shell=new THREE.Mesh(new THREE.IcosahedronGeometry(1.08,1),new THREE.MeshBasicMaterial({color:0x53e9ff,wireframe:true,transparent:true,opacity:0.32}));
+  group.add(shell);
+  const ringMats=[];
+  function ring(radius,tube,rx,ry,op){
+    const m=new THREE.MeshStandardMaterial({color:0x53e9ff,emissive:CYAN.clone(),emissiveIntensity:0.9,roughness:0.3,metalness:0.7,transparent:true,opacity:op});
+    ringMats.push(m);
+    const mesh=new THREE.Mesh(new THREE.TorusGeometry(radius,tube,16,120),m);
+    mesh.rotation.x=rx;mesh.rotation.y=ry;group.add(mesh);return mesh;
+  }
+  const r1=ring(1.32,0.035,Math.PI*0.42,0.2,0.95);
+  const r2=ring(1.52,0.022,Math.PI*0.62,Math.PI*0.3,0.8);
+  const r3=ring(1.7,0.014,Math.PI*0.18,Math.PI*0.55,0.55);
+  const light=new THREE.PointLight(0x53e9ff,30,20);light.position.set(2,2,3);scene.add(light);
+  scene.add(new THREE.AmbientLight(0x224455,1.2));
+  const pGeo=new THREE.BufferGeometry();const pts=[];
+  for(let i=0;i<260;i++){
+    const th=Math.random()*Math.PI*2, ph=Math.acos(2*Math.random()-1), rr=1.95+Math.random()*0.45;
+    pts.push(rr*Math.sin(ph)*Math.cos(th),rr*Math.sin(ph)*Math.sin(th),rr*Math.cos(ph));
+  }
+  pGeo.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+  const particles=new THREE.Points(pGeo,new THREE.PointsMaterial({color:0x53e9ff,size:0.022,transparent:true,opacity:0.75}));
+  group.add(particles);
+  window.setOrbAlert=(alert)=>{targetColor=(alert?AMBER:CYAN).clone()};
+  let mx=0,my=0;
+  container.addEventListener('pointermove',e=>{const b=container.getBoundingClientRect();
+    mx=((e.clientX-b.left)/b.width-0.5)*2;my=((e.clientY-b.top)/b.height-0.5)*2;});
+  container.addEventListener('pointerleave',()=>{mx=0;my=0});
+  const clock=new THREE.Clock();let t=0;
+  function animate(){
+    const dt=Math.min(clock.getDelta(),0.05);t+=dt;
+    r1.rotation.z+=dt*0.55;r2.rotation.z-=dt*0.4;r3.rotation.y+=dt*0.3;r3.rotation.x+=dt*0.12;
+    shell.rotation.y+=dt*0.22;shell.rotation.x+=dt*0.1;
+    particles.rotation.y+=dt*0.06;
+    const pulse=1+Math.sin(t*2.6)*0.045;core.scale.setScalar(pulse);
+    coreMat.emissive.lerp(targetColor,0.07);coreMat.emissiveIntensity=1.05+Math.sin(t*2.6)*0.18;
+    ringMats.forEach(m=>{m.emissive.lerp(targetColor,0.07);m.color.lerp(targetColor,0.07)});
+    shell.material.color.lerp(targetColor,0.07);
+    light.color.lerp(targetColor,0.07);
+    group.rotation.y+=((mx*0.35)-group.rotation.y)*0.06;
+    group.rotation.x+=((my*0.28)-group.rotation.x)*0.06;
+    renderer.render(scene,camera);
+    if(!REDUCED)requestAnimationFrame(animate);
+  }
+  window.__orb3d=true;
+  animate();
+  window.addEventListener('resize',()=>{renderer.setSize(300,300,false)});
+}catch(err){console.warn('AURELIUS 3D orb unavailable, 2D fallback active:',err)}
+</script>
+</body></html>"""
 
 
 def _revenue() -> list:

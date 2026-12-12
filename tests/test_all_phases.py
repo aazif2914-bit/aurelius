@@ -304,6 +304,13 @@ class TestTierUpgrades(unittest.TestCase):
         # never contain a raw newline inside join('...').
         self.assertNotIn("join('" + chr(10) + "')", PAGE)
 
+    def test_orb3d_markup(self):
+        from aurelius.dashboard import PAGE
+        self.assertIn('id="orb3d"', PAGE)
+        self.assertIn("three@0.160.0", PAGE)
+        self.assertIn("setOrbAlert", PAGE)
+        self.assertIn("prefers-reduced-motion", PAGE)
+
     def test_brain_tier_commands(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             from aurelius.brain import Brain
