@@ -8,9 +8,21 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+
+def _base_root() -> Path:
+    # Frozen (PyInstaller): state/config live beside Zeno.exe, not in _internal.
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+ROOT = _base_root()
+# Bundled read-only assets (fonts, artwork): repo assets/ normally,
+# PyInstaller's _internal/assets when frozen.
+ASSET_ROOT = Path(getattr(sys, "_MEIPASS", ROOT)) if getattr(sys, "frozen", False) else ROOT
 CONFIG_DIR = ROOT / "config"
 DATA_DIR = ROOT / "data"
 

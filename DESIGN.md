@@ -51,6 +51,11 @@ labels use readable body sizes.
 
 ## Behavior and performance
 
+- Default launch is the desktop shell (`zeno/desktop.py`): one native ZENO
+  window via pywebview/WebView2 over an internal ephemeral localhost port,
+  with the scheduler thread inside the app. No separate browser tab or
+  user-facing URL. `--browser`, the `dashboard` command, and automatic
+  fallback when the desktop runtime is missing keep the browser form.
 - URL fragments identify each view; back/forward and direct links work.
 - Enter runs a directive; Shift+Enter adds a line. Ctrl/Cmd+K focuses the
   command bar. The home surface is an operations log, not a chat transcript:

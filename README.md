@@ -85,8 +85,12 @@ stays open. Voice Studio can also enable the system-wide **Ctrl+Space**
 hotkey. Browser speech may use your browser’s speech service; the Windows
 system microphone path stays local.
 
-Run `python main.py dashboard`, then open `http://127.0.0.1:8765`.
-Use `python main.py service` when you also want scheduled jobs to run.
+Double-click **`Zeno.bat`** (Windows) to open the Zeno desktop app window —
+one native window, no separate Chrome tab and no URL to manage; the scheduler
+runs inside it. From a terminal: `python main.py` (or `python main.py app`)
+opens the same app, `python main.py app --browser` / `python main.py dashboard`
+uses the browser instead, `python main.py chat` is the terminal REPL, and
+`python main.py service` runs headless (dashboard server + scheduler).
 
 ## Quick start
 

@@ -187,14 +187,19 @@ Configure WooCommerce in `config/config.json`:
 
 ## 10. Dashboard, service mode & autostart
 
-- **Dashboard:** `python main.py dashboard` → http://127.0.0.1:8765
-  (Command Center UI: sidebar tabs — Overview with War Room orb + live stat
-  cards, Approvals inbox with working Approve/Deny execution, Keys Hub,
-  Voice cards with preview, Automation/autostart, Audit & Privacy with
-  purge, Ask with quick-command chips; 10-second star notice bar).
-  Localhost only.
-- **Service mode:** `python main.py service` runs dashboard + scheduler
-  daemon together — the mode autostart launches.
+- **Desktop app (default):** double-click `Zeno.bat`, or run
+  `python main.py` / `python main.py app`. Zeno opens in one native window
+  (pywebview on Edge WebView2) with the scheduler running inside it; the
+  local server uses an internal ephemeral port, so there is no Chrome tab
+  or URL to manage. If the desktop runtime is unavailable it falls back to
+  the browser dashboard automatically.
+- **Browser dashboard:** `python main.py dashboard` (or `app --browser`)
+  → http://127.0.0.1:8765 (Operations console: sidebar views, Approvals
+  inbox with working Approve/Deny execution, Connections, Voice Studio with
+  previews, Automation/autostart, Audit & Privacy with purge, Ask with
+  quick-command chips; 10-second star notice bar). Localhost only.
+- **Service mode:** `python main.py service` runs the browser dashboard +
+  scheduler daemon headless, with no window.
 - **Autostart at login:** `autostart on` / `autostart off` /
   `autostart status` (or the dashboard toggle). Registers per-user
   (Windows Startup folder / macOS LaunchAgent / Linux systemd user unit)

@@ -93,7 +93,7 @@ class TestAutostartPaths(unittest.TestCase):
                 ok, _ = autostart.set_autostart(True, out=lambda *a: None)
                 self.assertTrue(ok)
                 self.assertTrue(fake_path.exists())
-                self.assertIn("service", fake_path.read_text(encoding="utf-8"))
+                self.assertIn('main.py" app', fake_path.read_text(encoding="utf-8"))
                 self.assertTrue(autostart._setting_enabled())
                 ok, _ = autostart.set_autostart(False, out=lambda *a: None)
                 self.assertFalse(fake_path.exists())

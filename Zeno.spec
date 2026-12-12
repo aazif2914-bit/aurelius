@@ -1,13 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller onedir spec for ZENO.exe (Windows one-click portable).
+"""PyInstaller onedir spec for ZENO.exe (Windows one-click desktop app).
 
 Build:  pip install pyinstaller && pyinstaller Zeno.spec
-Output: dist/Zeno/Zeno.exe  (console app; e.g. Zeno.exe "system status")
-The spec bundles the zeno package, SAPI helper scripts, assets and
-config examples. Optional engines (edge-tts/piper/playwright/vosk) are
-imported lazily and install on demand inside the app's voice setup.
+Output: dist/Zeno/Zeno.exe  (windowed desktop app; double-click to open the
+ZENO window. Terminal commands remain available via `python main.py ...`.)
+The spec bundles the zeno package, the pywebview desktop shell, SAPI helper
+scripts, assets and config examples. Optional engines
+(edge-tts/piper/playwright/vosk) are imported lazily and install on demand
+inside the app's voice setup.
 """
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+_webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
 
 datas = [
     ("zeno/ui", "zeno/ui"),
@@ -15,6 +19,7 @@ datas = [
     ("assets/mark.svg", "assets"),
     ("assets/core.svg", "assets"),
     ("assets/logo.png", "assets"),
+    ("assets/zeno.ico", "assets"),
     ("config/config.example.json", "config"),
     ("config/voices.example.json", "config"),
     ("zeno/sapi_synth.ps1", "zeno"),
@@ -22,12 +27,13 @@ datas = [
     ("README.md", "."),
     ("docs/USAGE.md", "docs"),
 ]
-hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw"]
+datas += _webview_datas
+hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw"] + _webview_hidden
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    binaries=[],
+    binaries=_webview_binaries,
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],
@@ -48,10 +54,10 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
-    icon="assets/logo.png",
+    icon="assets/zeno.ico",
 )
 
 coll = COLLECT(

@@ -1,7 +1,7 @@
-"""OS autostart for ZENO service mode (dashboard + scheduler daemon).
+"""OS autostart for the ZENO desktop app (window + scheduler daemon).
 
-When enabled, ZENO starts automatically at next login:
-- Windows: a .bat in the per-user Startup folder running `main.py service`
+When enabled, ZENO opens its app window automatically at next login:
+- Windows: a .bat in the per-user Startup folder running `main.py app`
 - macOS: a LaunchAgent plist (RunAtLoad)
 - Linux: a systemd --user unit (best-effort `systemctl --user enable`)
 
@@ -42,12 +42,32 @@ def autostart_path(platform_name: str | None = None, home: Path | None = None,
 
 
 def _win_bat_content() -> str:
+    if getattr(sys, "frozen", False):
+        return f'@echo off\r\n"{sys.executable}" app\r\n'
     return ('@echo off\r\n'
             f'cd /d "{ROOT}"\r\n'
-            f'"{_venv_python()}" "{ROOT / "main.py"}" service\r\n')
+            f'"{_venv_python()}" "{ROOT / "main.py"}" app\r\n')
 
 
 def _plist_content() -> str:
+    if getattr(sys, "frozen", False):
+        return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.zeno.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{sys.executable}</string>
+    <string>app</string>
+  </array>
+  <key>WorkingDirectory</key><string>{ROOT}</string>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>{DATA_DIR / "autostart.log"}</string>
+  <key>StandardErrorPath</key><string>{DATA_DIR / "autostart.log"}</string>
+</dict>
+</plist>
+"""
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -57,7 +77,7 @@ def _plist_content() -> str:
   <array>
     <string>{_venv_python()}</string>
     <string>{ROOT / "main.py"}</string>
-    <string>service</string>
+    <string>app</string>
   </array>
   <key>WorkingDirectory</key><string>{ROOT}</string>
   <key>RunAtLoad</key><true/>
@@ -69,6 +89,20 @@ def _plist_content() -> str:
 
 
 def _unit_content() -> str:
+    if getattr(sys, "frozen", False):
+        return f"""[Unit]
+Description=ZENO personal agent (desktop app + scheduler)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory={ROOT}
+ExecStart={sys.executable} app
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+"""
     return f"""[Unit]
 Description=ZENO personal agent (dashboard + scheduler)
 After=network.target
@@ -76,7 +110,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory={ROOT}
-ExecStart={_venv_python()} {ROOT / "main.py"} service
+ExecStart={_venv_python()} {ROOT / "main.py"} app
 Restart=on-failure
 
 [Install]
@@ -133,7 +167,7 @@ def set_autostart(enabled: bool, out=print) -> tuple[bool, str]:
                 pass  # unit file written; user can enable manually
         _write_setting(True)
         msg = (f"ZENO will start automatically at next login ({path}). "
-               "It runs service mode: dashboard + scheduler daemon.")
+               "It opens the ZENO app window with its scheduler running.")
         out(f"[autostart] {msg}")
         return path.exists(), msg
     # disable

@@ -6,6 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Default launch is now a desktop app: double-clicking `Zeno.bat` (or running
+  `python main.py`) opens one native ZENO window with the scheduler inside —
+  no separate Chrome tab or localhost URL to manage. The browser dashboard
+  remains via `dashboard` / `app --browser` and as an automatic fallback.
+  Autostart now opens the app window at login.
 - Rebuilt the dashboard as a navigable operations workspace: a slim command
   bar with an operations log (not a chat composer), sourced memory search,
   approval inbox, connection forms, voice studio, automation preferences and

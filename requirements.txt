@@ -1,3 +1,4 @@
 # Core — deliberately light (runs on a 2-core / 8 GB laptop).
 requests>=2.32
 Pillow>=10.0
+pywebview>=5.0,<7   # desktop app window (Edge WebView2 on Windows); browser fallback if unavailable

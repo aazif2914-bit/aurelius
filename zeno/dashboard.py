@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .brief import build_briefing
-from .config import PROVIDER_NAMES, ROOT, key_status, set_key
+from .config import ASSET_ROOT, PROVIDER_NAMES, key_status, set_key
 from .keys_hub import test_keys
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -71,7 +71,7 @@ def make_handler(brain):
                 return self._send(PAGE, ctype="text/html; charset=utf-8")
             if u.path in ASSETS:
                 filename, mime = ASSETS[u.path]
-                asset = ROOT / "assets" / filename
+                asset = ASSET_ROOT / "assets" / filename
                 if asset.is_file():
                     return self._send(asset.read_bytes(), ctype=mime)
                 return self._json({"error": "Asset not found"}, 404)

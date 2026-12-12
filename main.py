@@ -59,12 +59,48 @@ def repl(brain: Brain) -> int:
             print(f"Boss, that hit a snag: {e}")
 
 
+def _maybe_greet(brain: Brain) -> None:
+    try:
+        from zeno.config import load_settings as _ls
+        from zeno.voice import voice_chosen as _vc
+        if _vc() and _ls().get("boot_greeting", True):
+            import threading as _th
+
+            def _greet():
+                try:
+                    from zeno.voice import speak as _vs
+                    _vs("All systems are green, Boss. The machine is yours.")
+                except Exception:
+                    pass
+            _th.Thread(target=_greet, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _launch_desktop(brain: Brain, args: list) -> int:
+    """One-window desktop app (default launch). `--browser` / ZENO_DESKTOP=0
+    keeps the classic browser dashboard; `--no-scheduler` skips background jobs."""
+    import os as _os
+
+    _maybe_greet(brain)
+    if "--browser" in args or _os.environ.get("ZENO_DESKTOP") == "0":
+        from zeno.dashboard import serve
+
+        serve(brain, port=8765)
+        return 0
+    from zeno.desktop import run_desktop
+
+    return run_desktop(brain, start_scheduler="--no-scheduler" not in args)
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     brain = Brain(Memory())
     if "--voice" in argv:
         brain.voice_on = True
         argv = [a for a in argv if a != "--voice"]
+    if not argv or argv[0] in ("app", "desktop"):
+        return _launch_desktop(brain, argv[1:] if argv else [])
     if argv and argv[0] == "dashboard":
         from zeno.dashboard import serve
 
@@ -83,21 +119,7 @@ def main(argv=None) -> int:
 
         server = serve_async(brain, port=8765)
         print("ZENO service online: dashboard http://127.0.0.1:8765 + scheduler.")
-        try:
-            from zeno.config import load_settings as _ls
-            from zeno.voice import voice_chosen as _vc
-            if _vc() and _ls().get("boot_greeting", True):
-                import threading as _th
-
-                def _greet():
-                    try:
-                        from zeno.voice import speak as _vs
-                        _vs("All systems are green, Boss. The machine is yours.")
-                    except Exception:
-                        pass
-                _th.Thread(target=_greet, daemon=True).start()
-        except Exception:
-            pass
+        _maybe_greet(brain)
         try:
             daemon(brain.memory, interval_s=60, brain=brain)
         except KeyboardInterrupt:
