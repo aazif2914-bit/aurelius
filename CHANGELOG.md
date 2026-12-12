@@ -6,6 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- Command Center dashboard UI: sidebar-tabbed interface (Overview stats +
+  animated War Room orb, Approvals inbox, Keys Hub cards, Voice profile
+  cards, Automation/autostart switch, Audit & Privacy tables, Ask with
+  quick chips), logo route, polished REPL banner; dashboard Approve/Deny
+  now EXECUTES through the Brain (same path as console `approve`)
 - Tier upgrades: see→act screen automation (approval-gated), morning
   routine, natural-language schedules + when/then rules, memory
   consolidation + privacy/audit dashboard, global push-to-talk hotkey,

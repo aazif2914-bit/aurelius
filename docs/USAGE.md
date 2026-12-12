@@ -188,8 +188,11 @@ Configure WooCommerce in `config/config.json`:
 ## 10. Dashboard, service mode & autostart
 
 - **Dashboard:** `python main.py dashboard` → http://127.0.0.1:8765
-  (briefing, Keys Hub, voice picker+preview, autostart toggle, approvals,
-  chat). Localhost only.
+  (Command Center UI: sidebar tabs — Overview with War Room orb + live stat
+  cards, Approvals inbox with working Approve/Deny execution, Keys Hub,
+  Voice cards with preview, Automation/autostart, Audit & Privacy with
+  purge, Ask with quick-command chips; 10-second star notice bar).
+  Localhost only.
 - **Service mode:** `python main.py service` runs dashboard + scheduler
   daemon together — the mode autostart launches.
 - **Autostart at login:** `autostart on` / `autostart off` /

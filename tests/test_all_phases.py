@@ -301,9 +301,8 @@ class TestTierUpgrades(unittest.TestCase):
         self.assertIn("github.com/aazif2914-bit/aurelius", PAGE)
         # Regression: a literal newline inside a JS single-quoted join() killed
         # the whole page script once (Python \n escaping). Runtime PAGE must
-        # keep the two-character escape, never a raw newline in join('...').
+        # never contain a raw newline inside join('...').
         self.assertNotIn("join('" + chr(10) + "')", PAGE)
-        self.assertIn("join('\\" + "n')", PAGE)
 
     def test_brain_tier_commands(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

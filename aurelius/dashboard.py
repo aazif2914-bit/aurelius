@@ -1,104 +1,234 @@
 """Local dashboard (stdlib http.server — no framework, stays light).
 
-Routes: / (panel), /api/status, /api/keys (POST set), /api/approvals,
-/api/briefing, /api/memory?q=, /api/chat (POST {text}).
+Routes: / (panel), /assets/logo.png, /api/status, /api/keys (POST set),
+/api/keys/test, /api/approvals, /api/approve|deny (executes via Brain),
+/api/briefing, /api/memory?q=, /api/insights, /api/privacy(+purge),
+/api/audit, /api/autostart(+set), /api/voice(+set/preview), /api/chat.
 Binds localhost only.
 """
 from __future__ import annotations
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .brief import build_briefing
-from .config import PROVIDER_NAMES, key_status, set_key
+from .config import PROVIDER_NAMES, ROOT, key_status, set_key
 from .keys_hub import test_keys
 
-PAGE = """<!doctype html><meta charset=utf-8><title>AURELIUS</title>
-<style>body{font-family:system-ui;background:#0b0e14;color:#dbe4f0;margin:2rem}
-input,button,textarea{background:#141b29;color:#dbe4f0;border:1px solid #26334d;border-radius:8px;padding:.5rem}
-button{cursor:pointer}pre{white-space:pre-wrap;background:#0f1622;padding:1rem;border-radius:8px}
-#starnotice{display:flex;gap:.8rem;align-items:center;justify-content:space-between;background:linear-gradient(90deg,#123524,#0f1622);border:1px solid #34d399;border-radius:12px;padding:.7rem 1rem;margin-bottom:1rem}
-#starnotice a{color:#34d399;font-weight:700;text-decoration:none}
-#starnotice button{background:#34d399;color:#04120b;font-weight:700;border:none}</style>
-<h1>AURELIUS — Boss panel</h1>
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AURELIUS — Command Center</title>
+<style>
+:root{--bg:#070b12;--panel:#0e1622;--panel2:#111c2d;--line:#22334d;--txt:#e2ebf7;--dim:#8aa0b8;--acc:#34d399;--amber:#f59e0b;--red:#f87171}
+*{box-sizing:border-box} body{margin:0;font-family:system-ui,Segoe UI,Roboto,sans-serif;background:radial-gradient(1200px 600px at 70% -10%,#10261d 0%,var(--bg) 55%);color:var(--txt)}
+a{color:var(--acc)} button{cursor:pointer;background:#16263d;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:.45rem .8rem;font-weight:600}
+button:hover{border-color:var(--acc)} button.primary{background:var(--acc);color:#04120b;border:none} button.danger:hover{border-color:var(--red);color:var(--red)}
+input,select,textarea{background:#0a1220;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:.5rem .7rem}
+pre{white-space:pre-wrap;background:#0a1220;border:1px solid #16263d;padding:1rem;border-radius:12px;line-height:1.55}
+.layout{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+aside{background:rgba(10,18,32,.85);border-right:1px solid var(--line);padding:1.1rem .8rem;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:.4rem}
+.brand{display:flex;align-items:center;gap:.6rem;padding:.2rem .4rem 1rem}
+.brand img{width:44px;height:44px;border-radius:12px}
+.brand b{font-size:1.05rem;letter-spacing:.12em} .brand small{display:block;color:var(--dim);letter-spacing:0;font-size:.68rem}
+nav button{display:block;width:100%;text-align:left;background:transparent;border:1px solid transparent;padding:.55rem .7rem;border-radius:9px;color:var(--dim)}
+nav button:hover{color:var(--txt)} nav button.on{background:#12283f;color:var(--acc);border-color:var(--line)}
+.sidefoot{margin-top:auto;color:var(--dim);font-size:.75rem;line-height:1.5;padding:.4rem}
+.pill{display:inline-block;width:9px;height:9px;border-radius:50%;background:#64748b;margin-right:.35rem;vertical-align:middle}
+.pill.ok{background:var(--acc);box-shadow:0 0 8px var(--acc)} .pill.warn{background:var(--amber);box-shadow:0 0 8px var(--amber)}
+main{padding:1.2rem 1.4rem 3rem;max-width:1180px;width:100%;margin:0 auto}
+.tabpage{display:none} .tabpage.on{display:block;animation:fade .25s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+h1{font-size:1.35rem;margin:.2rem 0 1rem;letter-spacing:.04em} h2{font-size:1rem;color:var(--dim);text-transform:uppercase;letter-spacing:.14em;margin:1.4rem 0 .6rem}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:1rem 1.1rem}
+.grid{display:grid;gap:1rem} .stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.stat b{font-size:1.5rem;display:block} .stat span{color:var(--dim);font-size:.78rem;text-transform:uppercase;letter-spacing:.1em}
+#starnotice{display:flex;gap:.8rem;align-items:center;justify-content:space-between;background:linear-gradient(90deg,#123524,#0f1622);border:1px solid var(--acc);border-radius:14px;padding:.7rem 1rem;margin-bottom:1rem}
+#starnotice a{font-weight:700;text-decoration:none} #starnotice button{background:var(--acc);color:#04120b;border:none}
+.keygrid{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.keycard label{font-weight:700;text-transform:capitalize;display:flex;align-items:center}
+.keycard .row{display:flex;gap:.4rem;margin-top:.55rem} .keycard input{flex:1;min-width:0}
+.voicegrid{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.vcard{text-align:left;padding:.9rem} .vcard.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.vcard b{display:block;margin-bottom:.3rem} .vcard small{color:var(--dim)}
+.appr{border-left:4px solid var(--amber)} .appr .row{display:flex;gap:.5rem;margin-top:.6rem;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:.88rem} td,th{padding:.4rem .5rem;border-bottom:1px solid #16263d;text-align:left}
+.chips{display:flex;gap:.45rem;flex-wrap:wrap;margin:.5rem 0} .chips button{font-weight:500;color:var(--dim)}
+#orbwrap{text-align:center} #orbstate{color:var(--dim);letter-spacing:.18em;text-transform:uppercase;font-size:.72rem;margin-top:.2rem}
+.switch{position:relative;width:52px;height:28px;flex:none} .switch input{opacity:0}
+.switch i{position:absolute;inset:0;background:#26334d;border-radius:999px;transition:.2s;cursor:pointer}
+.switch i:before{content:'';position:absolute;width:22px;height:22px;border-radius:50%;background:#94a3b8;top:3px;left:3px;transition:.2s}
+.switch input:checked + i{background:#14532d} .switch input:checked + i:before{transform:translateX(24px);background:var(--acc)}
+@media(max-width:820px){.layout{grid-template-columns:1fr}aside{position:static;height:auto}nav{display:flex;overflow-x:auto}nav button{width:auto;white-space:nowrap}}
+</style></head><body>
+<div class="layout">
+<aside>
+  <div class="brand"><img src="/assets/logo.png" alt="AURELIUS"><div><b>AURELIUS</b><small>COMMAND CENTER</small></div></div>
+  <nav id="tabs">
+    <button data-tab="overview" class="on">◉ Overview</button>
+    <button data-tab="approvals">⚑ Approvals <span id="apprcount"></span></button>
+    <button data-tab="keys">⚿ API Keys Hub</button>
+    <button data-tab="voice">♪ Voice</button>
+    <button data-tab="automation">⏱ Automation</button>
+    <button data-tab="privacy">🛡 Audit &amp; Privacy</button>
+    <button data-tab="ask">✦ Ask AURELIUS</button>
+  </nav>
+  <div class="sidefoot" id="sidefoot">booting…</div>
+</aside>
+<main>
+<h1 id="pagetitle">Overview</h1>
 <div id="starnotice" style="display:none">
   <span>⭐ Enjoying AURELIUS? <a href="https://github.com/aazif2914-bit/aurelius" target="_blank" rel="noopener" onclick="starDone()">Star it on GitHub</a> — it helps the project grow.</span>
   <span><button onclick="starDone()">Star ★</button> <button onclick="dismissStar()" style="background:#26334d;color:#dbe4f0">Dismiss</button></span>
 </div>
-<pre id=brief>loading…</pre>
-<h2>API Keys Hub</h2><div id=keys></div>
-<h2>Voice</h2>
-<div id=voice></div>
-<h2>Autostart</h2>
-<div id=autostart>…</div>
-<h2>War Room</h2>
-<div id=orbwrap style="text-align:center;padding:1rem">
-  <canvas id=orb width=220 height=220></canvas>
-  <div id=orbstate style="color:#8aa0b8">standby</div>
-</div>
-<div id=insights>loading systems…</div>
-<canvas id=spark width=720 height=90 style="width:100%;background:#0f1622;border-radius:8px"></canvas>
-<h2>Audit &amp; Privacy</h2>
-<div id=privacy>loading…</div>
-<button onclick="loadprivacy()">↻ Refresh audit/privacy</button>
-<h2>Ask AURELIUS</h2>
-<input id=q size=70 placeholder="ask / command"> <button onclick=ask()>Send</button>
-<pre id=out></pre>
+
+<section class="tabpage on" data-page="overview">
+  <div class="grid stats">
+    <div class="card stat"><b id="st-facts">–</b><span>Memory facts</span></div>
+    <div class="card stat"><b id="st-knowledge">–</b><span>Learned items</span></div>
+    <div class="card stat"><b id="st-watchers">–</b><span>Watchers</span></div>
+    <div class="card stat"><b id="st-approvals">–</b><span>Approvals waiting</span></div>
+    <div class="card stat"><b id="st-disk">–</b><span>Disk free</span></div>
+    <div class="card stat"><b id="st-mem">–</b><span>Memory used</span></div>
+  </div>
+  <h2>War Room</h2>
+  <div class="card" id="orbwrap"><canvas id="orb" width="250" height="250"></canvas><div id="orbstate">standby</div></div>
+  <h2>Briefing</h2><pre id="brief">loading…</pre>
+  <h2>Systems Insights</h2><pre id="insights">loading systems…</pre>
+  <canvas id="spark" width="720" height="90" style="width:100%;background:#0a1220;border:1px solid #16263d;border-radius:12px"></canvas>
+</section>
+
+<section class="tabpage" data-page="approvals">
+  <p style="color:var(--dim)">Important actions wait here. Approve executes it; Deny kills it. Everything is audit-logged.</p>
+  <div class="grid" id="approvals" style="grid-template-columns:1fr">loading…</div>
+  <p><button onclick="loadapprovals()">↻ Refresh</button></p>
+  <pre id="apprresult" style="display:none"></pre>
+</section>
+
+<section class="tabpage" data-page="keys">
+  <p style="color:var(--dim)">Keys stay on this machine (`config/keys.json`, git-ignored) or in environment variables. Status is masked.</p>
+  <div class="grid keygrid" id="keys"></div>
+  <p><button class="primary" onclick="testkeys()">▶ Test all filled keys</button></p>
+  <pre id="keytest" style="display:none"></pre>
+</section>
+
+<section class="tabpage" data-page="voice">
+  <div class="grid voicegrid" id="voice"></div>
+  <p id="voiceengines" style="color:var(--dim)"></p>
+</section>
+
+<section class="tabpage" data-page="automation">
+  <div class="card" style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap">
+    <label class="switch"><input type="checkbox" id="autostartsw" onchange="setautostart(this.checked)"><i></i></label>
+    <div><b>Start AURELIUS at login</b><div id="autostart" style="color:var(--dim);font-size:.85rem">…</div></div>
+  </div>
+  <h2>Account watchers</h2><div class="card" id="watchers">loading…</div>
+</section>
+
+<section class="tabpage" data-page="privacy">
+  <p style="color:var(--dim)">Everything AURELIUS stored, by source. Purge by topic permanently deletes those facts.</p>
+  <div class="card" id="privacy">loading…</div>
+  <h2>Recent audit trail</h2><div class="card" id="audit">loading…</div>
+  <p><button onclick="loadprivacy()">↻ Refresh</button></p>
+</section>
+
+<section class="tabpage" data-page="ask">
+  <div class="chips">
+    <button onclick="quick('briefing')">Morning briefing</button>
+    <button onclick="quick('system status')">System status</button>
+    <button onclick="quick('proactive')">Proactive check</button>
+    <button onclick="quick('what do you see?')">What do you see?</button>
+    <button onclick="quick('memory graph')">Memory graph</button>
+    <button onclick="quick('help')">Commands</button>
+  </div>
+  <div style="display:flex;gap:.5rem"><input id="q" style="flex:1" placeholder="Ask / command — try: briefing · remind 10m | stretch · site forge Widget | 49" onkeydown="if(event.key==='Enter')ask()">
+  <button class="primary" onclick="ask()">Send</button></div>
+  <pre id="out" style="display:none"></pre>
+</section>
+</main></div>
 <script>
-async function j(u,o){const r=await fetch(u,o);return r.json()}
+async function j(u,o){try{const r=await fetch(u,o);return await r.json()}catch(e){return {error:String(e)}}}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.tabpage').forEach(p=>p.classList.toggle('on',p.dataset.page===b.dataset.tab));
+  $('pagetitle').textContent=b.textContent.replace(/^[◉⚑⚿♪⏱🛡✦]\\s*/,'').trim();
+  if(b.dataset.tab==='approvals')loadapprovals();
+  if(b.dataset.tab==='privacy')loadprivacy();
+});
+async function loadstatus(){
+  const s=await j('/api/status');
+  $('st-facts').textContent=s.facts??'–'; $('st-knowledge').textContent=s.knowledge??'–';
+  const w=s.watchers||[]; $('st-watchers').textContent=w.filter(x=>x.approved).length+'/'+w.length;
+  $('st-approvals').textContent=s.pending_approvals??'–';
+  const badge=$('apprcount'); badge.textContent=s.pending_approvals?('('+s.pending_approvals+')'):'';
+  $('sidefoot').innerHTML='AURELIUS v'+'0.1'+'<br>localhost · '+new Date().toLocaleTimeString();
+  $('watchers').innerHTML=w.length?('<table>'+w.map(x=>'<tr><td>'+esc(x.platform)+'</td><td>'+esc(x.target)+'</td><td>'+(x.approved?'APPROVED':'awaiting')+'</td></tr>').join('')+'</table>'):'No watchers yet — add one with <code>watch youtube &lt;url&gt;</code>';
+}
 async function load(){
-  document.getElementById('brief').textContent=(await j('/api/briefing')).text;
-  const ks=(await j('/api/keys')).status;
-  document.getElementById('keys').innerHTML=Object.entries(ks).map(([k,v])=>
-    `<div>${k}: ${v} <input type=password id="k_${k}" placeholder="paste key"> <button onclick="setk('${k}')">Save</button></div>`).join('');
+  $('brief').textContent=(await j('/api/briefing')).text||'…';
+  const ks=(await j('/api/keys')).status||{};
+  $('keys').innerHTML=Object.entries(ks).map(([k,v])=>{
+    const filled=v&&v!=='— missing';
+    return '<div class="card keycard"><label><span class="pill '+(filled?'ok':'')+'"></span>'+esc(k)+'</label><div style="color:var(--dim);font-size:.85rem;margin-top:.2rem">'+esc(v)+'</div><div class="row"><input type="password" id="k_'+k+'" placeholder="paste key"><button onclick="setk(\\''+k+'\\')">Save</button></div></div>'}).join('');
 }
 async function setk(k){await j('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:k,key:document.getElementById('k_'+k).value})});load()}
+async function testkeys(){const o=$('keytest');o.style.display='block';o.textContent='testing…';const r=await j('/api/keys/test');o.textContent=r.report||'done'}
+async function loadapprovals(){
+  const r=await j('/api/approvals');const list=r.approvals||[];
+  $('approvals').innerHTML=list.length?list.map(a=>
+    '<div class="card appr"><b>#'+a.id+' · '+esc(a.kind)+'</b><div style="margin-top:.3rem">'+esc(a.detail)+'</div><div class="row"><button class="primary" onclick="decide('+a.id+',true)">✓ Approve &amp; execute</button><button class="danger" onclick="decide('+a.id+',false)">✕ Deny</button></div></div>').join('')
+    :'🎉 No approvals waiting, Boss. The empire is quiet.';
+  $('apprcount').textContent=list.length?('('+list.length+')'):'';
+}
+async function decide(id,ok){
+  const o=$('apprresult');o.style.display='block';o.textContent='working…';
+  const r=await j(ok?'/api/approve':'/api/deny',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});
+  o.textContent=r.reply||(r.ok?'done':'failed'); loadapprovals(); loadstatus();
+}
 async function loadvoice(){
   const v=await j('/api/voice');
-  document.getElementById('voice').innerHTML=
-    `<select id=vsel>${v.profiles.map(p=>`<option ${p===v.current?'selected':''}>${p}</option>`).join('')}</select>
-     <button onclick="preview()">▶ Preview</button> <button onclick="setvoice()">Use this voice</button>
-     <span>${v.engines}</span>`;
+  $('voiceengines').textContent='Engines: '+(v.engines||'');
+  $('voice').innerHTML=(v.profiles||[]).map(p=>
+    '<div class="card vcard '+(p===v.current?'on':'')+'"><b>'+esc(p)+(p===v.current?' · ACTIVE':'')+'</b><small>villain-grade warp profiles</small><div style="margin-top:.6rem;display:flex;gap:.4rem"><button onclick="preview(\\''+p+'\\')">▶ Preview</button>'+(p===v.current?'':'<button onclick="setvoice(\\''+p+'\\')">Use this</button>')+'</div></div>').join('');
 }
-async function preview(){
-  const p=document.getElementById('vsel').value;
-  const r=await j('/api/voice/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});
-  if(r.wav_b64){new Audio('data:audio/wav;base64,'+r.wav_b64).play()}
-}
-async function setvoice(){const p=document.getElementById('vsel').value;await j('/api/voice/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});loadvoice()}
+async function preview(p){const r=await j('/api/voice/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});if(r.wav_b64){new Audio('data:audio/wav;base64,'+r.wav_b64).play()}}
+async function setvoice(p){await j('/api/voice/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:p})});loadvoice()}
 async function loadautostart(){
   const a=await j('/api/autostart');
-  document.getElementById('autostart').innerHTML=
-    `Status: <b>${a.registered?'ON — starts at next login':'OFF'}</b> (${a.platform})
-     <button onclick="setautostart(true)">Enable autostart</button>
-     <button onclick="setautostart(false)">Disable</button>`;
+  $('autostartsw').checked=!!a.registered;
+  $('autostart').textContent=a.registered?('ON — starts at next login ('+a.platform+')'):'OFF ('+(a.platform||'')+')';
 }
 async function setautostart(on){await j('/api/autostart/set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:on})});loadautostart()}
 let orbT=0;
 function drawOrb(alert){
-  const c=document.getElementById('orb'),x=c.getContext('2d');orbT+=0.03;
-  x.clearRect(0,0,220,220);
-  const base=alert?'#f59e0b':'#34d399', r=58+Math.sin(orbT*2)*5;
-  const g=x.createRadialGradient(110,110,10,110,110,r*1.7);
-  g.addColorStop(0,base);g.addColorStop(1,'rgba(0,0,0,0)');
-  x.fillStyle=g;x.beginPath();x.arc(110,110,r*1.7,0,7);x.fill();
-  x.strokeStyle=base;x.lineWidth=3;x.beginPath();x.arc(110,110,r,0,7);x.stroke();
-  x.fillStyle='#0b0e14';x.beginPath();x.arc(110,110,r*0.55,0,7);x.fill();
-  x.fillStyle=base;x.font='bold 44px system-ui';x.textAlign='center';x.textBaseline='middle';
-  x.fillText('A',110,112);
-  document.getElementById('orbstate').textContent=alert?'attention — approvals waiting':'all systems nominal';
+  const c=$('orb');if(!c)return;const x=c.getContext('2d');orbT+=0.028;
+  const W=c.width,H=c.height,cx=W/2,cy=H/2;
+  x.clearRect(0,0,W,H);
+  const base=alert?'#f59e0b':'#34d399';
+  const r=64+Math.sin(orbT*2)*6;
+  let g=x.createRadialGradient(cx,cy,8,cx,cy,r*2.1);g.addColorStop(0,base);g.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle=g;x.beginPath();x.arc(cx,cy,r*2.1,0,7);x.fill();
+  x.strokeStyle=base;x.lineWidth=2;
+  for(let i=0;i<3;i++){x.beginPath();x.ellipse(cx,cy,r+14+i*13,(r+14+i*13)*0.42,orbT*(0.4+i*0.23),0,7);x.stroke();}
+  x.fillStyle='#0b0e14';x.beginPath();x.arc(cx,cy,r*0.62,0,7);x.fill();
+  x.strokeStyle=base;x.lineWidth=3;x.beginPath();x.arc(cx,cy,r*0.62,0,7);x.stroke();
+  x.fillStyle=base;x.font='bold 52px system-ui';x.textAlign='center';x.textBaseline='middle';x.fillText('A',cx,cy+2);
+  $('orbstate').textContent=alert?'attention — approvals waiting':'all systems nominal';
   requestAnimationFrame(()=>drawOrb(alert));
 }
 async function loadinsights(){
   const i=await j('/api/insights');
   drawOrb(i.pending_approvals>0);
   const s=i.system||{};
-  document.getElementById('insights').innerHTML=
-   `<pre>System: ${s.platform||''} · disk free ${s.disk_free_gb||'?'}GB · memory ${JSON.stringify(s.memory||{})}
-Proactive: ${(i.proactive||[]).join(' | ')}
-Top entities: ${(i.entities||[]).map(e=>e.name+' ×'+e.count).join(', ')}</pre>`;
-  const rev=i.revenue_series||[];const c=document.getElementById('spark');
+  $('st-disk').textContent=s.disk_free_gb!=null?(s.disk_free_gb+' GB'):'–';
+  $('st-mem').textContent=s.memory&&s.memory.used_pct!=null?(s.memory.used_pct+'%'):'–';
+  $('insights').textContent='System: '+(s.platform||'')+' · disk free '+(s.disk_free_gb||'?')+'GB · memory '+JSON.stringify(s.memory||{})
+    +'\\nProactive: '+((i.proactive||[]).join(' | '))
+    +'\\nTop entities: '+((i.entities||[]).map(e=>e.name+' ×'+e.count).join(', '));
+  const rev=i.revenue_series||[];const c=$('spark');
   if(c&&rev.length){const x=c.getContext('2d');x.clearRect(0,0,720,90);
     const mx=Math.max(...rev,1);x.strokeStyle='#34d399';x.lineWidth=2;x.beginPath();
     rev.forEach((v,idx)=>{const px=idx*(700/(rev.length-1||1))+10,py=82-(v/mx)*70;idx?x.lineTo(px,py):x.moveTo(px,py)});
@@ -106,18 +236,14 @@ Top entities: ${(i.entities||[]).map(e=>e.name+' ×'+e.count).join(', ')}</pre>`
 }
 async function loadprivacy(){
   const p=await j('/api/privacy');const a=await j('/api/audit');
-  document.getElementById('privacy').innerHTML=
-   `<pre>Stored facts by source/topic:\n${(p.facts||[]).map(r=>r.source+' · '+r.topic+' · '+r.n).join('\\n')||'(none)'}\n\nRecent audit:\n${(a.audit||[]).map(r=>r.actor+' '+r.action+' '+r.detail).join('\\n')}</pre>
-    <button onclick="purgeTopic()">Purge topic…</button>`;
+  $('privacy').innerHTML=(p.facts&&p.facts.length)?('<table><tr><th>Source</th><th>Topic</th><th>Count</th><th></th></tr>'+p.facts.map(r=>'<tr><td>'+esc(r.source)+'</td><td>'+esc(r.topic||'(general)')+'</td><td>'+r.n+'</td><td><button onclick="purge(\\'source\\',\\''+esc(r.source).replace(/'/g,'')+'\\')">Purge source</button></td></tr>').join('')+'</table>'):'Nothing stored yet.';
+  $('audit').innerHTML=(a.audit&&a.audit.length)?('<table>'+a.audit.map(r=>'<tr><td>'+esc(r.actor)+'</td><td>'+esc(r.action)+'</td><td>'+esc(r.detail)+'</td></tr>').join('')+'</table>'):'No audit entries yet.';
 }
-async function purgeTopic(){const t=prompt('Topic to purge (exact):');if(!t)return;
-  await j('/api/privacy/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:t})});loadprivacy()}
-async function ask(){const q=document.getElementById('q').value;document.getElementById('out').textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});document.getElementById('out').textContent=r.reply}
-load();
-loadvoice();
-loadautostart();
-loadinsights();
-loadprivacy();
+async function purge(kind,val){if(!confirm('Permanently purge '+kind+' "'+val+'"?'))return;
+  const body={};body[kind]=val;await j('/api/privacy/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});loadprivacy();loadstatus()}
+function quick(t){$('q').value=t;ask()}
+async function ask(){const q=$('q').value;const o=$('out');o.style.display='block';o.textContent='…';const r=await j('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q})});o.textContent=r.reply||r.error||'(no reply)';loadstatus()}
+loadstatus();load();loadvoice();loadautostart();loadinsights();loadprivacy();loadapprovals();
 // Star notice: shows for 10s on open; once starred/dismissed it never pops again (this browser).
 function dismissStar(){localStorage.setItem('aurelius_star_notice','done');document.getElementById('starnotice').style.display='none'}
 function starDone(){dismissStar()}
@@ -125,7 +251,7 @@ if(!localStorage.getItem('aurelius_star_notice')){
   const n=document.getElementById('starnotice');n.style.display='flex';
   setTimeout(()=>{n.style.display='none'},10000);
 }
-</script>"""
+</script></body></html>"""
 
 
 def _revenue() -> list:
@@ -160,6 +286,11 @@ def make_handler(brain):
             u = urlparse(self.path)
             if u.path == "/":
                 return self._send(PAGE, ctype="text/html; charset=utf-8")
+            if u.path == "/assets/logo.png":
+                logo = ROOT / "assets" / "logo.png"
+                if logo.exists():
+                    return self._send(logo.read_bytes(), ctype="image/png")
+                return self._send(json.dumps({"error": "not found"}), 404)
             if u.path == "/api/status":
                 m = brain.memory
                 return self._send(json.dumps({
@@ -224,10 +355,14 @@ def make_handler(brain):
                 n = brain.memory.purge_facts(source=body.get("source") or None,
                                              topic=body.get("topic") or None)
                 return self._send(json.dumps({"purged": n}))
-            if u.path == "/api/approve":
+            if u.path in ("/api/approve", "/api/deny"):
+                # Execute through the Brain so approvals actually RUN
+                # (watch_enable, publish, post, dev tasks, hands, ...),
+                # identically to typing `approve <id>` in the console.
                 aid = int(body.get("id") or 0)
-                brain.memory.decide(aid, approve=True)
-                return self._send(json.dumps({"ok": True}))
+                verb = "approve" if u.path == "/api/approve" else "deny"
+                reply = brain.handle(f"{verb} {aid}")
+                return self._send(json.dumps({"ok": True, "reply": reply}))
             if u.path == "/api/autostart/set":
                 from .autostart import set_autostart, status as autostart_status
                 ok, msg = set_autostart(bool(body.get("enabled")))

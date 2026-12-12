@@ -32,7 +32,10 @@ def _star_notice_once() -> None:
 
 
 def repl(brain: Brain) -> int:
-    print(f"AURELIUS v{__version__} — personal agent online. Type `help`.")
+    print("=" * 62)
+    print(f"  AURELIUS v{__version__}  ·  personal agent online")
+    print("  Type `help` for commands · `voice on` to hear replies · Ctrl+C to exit")
+    print("=" * 62)
     _star_notice_once()
     while True:
         try:
