@@ -391,7 +391,9 @@ try{
   pGeo.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
   const particles=new THREE.Points(pGeo,new THREE.PointsMaterial({color:0x53e9ff,size:0.022,transparent:true,opacity:0.75}));
   group.add(particles);
-  window.setOrbAlert=(alert)=>{targetColor=(alert?AMBER:CYAN).clone()};
+  window.setOrbAlert=(alert)=>{targetColor=(alert?AMBER:CYAN).clone();
+    const el=document.getElementById('orbstate');
+    if(el)el.textContent=alert?'attention — approvals waiting':'all systems nominal';};
   let mx=0,my=0;
   container.addEventListener('pointermove',e=>{const b=container.getBoundingClientRect();
     mx=((e.clientX-b.left)/b.width-0.5)*2;my=((e.clientY-b.top)/b.height-0.5)*2;});
