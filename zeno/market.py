@@ -36,25 +36,74 @@ def _crypto_symbol(symbol: str) -> str:
     return s + "USDT"
 
 
+_COINGECKO = {"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana", "DOGE": "dogecoin",
+              "XRP": "ripple", "ADA": "cardano", "BNB": "binancecoin"}
+
+
+def _base_asset(s: str) -> str:
+    return s[:-4] if s.endswith("USDT") else s[:-3] if s.endswith("USD") else s
+
+
 def fetch_quote(symbol: str) -> dict:
-    """Latest price via Binance (crypto) or Stooq (equities)."""
+    """Latest price via Binance, then CoinGecko/Stooq fallbacks (crypto),
+    or Stooq (equities). Never raises: failures return ok=False."""
     s = _norm(symbol)
     if not s:
         return {"ok": False, "detail": "symbol required"}
     if is_crypto(s):
-        r = requests.get("https://api.binance.com/api/v3/ticker/price",
-                         params={"symbol": _crypto_symbol(s)}, headers=_HEADERS, timeout=_TIMEOUT)
-        r.raise_for_status()
-        data = r.json()
-        return {"ok": True, "symbol": s, "price": float(data["price"]), "source": "binance"}
+        try:
+            r = requests.get("https://api.binance.com/api/v3/ticker/price",
+                             params={"symbol": _crypto_symbol(s)}, headers=_HEADERS, timeout=_TIMEOUT)
+            r.raise_for_status()
+            return {"ok": True, "symbol": s, "price": float(r.json()["price"]), "source": "binance"}
+        except Exception:
+            pass
+        cg = _COINGECKO.get(_base_asset(s))
+        if cg:
+            try:
+                r = requests.get("https://api.coingecko.com/api/v3/simple/price",
+                                 params={"ids": cg, "vs_currencies": "usd"}, headers=_HEADERS, timeout=_TIMEOUT)
+                r.raise_for_status()
+                return {"ok": True, "symbol": s, "price": float(r.json()[cg]["usd"]), "source": "coingecko"}
+            except Exception:
+                pass
+        try:
+            r = requests.get("https://stooq.com/q/l/", params={"s": f"{_base_asset(s).lower()}usd", "f": "sd2t2ohlcv", "h": "", "e": "csv"},
+                             headers=_HEADERS, timeout=_TIMEOUT)
+            r.raise_for_status()
+            rows = list(csv.DictReader(io.StringIO(r.text)))
+            if rows and rows[0].get("Close"):
+                return {"ok": True, "symbol": s, "price": float(rows[0]["Close"]), "source": "stooq"}
+        except Exception:
+            pass
+        return {"ok": False, "detail": f"live quote unavailable for {symbol} (tried Binance, CoinGecko, Stooq)"}
     ticker = s.lower() if "." in symbol else f"{s.lower()}.us"
-    r = requests.get("https://stooq.com/q/l/", params={"s": ticker, "f": "sd2t2ohlcv", "h": "e"},
-                     headers=_HEADERS, timeout=_TIMEOUT)
-    r.raise_for_status()
-    rows = list(csv.DictReader(io.StringIO(r.text)))
-    if not rows or not rows[0].get("Close"):
-        return {"ok": False, "detail": f"no quote for {symbol} from Stooq"}
-    return {"ok": True, "symbol": s, "price": float(rows[0]["Close"]), "source": "stooq"}
+    try:
+        r = requests.get("https://stooq.com/q/l/", params={"s": ticker, "f": "sd2t2ohlcv", "h": "", "e": "csv"},
+                         headers=_HEADERS, timeout=_TIMEOUT)
+        r.raise_for_status()
+        rows = list(csv.DictReader(io.StringIO(r.text)))
+        if rows and rows[0].get("Close"):
+            return {"ok": True, "symbol": s, "price": float(rows[0]["Close"]), "source": "stooq"}
+    except Exception:
+        pass
+    chart = _yahoo_chart(s)
+    if chart:
+        price = (chart.get("meta") or {}).get("regularMarketPrice")
+        if price is not None:
+            return {"ok": True, "symbol": s, "price": float(price), "source": "yahoo"}
+    return {"ok": False, "detail": f"live quote unavailable for {symbol} (tried Stooq, Yahoo)"}
+
+
+def _yahoo_chart(symbol: str, range_: str = "6mo") -> dict | None:
+    try:
+        r = requests.get("https://query2.finance.yahoo.com/v8/finance/chart/" + (symbol or "").upper(),
+                         params={"range": range_, "interval": "1d"}, headers=_HEADERS, timeout=_TIMEOUT)
+        r.raise_for_status()
+        result = ((r.json() or {}).get("chart") or {}).get("result") or []
+        return result[0] if result else None
+    except Exception:
+        return None
 
 
 def fetch_history(symbol: str, limit: int = 120) -> dict:
@@ -64,23 +113,51 @@ def fetch_history(symbol: str, limit: int = 120) -> dict:
         return {"ok": False, "detail": "symbol required"}
     limit = max(10, min(500, int(limit)))
     if is_crypto(s):
-        r = requests.get("https://api.binance.com/api/v3/klines",
-                         params={"symbol": _crypto_symbol(s), "interval": "1d", "limit": limit},
+        try:
+            r = requests.get("https://api.binance.com/api/v3/klines",
+                             params={"symbol": _crypto_symbol(s), "interval": "1d", "limit": limit},
+                             headers=_HEADERS, timeout=_TIMEOUT)
+            r.raise_for_status()
+            closes = [float(k[4]) for k in r.json()]
+            return {"ok": True, "symbol": s, "closes": closes, "source": "binance"}
+        except Exception:
+            pass
+        cg = _COINGECKO.get(_base_asset(s))
+        if cg:
+            try:
+                r = requests.get(f"https://api.coingecko.com/api/v3/coins/{cg}/market_chart",
+                                 params={"vs_currency": "usd", "days": str(limit)},
+                                 headers=_HEADERS, timeout=_TIMEOUT)
+                r.raise_for_status()
+                prices = (r.json() or {}).get("prices") or []
+                closes = [float(p[1]) for p in prices]
+                if closes:
+                    return {"ok": True, "symbol": s, "closes": closes[-limit:], "source": "coingecko"}
+            except Exception:
+                pass
+        return {"ok": False, "detail": f"history unavailable for {symbol} (tried Binance, CoinGecko)"}
+    ticker = s.lower() if "." in symbol else f"{s.lower()}.us"
+    closes: list[float] = []
+    try:
+        r = requests.get("https://stooq.com/q/d/l/", params={"s": ticker, "i": "d"},
                          headers=_HEADERS, timeout=_TIMEOUT)
         r.raise_for_status()
-        closes = [float(k[4]) for k in r.json()]
-        return {"ok": True, "symbol": s, "closes": closes, "source": "binance"}
-    ticker = s.lower() if "." in symbol else f"{s.lower()}.us"
-    r = requests.get("https://stooq.com/q/d/l/", params={"s": ticker, "i": "d"},
-                     headers=_HEADERS, timeout=_TIMEOUT)
-    r.raise_for_status()
-    closes = []
-    for row in csv.DictReader(io.StringIO(r.text)):
-        try:
-            closes.append(float(row["Close"]))
-        except (KeyError, TypeError, ValueError):
-            continue
-    return {"ok": True, "symbol": s, "closes": closes[-limit:], "source": "stooq"}
+        for row in csv.DictReader(io.StringIO(r.text)):
+            try:
+                closes.append(float(row["Close"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+    except Exception:
+        closes = []
+    if closes:
+        return {"ok": True, "symbol": s, "closes": closes[-limit:], "source": "stooq"}
+    chart = _yahoo_chart(s, range_="2y" if limit > 250 else "6mo")
+    if chart:
+        quotes = (((chart.get("indicators") or {}).get("quote") or [{}])[0] or {}).get("close") or []
+        closes = [float(c) for c in quotes if c is not None]
+        if closes:
+            return {"ok": True, "symbol": s, "closes": closes[-limit:], "source": "yahoo"}
+    return {"ok": False, "detail": f"history unavailable for {symbol} (tried Stooq, Yahoo)"}
 
 
 def backtest(symbol: str, fast: int = 9, slow: int = 21) -> dict:
