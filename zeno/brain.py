@@ -147,6 +147,14 @@ class Brain:
     def handle(self, text: str) -> str:
         t = (text or "").strip()
         low = t.lower()
+        try:  # "Hey Zeno, <command>" typed/spoken with the wake phrase attached
+            from .ears import strip_leading_wake_word
+
+            _woke, _rest = strip_leading_wake_word(t)
+            if _woke and _rest:
+                t, low = _rest, _rest.lower()
+        except Exception:
+            pass
         m = self.memory
         try:  # command-frequency tracking + agent attribution for the Army view
             first = low.split()[0] if low.split() else ""
@@ -157,6 +165,11 @@ class Brain:
 
         if low in ("", "exit", "quit"):
             return "Standing by, Boss."
+        if low in ("hi", "hey", "hello", "yo", "zeno", "hey zeno", "hi zeno",
+                   "hello zeno", "yes zeno", "yes"):
+            return "Yes, Boss? I'm listening."
+        if low in ("thanks", "thank you", "thanks zeno", "thank you zeno"):
+            return "Anytime, Boss."
         if low == "help":
             return HELP
         if low in ("agents", "agent army", "army", "departments"):

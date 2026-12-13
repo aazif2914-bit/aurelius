@@ -109,6 +109,17 @@ class TestBrainVoiceCommands(unittest.TestCase):
         out = self.brain.handle("voice set nope_profile")
         self.assertIn("Unknown profile", out)
 
+    def test_greetings_and_leading_wake_word(self):
+        import zeno.config as cfg
+
+        with mock.patch.object(cfg, "CONFIG_DIR", Path(self.tmp.name)):
+            self.assertIn("listening", self.brain.handle("hey"))
+            self.assertIn("listening", self.brain.handle("Hey Zeno"))
+            self.assertIn("Anytime", self.brain.handle("thanks"))
+            out = self.brain.handle("hey zeno voice off")
+            self.assertIn("Voice off", out)
+            self.assertFalse(self.brain.voice_on)
+
 
 class TestVoiceSetup(unittest.TestCase):
     def test_picker_chooses_and_saves(self):

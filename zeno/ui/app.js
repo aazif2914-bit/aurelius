@@ -494,6 +494,7 @@ async function loadMicStatus(){
 $('system-listen').addEventListener('click',()=>{compose();backendListen();});
 $('hotkey-start').addEventListener('click',async e=>{setError('mic-panel-error');try{await busy(e.currentTarget,'Enabling…',()=>api('/api/hotkey/start',{combo:'ctrl+space'}));notify('Ctrl+Space voice hotkey active.');loadMicStatus();}catch(error){setError('mic-panel-error',error.message);}});
 let companionSettings={always_listening:true,voice_replies:true,followup_seconds:12};
+let companionSeenTurns=null;
 function syncCompanionButtons(){
   const listen=$('companion-listen'), voice=$('companion-voice'), follow=$('companion-followup');
   if(listen){listen.textContent='Always listening: '+(companionSettings.always_listening?'ON':'OFF');listen.setAttribute('aria-pressed',String(!!companionSettings.always_listening));}
@@ -517,6 +518,12 @@ async function loadCompanion(){
       : 'Say “Hey Zeno” followed by a directive.';
     $('wake-toggle').setAttribute('aria-pressed',String(serverWakeActive||wakeEnabled));
     refreshAppState();
+    const turns=stream.companion_turns||0;
+    if(companionSeenTurns===null)companionSeenTurns=turns;
+    else if(turns>companionSeenTurns){
+      companionSeenTurns=turns;
+      if(stream.last_command){appendExchange(stream.last_command,stream.last_reply||'Done, Boss.');loadStatus();loadActivity();}
+    }
     if(!wakeEnabled&&!pushRec){
       if(serverWakeActive)setMicStatus('Companion listening · say “Hey Zeno”','wake');
       else if($('mic-status-text').textContent.startsWith('Companion listening'))setMicStatus('Microphone ready','ready');
@@ -880,5 +887,5 @@ route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();l
 setInterval(()=>{if(!document.hidden)loadStatus();},30000);
 setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
 setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);
-setInterval(()=>{if(!document.hidden)loadCompanion();},8000);
+setInterval(()=>{if(!document.hidden)loadCompanion();},3000);
 setInterval(pollTopWave,700);

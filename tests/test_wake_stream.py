@@ -100,11 +100,94 @@ class StreamingWakeTests(unittest.TestCase):
             brain.voice_on = True
             brain._speaking = False
             ears._stream_state.update({"awake_until": time.time() + 10, "heard": 0,
+                                       "followups_left": 2,
+                                       "awake_deadline": time.time() + 45,
+                                       "last_command": "", "companion_turns": 0,
                                        "last_reply": "", "mode": "companion"})
             ears._handle_utterance(brain, "system status")
         brain.handle.assert_called_once_with("system status")
         speak.assert_called_once()
         self.assertEqual(ears._stream_state["last_reply"], "Done, Boss.")
+        self.assertEqual(ears._stream_state["companion_turns"], 1)
+
+    def test_companion_followup_limits_stop_background_talk(self):
+        import zeno.config as cfg
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, \
+             patch.object(cfg, "CONFIG_DIR", Path(td)), \
+             patch("zeno.voice.speak", return_value={"ok": True}):
+            brain = Mock()
+            brain.handle.return_value = "Done, Boss."
+            brain.voice_on = False
+            brain._speaking = False
+            ears._stream_state.update({"awake_until": 0.0, "awake_deadline": 0.0,
+                                       "followups_left": 0, "heard": 0,
+                                       "last_command": "", "companion_turns": 0,
+                                       "last_reply": "", "mode": "companion"})
+            # Wake word with a directive, then 2 follow-ups run; the 3rd is ignored.
+            ears._handle_utterance(brain, "hey zeno system status")
+            ears._handle_utterance(brain, "briefing")
+            ears._handle_utterance(brain, "memory status")
+            ears._handle_utterance(brain, "some television dialogue goes on and on here")
+            self.assertEqual(brain.handle.call_count, 3)
+            # A filler follow-up closes the window without running the brain.
+            ears._handle_utterance(brain, "hey zeno system status")
+            ears._handle_utterance(brain, "hey")
+            self.assertEqual(brain.handle.call_count, 4)
+            self.assertEqual(ears._stream_state["last_reply"], "Standing by, Boss.")
+
+    def test_listen_once_prefers_companion_asr_then_sapi(self):
+        with patch.object(ears, "_asr_engine", return_value="faster-whisper-tiny.en"), \
+             patch.object(ears, "_streaming_available", return_value=True), \
+             patch.object(ears, "_listen_mic_whisper",
+                          return_value={"ok": True, "text": "system status",
+                                        "engine": "faster-whisper-tiny.en"}) as whisper, \
+             patch.object(ears, "_listen_sapi", return_value="sapi words") as sapi:
+            res = ears.listen_once(timeout_s=5)
+        whisper.assert_called_once()
+        sapi.assert_not_called()
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["text"], "system status")
+        with patch.object(ears, "_asr_engine", return_value="none"), \
+             patch.object(sys, "platform", "win32"), \
+             patch.object(ears, "_listen_sapi", return_value="sapi words") as sapi:
+            res = ears.listen_once(timeout_s=5)
+        sapi.assert_called_once()
+        self.assertEqual(res["engine"], "windows-sapi-reco")
+
+    @unittest.skipUnless(__import__("importlib.util", fromlist=["find_spec"]).find_spec("numpy"),
+                         "numpy not installed (optional streaming dependency)")
+    def test_listen_mic_whisper_records_and_transcribes(self):
+        import threading
+
+        import numpy as np
+
+        _FakeStream.instances = []
+
+        def drive():
+            for _ in range(60):
+                if _FakeStream.instances:
+                    break
+                time.sleep(0.05)
+            cb = _FakeStream.instances[0].callback
+            speech = np.full((ears._STREAM_BLOCK, 1), 8000, dtype=np.int16)
+            silence = np.zeros((ears._STREAM_BLOCK, 1), dtype=np.int16)
+            for _ in range(15):
+                cb(speech, ears._STREAM_BLOCK, None, None)
+            for _ in range(15):
+                cb(silence, ears._STREAM_BLOCK, None, None)
+
+        with patch.dict(sys.modules, {"sounddevice": self.fake_sd}), \
+             patch.object(ears, "_streaming_available", return_value=True), \
+             patch.object(ears, "transcribe_file",
+                          return_value={"ok": True, "text": "system status",
+                                        "engine": "faster-whisper-tiny.en"}):
+            thread = threading.Thread(target=drive)
+            thread.start()
+            res = ears._listen_mic_whisper(timeout_s=10)
+            thread.join(timeout=5)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["text"], "system status")
 
     def test_streaming_status_and_level_endpoints(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

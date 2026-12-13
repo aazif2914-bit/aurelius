@@ -15,6 +15,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
   follow-up window; status shows the ASR engine, last heard phrase and last
   reply. Optional pack: `requirements-companion.txt`; SAPI listening remains
   the zero-install fallback.
+- **Companion safeguards + better push-to-talk**: the follow-up window is
+  bounded (2 follow-ups, 45-second cap, filler/long room speech ignored) so
+  TV or background talk cannot keep Zeno awake or run as commands; companion
+  turns now appear in the Operations log; the mic button transcribes with
+  Whisper when the companion pack is installed (Windows SAPI fallback);
+  greetings like “hey” get a friendly reply instead of a grounded abstain,
+  and typed “Hey Zeno, …” commands have the wake phrase stripped.
 - **OpenCode desktop model selector**: Settings Hub → Brain model lists the
   live `provider/model` catalogue from the running desktop app, saves the
   choice (config `default_model`), and offers a Test model probe. The router
