@@ -49,6 +49,27 @@ def _sketch(board: str, comps: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _svg_diagram(board: str, wiring: list[dict]) -> str:
+    """Simple labelled wiring diagram as SVG (component pins left, board right)."""
+    from xml.sax.saxutils import escape
+
+    height = 90 + max(1, len(wiring)) * 34
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 {height}" font-family="monospace">',
+             f'<rect width="640" height="{height}" fill="#0b1118"/>',
+             f'<text x="20" y="28" fill="#d8e5ed" font-size="16">ZENO circuit — {escape(board)}</text>']
+    for i, w in enumerate(wiring):
+        y = 70 + i * 34
+        label = f"{w['component']}.{w['from']} -> {w['to']}"
+        parts.append(f'<line x1="210" y1="{y - 4}" x2="430" y2="{y - 4}" stroke="#d9ad76" stroke-width="2"/>')
+        parts.append(f'<circle cx="210" cy="{y - 4}" r="4" fill="#d9ad76"/>')
+        parts.append(f'<circle cx="430" cy="{y - 4}" r="4" fill="#88b8c2"/>')
+        parts.append(f'<text x="20" y="{y}" fill="#c9dae5" font-size="12">{escape(label)[:52]}</text>')
+        if w.get("note"):
+            parts.append(f'<text x="445" y="{y}" fill="#8fa4b4" font-size="10">{escape(w["note"])[:34]}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
 def advise(query: str) -> dict:
     low = (query or "").lower()
     if "esp32" in low:
@@ -72,5 +93,9 @@ def advise(query: str) -> dict:
         warnings += list(warns)
         for cpin, bpin, note in pins:
             wiring.append({"component": comp, "from": cpin, "to": bpin, "note": note})
+    sketch = _sketch(board, comps)
+    flash = ("Flash with Arduino IDE (Upload button) or arduino-cli: "
+             "`arduino-cli compile --upload -p <PORT> sketch.ino` (Uno/ESP32 with its core installed).")
     return {"ok": True, "board": board, "board_note": bvolts, "components": comps,
-            "wiring": wiring, "warnings": warnings, "sketch": _sketch(board, comps)}
+            "wiring": wiring, "warnings": warnings, "sketch": sketch,
+            "diagram_svg": _svg_diagram(board, wiring), "flash": flash}

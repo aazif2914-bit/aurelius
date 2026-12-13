@@ -126,3 +126,34 @@ def make_pdf(title: str, lines: list[str]) -> dict:
             y -= 16
     c.save()
     return {"ok": True, "path": str(path)}
+
+
+def merge_pdfs(paths: list[str], out_name: str = "merged") -> dict:
+    """Merge PDFs with pypdf (optional dependency)."""
+    try:
+        from pypdf import PdfWriter
+    except ImportError:
+        return _missing("pypdf", "pypdf")
+    writer = PdfWriter()
+    for raw in paths:
+        with open(raw, "rb") as fh:
+            for page in __import__("pypdf").PdfReader(fh).pages:
+                writer.add_page(page)
+    path = _out(out_name, "pdf")
+    with open(path, "wb") as fh:
+        writer.write(fh)
+    return {"ok": True, "path": str(path), "pages": len(writer.pages)}
+
+
+def extract_pdf_text(path: str, max_chars: int = 4000) -> dict:
+    """Extract text from a PDF with pypdf (optional dependency)."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return _missing("pypdf", "pypdf")
+    try:
+        reader = PdfReader(path)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:250]}
+    text = "\n".join((p.extract_text() or "") for p in reader.pages)
+    return {"ok": True, "pages": len(reader.pages), "text": text[:max_chars]}

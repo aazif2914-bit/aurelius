@@ -225,6 +225,23 @@ Configure WooCommerce in `config/config.json`:
   `ads.account_id` are configured.
 - **Deploy:** `deploy staging [path]` pushes HEAD to origin's staging
   branch (policy-gated like other deploys).
+- **Depth features:** `converse stream [turns]` continuous streaming voice
+  conversation over the VAD mic stream (falls back to turn-based);
+  `vision watch [seconds]` motion events described by the vision model;
+  `anticipate` context snapshot; `gesture check` (MediaPipe when
+  installed); `heal sentry on|off|status` live exception recording;
+  `circuit …` also saves a wiring SVG diagram; `office merge-pdf
+  <a>;<b>` / `office pdf-text <path>` (pypdf); `mail inbox` (IMAP,
+  `gmail` config block); `image <prompt>` (OpenAI when keyed, else free
+  Pollinations); `dm list` (Meta Graph, read-only); `shop <query> |
+  <max price>` ranked priced listings; `reverse <path>` binary triage
+  (format + strings); `home tuya list|on|off <id>` (tinytuya LAN);
+  `phone call status|answer|reject` via ADB keyevents; `undo` restores
+  the last trashed file; `windows tile` grids all windows (pygetwindow);
+  bundled MCP files server (`python -m zeno.mcp_files_server`, scoped to
+  the project root) usable via `mcp call files read_file | {"path": …}`.
+  Forged skills are auto-matched into objective plans, and every objective
+  stores a reflection lesson in memory.
 - **Gap-feature commands:** `circuit <components>` (pinouts, warnings and a
   starter Arduino sketch for Uno/ESP32/Pro Mini + DHT11/HC-SR04/SG90/LED/PIR);
   `forge skill <name> | <purpose>` generates a runtime skill into

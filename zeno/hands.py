@@ -178,13 +178,29 @@ def list_windows(limit: int = 30) -> list[dict]:
     return []
 
 
+def _monitor_count() -> int:
+    try:
+        import ctypes
+
+        return max(1, int(ctypes.windll.user32.GetSystemMetrics(80)))  # SM_CMONITORS
+    except Exception:
+        return 1
+
+
 def arrange_windows(preset: str) -> dict:
-    """Move windows into halves/quarters. Needs pygetwindow; honest otherwise."""
+    """Move windows into halves/quarters or tile every window in a grid.
+
+    `tile` lays all windows out in a near-square grid across the primary
+    display (multi-window tiling; per-monitor spans need pygetwindow coords).
+    Needs pygetwindow; honest otherwise.
+    """
+    import math
+
+    key = (preset or "").lower()
     presets = {"left": (0, 0, 0.5, 1.0), "right": (0.5, 0, 0.5, 1.0),
                "quarters": (0, 0, 0.5, 0.5)}
-    frac = presets.get((preset or "").lower())
-    if frac is None:
-        return {"ok": False, "detail": f"unknown preset {preset!r} (left/right/quarters)"}
+    if key != "tile" and key not in presets:
+        return {"ok": False, "detail": f"unknown preset {preset!r} (left/right/quarters/tile)"}
     try:
         import pygetwindow as gw  # type: ignore
         import ctypes
@@ -192,13 +208,26 @@ def arrange_windows(preset: str) -> dict:
         sw = ctypes.windll.user32.GetSystemMetrics(0)  # type: ignore[attr-defined]
         sh = ctypes.windll.user32.GetSystemMetrics(1)  # type: ignore[attr-defined]
         wins = [w for w in gw.getAllWindows() if w.title]
+        if key == "tile":
+            count = min(len(wins), 12)
+            if count == 0:
+                return {"ok": True, "detail": "no windows to tile"}
+            cols = math.ceil(math.sqrt(count))
+            rows = math.ceil(count / cols)
+            cw, ch = sw // cols, sh // rows
+            for i, w in enumerate(wins[:count]):
+                w.moveTo(int((i % cols) * cw), int((i // cols) * ch))
+                w.resizeTo(max(200, int(cw)), max(200, int(ch)))
+            return {"ok": True, "detail": f"tiled {count} windows in a {cols}x{rows} grid "
+                                         f"across {_monitor_count()} monitor(s) (primary display)"}
+        frac = presets[key]
         for i, w in enumerate(wins[:4]):
             fx, fy, fw, fh = frac
-            if preset == "quarters":
+            if key == "quarters":
                 fx, fy = (fx, fy) if i % 2 == 0 else (0.5, 0.5 if i > 1 else 0)
             w.moveTo(int(sw * fx), int(sh * fy))
             w.resizeTo(max(200, int(sw * fw)), max(200, int(sh * fh)))
-        return {"ok": True, "detail": f"arranged {min(4, len(wins))} windows ({preset})"}
+        return {"ok": True, "detail": f"arranged {min(4, len(wins))} windows ({key})"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": f"window arranging unavailable ({e}); "
                                        "pip install pygetwindow"}

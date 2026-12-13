@@ -321,6 +321,24 @@ def autopilot_suggestions(memory) -> list[str]:
     return out or ["Autopilot clear, Boss — no dead stock or competitor drops detected."]
 
 
+def shop_search(query: str, max_price: float | None = None, limit: int = 6) -> dict:
+    """Shopping agent: scout listings, extract real prices, rank under budget."""
+    rows = scout(query, limit=10)
+    found = []
+    for r in rows[:8]:
+        try:
+            cp = competitor_price(r["url"])
+        except Exception:
+            continue
+        price = cp["price"]
+        if max_price is not None and price > max_price:
+            continue
+        found.append({"title": cp.get("title") or r["title"], "url": r["url"], "price": price})
+    found.sort(key=lambda x: x["price"])
+    return {"ok": True, "query": query, "max_price": max_price, "results": found[:limit],
+            "note": "Prices extracted live from seller pages; verify stock/shipping before buying."}
+
+
 # ── CRM leads (facts-backed, same pattern as the supplier vault) ─────────────
 
 def lead_add(memory, name: str, contact: str = "", stage: str = "new") -> dict:

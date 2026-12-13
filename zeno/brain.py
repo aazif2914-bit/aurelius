@@ -56,6 +56,10 @@ HELP = """Commands:
   leads / lead add / lead stage   CRM pipeline
   ad insights              real Meta Ads insights when connected
   deploy staging           push HEAD to the staging branch (policy-gated)
+  circuit/forge skill/skills/self heal/converse stream/office/spotify/home/
+  route/calendar/clipboard sentry/freeze/thaw/brightness/wifi/theme/
+  mail inbox/image/dm list/shop/reverse/undo/phone call/mcp/discord/update
+                           depth features (see docs/USAGE.md)
   briefing                 company morning briefing
   profit <cost> <price> [fees] [shipping]
   store status             WooCommerce pulse
@@ -955,6 +959,16 @@ class Brain:
                 lines.append(f"• {w['component']}: {w['from']} -> {w['to']}" + (f" ({w['note']})" if w["note"] else ""))
             lines += [f"⚠ {x}" for x in r["warnings"]]
             lines.append("\nStarter sketch:\n" + r["sketch"])
+            lines.append("\n" + r.get("flash", ""))
+            if r.get("diagram_svg"):
+                try:
+                    from .config import DATA_DIR as _DD
+                    _DD.mkdir(parents=True, exist_ok=True)
+                    svg_path = _DD / "circuit_diagram.svg"
+                    svg_path.write_text(r["diagram_svg"], encoding="utf-8")
+                    lines.append(f"Wiring diagram saved: {svg_path}")
+                except Exception:
+                    pass
             return "\n".join(lines)
         if low.startswith("forge skill "):
             from .config import autonomy_allows
@@ -991,6 +1005,13 @@ class Brain:
         if low == "self heal":
             from .heal import propose_repairs
             return propose_repairs(self)
+        if low.startswith("converse stream"):
+            from .ears import streaming_converse
+            bits = low.split()
+            turns = int(bits[2]) if len(bits) > 2 and bits[2].isdigit() else 10
+            self.voice_on = True
+            r = streaming_converse(self, max_turns=turns)
+            return f"Streaming conversation done, Boss: {r['turns']} turn(s) ({r.get('mode', 'streaming')})."
         if low.startswith("converse"):
             from .ears import converse_loop
             bits = low.split()
@@ -1175,6 +1196,141 @@ class Brain:
                 return f"Approval #{aid} required — `approve {aid}` to update."
             r = apply_update()
             return f"Update done, Boss: {r.get('detail')}" if r.get("ok") else f"Boss: {r.get('detail')}"
+
+        # ── Depth pass: vision,heal sentry,media,mail,shop,reverse,phone ───
+        if low.startswith("vision watch"):
+            from .perception import watch_vision
+            bits = low.split()
+            secs = int(bits[2]) if len(bits) > 2 and bits[2].isdigit() else 30
+            r = watch_vision(seconds=secs)
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            if not r["events"]:
+                return f"Vision watch done, Boss: {r['seconds']}s, no motion above threshold."
+            lines = [f"Vision watch, Boss: {r['event_count']} motion event(s) in {r['seconds']}s."]
+            for ev in r["events"][:5]:
+                lines.append(f"• motion {ev['motion']} at {ev['frame']}"
+                             + (f" — {ev['description']}" if ev.get("description") else ""))
+            return "\n".join(lines)
+        if low == "anticipate":
+            from .perception import anticipatory_context
+            ctx = anticipatory_context(m)
+            lines = ["Anticipatory snapshot, Boss:"]
+            if ctx["due_reminders"]:
+                lines.append("• Due reminders: " + "; ".join(ctx["due_reminders"][:3]))
+            lines += [f"• {s}" for s in ctx["proactive"][:4]]
+            if ctx["top_commands"]:
+                lines.append("• You often run: " + ", ".join(
+                    f"{c['command']} ({c['count']}x)" for c in ctx["top_commands"][:3]))
+            return "\n".join(lines)
+        if low == "gesture check":
+            from .perception import gesture_check
+            r = gesture_check()
+            return f"Gesture check, Boss: {r.get('detail')}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("heal sentry"):
+            from .heal import install_sentry, sentry_status, uninstall_sentry
+            arg = low[len("heal sentry"):].strip()
+            if arg == "off":
+                return uninstall_sentry()["detail"] + ", Boss."
+            if arg == "status":
+                return ("Heal sentry tracking exceptions, Boss." if sentry_status()["installed"]
+                        else "Heal sentry is off, Boss. `heal sentry on` to enable.")
+            return install_sentry(self)["detail"] + ", Boss."
+        if low.startswith("spotify queue ") or low.startswith("spotify volume ") \
+                or low == "spotify devices" or low in ("spotify next", "spotify prev"):
+            from .spotify import _cfg, _player, player_devices, queue_track, search_tracks, set_volume
+            if low == "spotify devices":
+                r = player_devices()
+                if not r.get("ok"):
+                    return f"Boss: {r.get('detail')}"
+                return "\n".join(f"• {d.get('name')} ({d.get('type')})"
+                                 + (" [active]" if d.get("is_active") else "")
+                                 for d in r["devices"]) or "No Spotify devices found, Boss."
+            if low.startswith("spotify volume "):
+                bits = low.split()
+                if len(bits) < 3 or not bits[2].isdigit():
+                    return "Usage: spotify volume <0-100>"
+                r = set_volume(int(bits[2]))
+                return f"Spotify volume {r.get('level')}, Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+            if low in ("spotify next", "spotify prev"):
+                action = "next" if low.endswith("next") else "previous"
+                r = _player("POST", f"/me/player/{action}", _cfg())
+                return f"Spotify {action} done, Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+            q = t[len("spotify queue "):].strip()
+            found = search_tracks(q)
+            if not found.get("ok") or not found["tracks"]:
+                return f"Boss: {(found.get('detail') if not found.get('ok') else 'nothing found to queue')}"
+            r = queue_track(found["tracks"][0]["uri"])
+            return (f"Queued on Spotify, Boss: {found['tracks'][0]['name']}."
+                    if r.get("ok") else f"Boss: {r.get('detail')}")
+        if low.startswith("home tuya"):
+            from .smarthome import tuya_devices, tuya_set
+            rest = low[len("home tuya"):].strip()
+            if rest == "list" or not rest:
+                rows = tuya_devices()
+                return ("\n".join(f"• {d['id']} ({d.get('name', '')})" for d in rows)
+                        if rows else "No Tuya devices configured (smarthome.tuya_devices).")
+            parts = rest.split()
+            if len(parts) == 2 and parts[0] in ("on", "off"):
+                r = tuya_set(parts[1], parts[0] == "on")
+                return f"Tuya {parts[1]} {'on' if r.get('ok') else 'failed'}, Boss: {r.get('detail', '')}".strip()
+            return "Usage: home tuya list | home tuya on|off <device_id>"
+        if low == "mail inbox":
+            from .gmail import inbox as mail_inbox
+            r = mail_inbox(limit=10)
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            return "\n".join(f"• {x['date']} — {x['from']}: {x['subject']}" for x in r["messages"]) \
+                or "Inbox empty, Boss."
+        if low.startswith("image "):
+            from .imaging import generate_image
+            r = generate_image(t[len("image "):].strip())
+            return f"Image ready, Boss ({r.get('source')}): {r['path']}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low == "dm list":
+            from .meta_dm import list_conversations
+            r = list_conversations()
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            return "\n".join(f"• {', '.join(c['participants'])} (updated {c['updated_time']})"
+                             for c in r["conversations"]) or "No IG conversations visible, Boss."
+        if low.startswith("shop "):
+            from .commerce2 import shop_search
+            rest = t[len("shop "):].strip()
+            query, sep, ptxt = rest.partition("|")
+            max_price = None
+            if sep:
+                nums = re.findall(r"[\d.]+", ptxt)
+                max_price = float(nums[0]) if nums else None
+            r = shop_search(query.strip(), max_price)
+            if not r["results"]:
+                return "Shop hunt found no priced listings, Boss (pages may not list machine-readable prices)."
+            return "\n".join(f"• ${x['price']} — {x['title'][:70]} ({x['url']})" for x in r["results"])
+        if low.startswith("reverse "):
+            from .devtools import reverse_triage
+            r = reverse_triage(t[len("reverse "):].strip())
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            lines = [f"Reverse triage, Boss: {r['kind']} · {r['size_bytes']} bytes · {r['path']}"]
+            lines += [f"• {s}" for s in r["strings_sample"][:15]]
+            lines.append(r["note"])
+            return "\n".join(lines)
+        if low == "undo":
+            from .workstation import undo_last
+            r = undo_last()
+            return r.get("detail", "done") + ", Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("phone call"):
+            from .phone import answer_call, call_state, reject_call
+            rest = low[len("phone call"):].strip()
+            if rest == "status":
+                r = call_state()
+                return f"Call state, Boss: {r.get('call_state', r.get('detail'))}."
+            if rest == "answer":
+                r = answer_call()
+                return "Answer sent, Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+            if rest == "reject":
+                r = reject_call()
+                return "Reject sent, Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+            return "Usage: phone call status|answer|reject"
 
         # ── Phase G: network guard + vault ─────────────────────────────────
         if low == "net scan":

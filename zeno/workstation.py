@@ -132,6 +132,19 @@ def _recycle_path(path: Path) -> Path:
     return dest
 
 
+UNDO_FILE = DATA_DIR / "undo.json"
+
+
+def _record_undo(entry: dict) -> None:
+    try:
+        hist = json.loads(UNDO_FILE.read_text(encoding="utf-8")) if UNDO_FILE.exists() else []
+    except (OSError, ValueError):
+        hist = []
+    hist.append(entry)
+    UNDO_FILE.parent.mkdir(parents=True, exist_ok=True)
+    UNDO_FILE.write_text(json.dumps(hist[-20:], indent=2), encoding="utf-8")
+
+
 def move_to_trash(path: str) -> dict:
     """Move a file/folder to ZENO trash (data/trash) — never hard-delete."""
     p = Path(path).expanduser()
@@ -140,7 +153,25 @@ def move_to_trash(path: str) -> dict:
     if p.resolve() == Path.home().resolve() or str(p) in ("/", "\\"):
         return {"ok": False, "detail": "refusing to trash a root/home directory"}
     dest = _recycle_path(p)
-    return {"ok": True, "detail": f"moved to {dest}"}
+    _record_undo({"action": "trash", "from": str(p), "to": str(dest), "at": time.time()})
+    return {"ok": True, "detail": f"moved to {dest} (undo with `undo`)"}
+
+
+def undo_last() -> dict:
+    """Undo the most recent trash move (restores the file to its place)."""
+    try:
+        hist = json.loads(UNDO_FILE.read_text(encoding="utf-8")) if UNDO_FILE.exists() else []
+    except (OSError, ValueError):
+        hist = []
+    while hist:
+        entry = hist.pop()
+        src, dst = Path(entry.get("to") or ""), Path(entry.get("from") or "")
+        UNDO_FILE.write_text(json.dumps(hist, indent=2), encoding="utf-8")
+        if src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+            return {"ok": True, "detail": f"restored {dst}"}
+    return {"ok": False, "detail": "nothing to undo"}
 
 
 def read_text_file(path: str, max_chars: int = 4000) -> dict:

@@ -133,6 +133,12 @@ freeze/thaw, brightness, wifi, theme # deeper Windows controls
 mcp servers|tools|call               # MCP stdio servers from config
 discord on                           # Discord bot via the Brain (optional dep)
 update check                         # latest GitHub commit check
+vision watch / anticipate / gesture check
+converse stream                      # continuous streaming voice conversation
+mail inbox / image <prompt> / dm list / shop <q> | <max> / reverse <path>
+home tuya list|on|off                # Tuya LAN devices (optional tinytuya)
+office merge-pdf / pdf-text          # PDF merge + text extraction
+undo                                 # restore the last trashed file
 briefing                             # company morning briefing
 profit 40 99 12                      # cost, price, fees -> margin math
 store status                         # WooCommerce pulse

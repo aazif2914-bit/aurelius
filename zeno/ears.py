@@ -233,7 +233,7 @@ def _streaming_available() -> bool:
 def streaming_status() -> dict:
     thread = _wake_service.get("thread")
     return {"active": bool(thread is not None and thread.is_alive()
-                            and _stream_state.get("mode") == "streaming"),
+                            and _stream_state.get("mode") in ("streaming", "converse")),
             "level": round(float(_stream_state.get("level") or 0.0), 4),
             "segments": int(_stream_state.get("segments") or 0),
             "heard": int(_stream_state.get("heard") or 0),
@@ -268,6 +268,27 @@ def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
         _stream_state["segments"] += 1
         if text:
             _stream_state["last_text"] = text[:200]
+        if _stream_state.get("mode") == "converse":
+            if not text or text.lower() in ("exit", "quit", "stop", "goodbye"):
+                return
+            _stream_state["heard"] += 1
+            _stream_state["turns"] = int(_stream_state.get("turns") or 0) + 1
+            try:
+                brain._speaking = True
+                reply = brain.handle(text)
+                if getattr(brain, "voice_on", False):
+                    try:
+                        from .voice import speak as _speak
+
+                        _speak(" ".join((reply or "").split())[:400],
+                               getattr(brain, "voice_profile", None))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            finally:
+                brain._speaking = False
+            return
         if text and contains_wake_word(text):
             _stream_state["heard"] += 1
             _stream_state["last_wake_at"] = time.time()
@@ -310,7 +331,8 @@ def _stream_thread(brain, stop) -> None:
     import numpy as np
     import sounddevice as sd
 
-    _stream_state["mode"] = "streaming"
+    if _stream_state.get("mode") != "converse":
+        _stream_state["mode"] = "streaming"
     _stream_state["error"] = ""
     speech = bytearray()
     silence = 0
@@ -374,7 +396,9 @@ def start_wake_service(brain) -> dict:
     _wake_service["stop"] = stop
     _wake_service["brain"] = brain
     _stream_state.update({"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
-                          "last_wake_at": None, "error": "", "mode": "streaming" if _streaming_available() else "sapi-loop"})
+                          "last_wake_at": None, "error": "",
+                          "mode": _stream_state.get("mode") if _stream_state.get("mode") == "converse"
+                          else ("streaming" if _streaming_available() else "sapi-loop")})
     target = _stream_thread if _streaming_available() else _sapi_loop
     thread = threading.Thread(target=target, args=(brain, stop), daemon=True, name="zeno-wake-service")
     _wake_service["thread"] = thread
@@ -398,6 +422,35 @@ def wake_service_status() -> dict:
     thread = _wake_service.get("thread")
     return {"active": bool(thread is not None and thread.is_alive()),
             "mode": _stream_state.get("mode") or "off"}
+
+
+def streaming_converse(brain, max_turns: int = 10, timeout_s: float = 180) -> dict:
+    """Continuous streaming conversation over the mic stream.
+
+    Segments are transcribed as they end; every segment is a turn (no wake
+    word needed), replies are spoken when voice is on, and audio is gated
+    while Zeno is speaking. Falls back to the turn-based converse_loop when
+    sounddevice is unavailable.
+    """
+    if not _streaming_available():
+        r = converse_loop(brain, max_turns=max_turns)
+        return {**r, "mode": "turn-based fallback"}
+    _stream_state["turns"] = 0
+    _stream_state["mode"] = "converse"
+    stop_wake_service()
+    r = start_wake_service(brain)  # mode preset to converse is kept by _stream_thread
+    _stream_state["mode"] = "converse"
+    if not r.get("ok"):
+        return {**r, "turns": 0}
+    deadline = time.time() + max(10, int(timeout_s))
+    while time.time() < deadline and int(_stream_state.get("turns") or 0) < max(1, int(max_turns)):
+        time.sleep(0.25)
+        if not wake_service_status()["active"]:
+            break
+    turns = int(_stream_state.get("turns") or 0)
+    stop_wake_service()
+    _stream_state["mode"] = "off"
+    return {"ok": True, "turns": turns, "mode": "streaming"}
 
 
 def converse_loop(brain, max_turns: int = 10, listen_fn=None, speak_fn=None) -> dict:

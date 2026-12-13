@@ -62,6 +62,11 @@ labels use readable body sizes.
   trade = auto|approval) decides whether side-effecting steps execute via
   the approval executor immediately or wait in the queue. Mutating API
   calls require the per-launch page token.
+- Depth features are original implementations behind the same command and
+  approval paths: streaming-conversation segments reuse the wake VAD;
+  forged skills run sandboxed in subprocesses and are matched into plans
+  by description overlap; the heal sentry only *records* exceptions;
+  generated circuit SVGs and Office/PDF outputs land in `data/`.
 - Agent Army view: six department panels (Trading Desk, Content Studio,
   Business Ops, Software Dev, Research & Intel, Growth Engine) plus a
   Central Intelligence staff row (Memory, Critic, Evolver, Guardian).

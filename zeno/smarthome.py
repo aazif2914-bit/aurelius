@@ -52,6 +52,29 @@ def list_entities() -> dict:
     return {"ok": True, "entities": entities[:50]}
 
 
+def tuya_devices() -> list[dict]:
+    cfg = load_settings().get("smarthome") or {}
+    return [d for d in (cfg.get("tuya_devices") or []) if isinstance(d, dict) and d.get("id")]
+
+
+def tuya_set(device_id: str, on: bool) -> dict:
+    """Tuya LAN control via tinytuya (optional dependency)."""
+    devices = {d["id"]: d for d in tuya_devices()}
+    dev = devices.get(device_id)
+    if dev is None:
+        return {"ok": False, "detail": f"unknown Tuya device {device_id} (configure smarthome.tuya_devices)"}
+    try:
+        import tinytuya  # type: ignore
+    except ImportError:
+        return {"ok": False, "detail": "tinytuya not installed — pip install tinytuya"}
+    try:
+        device = tinytuya.Device(str(dev["id"]), dev.get("ip", ""), str(dev.get("key") or ""))
+        device.set_status(on)
+        return {"ok": True, "device": device_id, "on": bool(on)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"Tuya control failed: {str(e)[:250]}"}
+
+
 def call_service(entity_id: str, action: str) -> dict:
     cfg = _cfg()
     if not (cfg["base_url"] and cfg["token"]):

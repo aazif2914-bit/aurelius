@@ -76,6 +76,92 @@ def watch_motion(samples: int = 3, delay_s: float = 1.0) -> dict:
             "moved": bool(scores and max(scores) > 2.0)}
 
 
+def watch_vision(seconds: float = 30, interval_s: float = 2.0, threshold: float = 6.0,
+                 describe: bool = True) -> dict:
+    """Continuous camera watch: motion events, optionally described by vision.
+
+    Captures frames for `seconds`, compares consecutive frames, and on
+    motion above threshold asks the configured vision model to describe the
+    latest frame. Returns the event list (frames are kept in data/).
+    """
+    import base64
+
+    total = max(1, int(seconds))
+    step = max(0.2, float(interval_s))
+    events: list[dict] = []
+    prev: Path | None = None
+    deadline = time.time() + total
+    first = capture_frame()
+    if not first.get("ok"):
+        return first
+    prev = Path(first["path"])
+    while time.time() < deadline:
+        time.sleep(step)
+        shot = capture_frame()
+        if not shot.get("ok"):
+            break
+        cur = Path(shot["path"])
+        score = motion_score(prev, cur)
+        if score > threshold:
+            event = {"at": time.time(), "motion": round(score, 2), "frame": str(cur)}
+            if describe:
+                try:
+                    from .providers.router import call_brain
+
+                    res = call_brain(
+                        "Describe what changed or is happening in this webcam frame, briefly and only from what is visible.",
+                        system=None, image_b64=base64.b64encode(cur.read_bytes()).decode())
+                    event["description"] = (res.get("content") or "")[:400]
+                except Exception as e:  # noqa: BLE001
+                    event["description"] = f"vision unavailable: {str(e)[:120]}"
+            events.append(event)
+        prev = cur
+    return {"ok": True, "seconds": total, "events": events, "event_count": len(events)}
+
+
+def anticipatory_context(memory) -> dict:
+    """Context snapshot for anticipatory suggestions: habits + due items."""
+    try:
+        from .workstation import due_reminders
+        reminders = due_reminders()
+    except Exception:
+        reminders = []
+    return {"top_commands": top_commands(memory, limit=5),
+            "proactive": proactive_suggestions(memory),
+            "due_reminders": [r.get("text", "") for r in reminders],
+            "facts_today": len(recall_today(memory)[0])}
+
+
+def gesture_check() -> dict:
+    """Hand-gesture check when MediaPipe is installed; motion fallback otherwise."""
+    frame = capture_frame()
+    if not frame.get("ok"):
+        return frame
+    try:
+        import mediapipe as mp  # type: ignore
+    except Exception:
+        return {"ok": False, "detail": "mediapipe not installed for hand gestures "
+                                       "(pip install mediapipe); motion watch available via `watch motion`",
+                "frame": frame.get("path")}
+    try:
+        from PIL import Image
+
+        img = Image.open(frame["path"]).convert("RGB")
+        with mp.solutions.hands.Hands(static_image_mode=True, max_num_hands=1) as hands:
+            result = hands.process(_pil_to_array(img))
+        hands_found = bool(result and result.multi_hand_landmarks)
+        return {"ok": True, "hands": 1 if hands_found else 0,
+                "detail": "hand detected" if hands_found else "no hand in frame"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+
+
+def _pil_to_array(img):
+    import numpy as np
+
+    return np.asarray(img)
+
+
 # ── background monitor (folders) ───────────────────────────────────────────
 
 def scan_folder(path: str) -> dict:

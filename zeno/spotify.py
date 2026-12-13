@@ -63,6 +63,41 @@ def search_tracks(query: str, limit: int = 5) -> dict:
     return {"ok": True, "tracks": tracks}
 
 
+def _player(method: str, path: str, cfg: dict, **kw) -> dict:
+    if not cfg["access_token"]:
+        return {"ok": False, "detail": "playback needs a user access_token (spotify.access_token)"}
+    import requests as _rq
+
+    r = _rq.request(method, f"{_API}{path}",
+                    headers={"Authorization": f"Bearer {cfg['access_token']}",
+                             "Content-Type": "application/json"}, timeout=30, **kw)
+    if r.status_code >= 400:
+        return {"ok": False, "detail": f"Spotify HTTP {r.status_code}: {r.text[:200]}"}
+    return {"ok": True, "status": r.status_code}
+
+
+def queue_track(uri: str) -> dict:
+    return _player("POST", "/me/player/queue", _cfg(), params={"uri": uri})
+
+
+def set_volume(level: int) -> dict:
+    level = max(0, min(100, int(level)))
+    r = _player("PUT", "/me/player/volume", _cfg(), params={"volume_percent": level})
+    return {**r, "level": level}
+
+
+def player_devices() -> dict:
+    cfg = _cfg()
+    if not cfg["access_token"]:
+        return {"ok": False, "detail": "device list needs a user access_token (spotify.access_token)"}
+    r = requests.get(f"{_API}/me/player/devices",
+                     headers={"Authorization": f"Bearer {cfg['access_token']}"}, timeout=30)
+    if r.status_code >= 400:
+        return {"ok": False, "detail": f"Spotify HTTP {r.status_code}: {r.text[:200]}"}
+    devices = (r.json() or {}).get("devices") or []
+    return {"ok": True, "devices": devices}
+
+
 def play_uri(uri: str) -> dict:
     cfg = _cfg()
     if not cfg["access_token"]:

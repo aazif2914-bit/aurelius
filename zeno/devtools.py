@@ -118,6 +118,42 @@ def run_dev_task(prompt: str, cwd: str = ".") -> dict:
         return {"ok": False, "detail": str(e)[:250]}
 
 
+def reverse_triage(path: str) -> dict:
+    """First-pass binary triage: format by magic bytes + printable strings.
+
+    Original, dependency-free triage (not a decompiler): identifies PE/ELF/
+    Mach-O/PDF/ZIP containers and samples embedded strings for review.
+    """
+    import re as _re
+
+    p = Path(path).expanduser()
+    if not p.is_file():
+        return {"ok": False, "detail": f"not found: {p}"}
+    data = p.read_bytes()
+    head = data[:4]
+    kind = "unknown"
+    if head[:2] == b"MZ":
+        kind = "PE/Windows executable or DLL"
+    elif head == b"\x7fELF":
+        kind = "ELF executable/shared object"
+    elif head in (b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"):
+        kind = "Mach-O binary"
+    elif head == b"%PDF":
+        kind = "PDF document"
+    elif head[:2] == b"PK":
+        kind = "ZIP-based package"
+    strings = [s.decode("ascii", errors="ignore") for s in _re.findall(rb"[ -~]{5,}", data)]
+    seen: list[str] = []
+    for s in strings:
+        if s not in seen:
+            seen.append(s)
+        if len(seen) >= 40:
+            break
+    return {"ok": True, "path": str(p), "kind": kind, "size_bytes": len(data),
+            "strings_sample": seen,
+            "note": "Triage only (format + strings). Deep reversing needs dedicated tooling."}
+
+
 def game_check(appid: str) -> dict:
     """Steam store lookup (free public API): name + release info."""
     try:

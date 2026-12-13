@@ -110,6 +110,22 @@ def _keyword_plan(objective: str) -> list[dict]:
         add("sales", "Send outreach/message", None, kind="approval",
             approval_kind="send_message", payload=payload)
 
+    # Forged skills matched to this objective run as Builder tasks.
+    try:
+        from .skills import list_skills
+
+        words = {w for w in re.findall(r"[a-z0-9]+", low) if len(w) > 3}
+        matched = 0
+        for skill in list_skills():
+            text_s = f"{skill.get('name', '')} {skill.get('description', '')}".lower()
+            overlap = len(words & {w for w in re.findall(r"[a-z0-9]+", text_s) if len(w) > 3})
+            if overlap >= 2 and matched < 2:
+                add("builder", f"Run forged skill {skill['name']}",
+                    f"skill run {skill['name']} | {subject}")
+                matched += 1
+    except Exception:
+        pass
+
     add("guardian", "Policy check on approvals and limits", "approvals", kind="internal")
     add("critic", "Review outputs and verify numbers", None, kind="internal")
     add("evolver", "Propose improvements from findings", None, kind="internal")
@@ -355,6 +371,12 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
         f"Objective '{text[:140]}' — {critic['done']} done, {critic['queued']} queued for approval, "
         f"{critic['failed']} failed. Critic score {critic['score']}/10.",
         source="orchestrator", topic="objective")
+    lesson = (f"Reflection on '{text[:80]}': score {critic['score']}/10, "
+              f"{critic['failed']} failed, {critic['queued']} queued"
+              + (f"; unverified numbers: {', '.join(critic['problems'][:3])}" if critic["problems"] else "")
+              + ". Reuse what worked; fix failures before repeating this objective type.")
+    memory.remember(lesson, source="reflection", topic="reflection")
+    memory.audit("critic", "reflection", lesson[:200])
     return _format_report(text, plan, results, critic, proposals, guardian)
 
 

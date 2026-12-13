@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Depth pass on the gap features: streaming voice conversation over the
+  VAD mic stream, continuous vision watch with described motion events,
+  planner discovery of forged skills, live exception sentry, circuit SVG
+  diagrams + flash instructions, Spotify queue/volume/devices, PDF
+  merge/extract, Gmail IMAP inbox, image generation, Instagram DM list,
+  shopping search, reverse triage, Tuya LAN control, phone call
+  answer/reject, trash undo, multi-window tiling, bundled MCP files
+  server, gesture check, anticipatory context, and reflection memory.
 - Gap features from reference inspection (original implementations):
   Skill Crucible (forge sandbox-tested runtime skills), self-heal analysis
   and repair queueing, circuit advisor with pinouts/sketches, Office

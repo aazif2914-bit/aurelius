@@ -101,6 +101,32 @@ def notifications(limit: int = 20) -> list[dict]:
     return items[:limit]
 
 
+def call_state() -> dict:
+    """Telephony call state via dumpsys (best-effort across Android versions)."""
+    rc, out = _adb(["shell", "dumpsys", "telephony.registry"])
+    if rc != 0:
+        return {"ok": False, "detail": f"adb telephony unavailable: {out[:150]}"}
+    state = "unknown"
+    for line in out.splitlines():
+        if "mCallState=" in line:
+            state = line.split("mCallState=", 1)[1].split()[0].strip(",") or state
+            break
+    return {"ok": True, "call_state": state,
+            "ringing": state.upper() in ("RINGING", "2")}
+
+
+def answer_call() -> dict:
+    """Answer an incoming call via keyevent (needs default-dialer/accessibility on many devices)."""
+    rc, out = _adb(["shell", "input", "keyevent", "5"])  # KEYCODE_CALL
+    return {"ok": rc == 0, "detail": out[:200] or "answer keyevent sent"}
+
+
+def reject_call() -> dict:
+    """Reject/end a call via keyevent (same caveat as answer_call)."""
+    rc, out = _adb(["shell", "input", "keyevent", "6"])  # KEYCODE_ENDCALL
+    return {"ok": rc == 0, "detail": out[:200] or "end-call keyevent sent"}
+
+
 def send_sms_via_adb(number: str, text: str) -> dict:
     """Phone-initiated SMS (approval-gated by caller). Needs SMS permission app-side."""
     rc, out = _adb(["shell", "service", "call", "iphonesubinfo", "1"])

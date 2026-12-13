@@ -10,5 +10,8 @@
   "planner": "keyword",
   "critic_llm": false,
   "broker": {"api_key_id": "", "api_secret_key": "", "paper": true},
-  "ads": {"account_id": ""}
+  "ads": {"account_id": ""},
+  "smarthome": {"base_url": "", "token": "", "tuya_devices": []},
+  "gmail": {"imap_host": "imap.gmail.com", "username": "", "password": ""},
+  "mcp_servers": [{"name": "files", "command": "python", "args": ["-m", "zeno.mcp_files_server"]}]
 }
