@@ -136,6 +136,39 @@ def _gemini(prompt: str, system: str | None,
     return finish(text, model, "direct-gemini")
 
 
+def call_direct_video(prompt: str, video_b64: str, mime_type: str = "video/mp4",
+                      system: str | None = None) -> dict:
+    """Native video understanding via Gemini generateContent (inline video).
+
+    Inline base64 keeps requests within roughly 18 MB total; callers trim
+    clips before calling. Returns {content, model, via} via finish().
+    """
+    key = resolve_key("gemini")
+    if not key:
+        raise ProviderError("auth", "no key filled for gemini (Keys Hub)")
+    if not video_b64:
+        raise ProviderError("unavailable", "empty video payload")
+    model = GEMINI_DEFAULT
+    parts = [{"text": prompt},
+             {"inline_data": {"mime_type": mime_type, "data": video_b64}}]
+    payload: dict = {"contents": [{"parts": parts}]}
+    if system:
+        payload["systemInstruction"] = {"parts": [{"text": system}]}
+    r = requests.post(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+        params={"key": key}, json=payload, timeout=300)
+    if r.status_code >= 400:
+        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
+                            f"gemini-video HTTP {r.status_code}: {r.text[:250]}")
+    try:
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    except Exception:
+        text = ""
+    if not text:
+        raise ProviderError("unavailable", "gemini-video returned no text")
+    return finish(text, model, "direct-gemini-video")
+
+
 def call_direct(provider: str, prompt: str, system: str | None,
                 tools=None, image_b64: str | None = None) -> dict:
     p = (provider or "").lower().strip()

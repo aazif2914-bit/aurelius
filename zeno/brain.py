@@ -33,6 +33,7 @@ HELP = """Commands:
   memory about <topic>     recall sourced facts
   learn <youtube-url>      ingest one video
   watch and build <url>    watch a YouTube video, read its design, build a website like it
+  watch and learn <url>    watch a YouTube video (native video model if supported, else frames+captions) and learn it with timestamped notes
   build a website for <x>  build a website (background job; opens preview when ready)
   build status             progress/result of the last website build
   research <topic>         web research — top sources saved to memory
@@ -267,6 +268,16 @@ class Brain:
             scr = describe_screen("What is the user doing on this screen right now? Answer in one or two sentences.")
             return scr["text"]
         _vid_m = re.search(r"https?://[^\s'\"]+", t)
+        _learn_triggers = ("watch and learn", "watch this video", "watch the video",
+                           "learn from this video", "learn from the video",
+                           "teach me from", "study this video")
+        if _vid_m and any(trigger in low for trigger in _learn_triggers) \
+                and "build" not in low and "website" not in low:
+            from .video_build import start_watch_and_learn
+
+            start_watch_and_learn(self, m, _vid_m.group(0).strip(".,)"))
+            return ("On it, Boss — watching that video now and learning it. "
+                    "I'll tell you when I've got it. Track it with `build status`.")
         _build_words = ("build" in low or "website" in low or "same design" in low
                         or "make a site" in low or "make the site" in low)
         if _vid_m and _build_words and any(w in low for w in (
@@ -278,7 +289,7 @@ class Brain:
             return ("On it, Boss — watching that video, reading its design, and "
                     "building your website. I'll open it when it's ready. "
                     "Track it with `build status`.")
-        if low in ("build status", "website status"):
+        if low in ("build status", "website status", "learn status", "watch status"):
             from .video_build import last_job
 
             job = last_job()

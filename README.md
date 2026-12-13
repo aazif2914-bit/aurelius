@@ -43,7 +43,10 @@ company mode, autostart, troubleshooting).
   actually visible. Voice commands like “open YouTube search cats” execute
   instantly in your browser, and “watch and build \<YouTube link\>” learns a
   video, reads its design from sampled frames, and builds an original
-  website in that style, opening the preview when ready.
+  website in that style, opening the preview when ready. “Watch and learn
+  \<link\>” goes deeper: native video understanding when the model
+  supports it (frames+captions fallback), saving timestamped notes you can
+  ask about later.
 - **Grounded answers** — factual replies cite memory/screen/tool sources or
   abstain ("I don't have a source for that, Boss"). Numbers are checked
   against sources before speaking.

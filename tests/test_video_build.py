@@ -106,6 +106,83 @@ class VideoBuildTests(unittest.TestCase):
         self.assertEqual(job["status"], "done")
         self.assertEqual(job["kind"], "build-website")
 
+    def test_watch_and_learn_native_gemini(self):
+        clip = self.root / "clip.mp4"
+        clip.write_bytes(b"\x00" * 5000)
+        with mock.patch.object(video_build, "DATA_DIR", self.root), \
+             mock.patch("zeno.learning.learn_youtube_video",
+                        return_value={"new": True, "facts": 2, "id": "abc12345678"}), \
+             mock.patch("zeno.learning._yt_video_meta", return_value=("Python Loops", "")), \
+             mock.patch("zeno.learning._yt_transcript", return_value="for loops iterate items"), \
+             mock.patch.object(video_build, "_download_video", return_value=clip), \
+             mock.patch.object(video_build, "_prepare_clip", return_value=clip), \
+             mock.patch.object(video_build, "resolve_key", return_value="fake-gemini-key"), \
+             mock.patch("zeno.providers.direct.call_direct_video",
+                        return_value={"content": "[0:05] Code editor shows for loop syntax."}) as vid_call:
+            result = video_build.watch_and_learn(self.memory, URL)
+        vid_call.assert_called_once()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["via"], "gemini-video")
+        self.assertTrue(self.memory.recall("for loop syntax"))
+
+    def test_watch_and_learn_fallback_frames(self):
+        clip = self.root / "clip.mp4"
+        clip.write_bytes(b"\x00" * 5000)
+        thumb = self.root / "thumb.jpg"
+        thumb.write_bytes(b"\xff\xd8\xff" + b"x" * 6000)
+        with mock.patch.object(video_build, "DATA_DIR", self.root), \
+             mock.patch("zeno.learning.learn_youtube_video",
+                        return_value={"new": True, "facts": 1, "id": "abc12345678"}), \
+             mock.patch("zeno.learning._yt_video_meta", return_value=("Python Loops", "")), \
+             mock.patch("zeno.learning._yt_transcript", return_value="loops explained"), \
+             mock.patch.object(video_build, "_download_video", return_value=clip), \
+             mock.patch.object(video_build, "_prepare_clip", return_value=clip), \
+             mock.patch.object(video_build, "resolve_key", return_value=""), \
+             mock.patch("zeno.providers.opencode_service.call_service",
+                        side_effect=Exception("service cannot see video")), \
+             mock.patch.object(video_build, "extract_frames", return_value=[thumb]), \
+             mock.patch.object(video_build, "describe_frame",
+                               return_value="- dark UI with code on screen"):
+            result = video_build.watch_and_learn(self.memory, URL)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["via"], "frames")
+        self.assertTrue(self.memory.recall("code on screen"))
+
+    def test_brain_watch_and_learn_ack(self):
+        with mock.patch.object(video_build, "watch_and_learn",
+                               return_value={"ok": True, "title": "Python Loops",
+                                             "via": "frames", "path": "",
+                                             "detail": "learned via frames",
+                                             "speak": "Learned, Boss: Python Loops."}):
+            out = self.brain.handle(f"watch and learn {URL}")
+            self.assertIn("On it, Boss", out)
+            job = self._wait_job_done()
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["kind"], "watch-and-learn")
+
+    def test_gemini_video_payload_shape(self):
+        from zeno.providers import direct as direct_mod
+
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "timestamped notes"}]}}]}
+        with mock.patch.object(direct_mod, "resolve_key", return_value="k"), \
+             mock.patch.object(direct_mod.requests, "post", return_value=resp) as post:
+            result = direct_mod.call_direct_video("learn this", "QUFBQQ==")
+        self.assertEqual(result["content"], "timestamped notes")
+        self.assertEqual(result["via"], "direct-gemini-video")
+        parts = post.call_args.kwargs["json"]["contents"][0]["parts"]
+        self.assertEqual(parts[1]["inline_data"],
+                         {"mime_type": "video/mp4", "data": "QUFBQQ=="})
+
+    def test_video_title_falls_back_to_ytdlp(self):
+        fake = mock.Mock(stdout='{"title": "Real Title From YT-DLP"}', returncode=0)
+        with mock.patch("zeno.learning._yt_video_meta", return_value=("", "")), \
+             mock.patch.object(video_build.subprocess, "run", return_value=fake), \
+             mock.patch.object(video_build.shutil, "which", return_value="yt-dlp"):
+            self.assertEqual(video_build._video_title(URL, "abc12345678"),
+                             "Real Title From YT-DLP")
+
     def test_research_stores_sources(self):
         rows = [{"title": "Best earbuds 2026", "url": "https://example.com/a",
                  "snippet": "Battery life tested at 30 hours."},

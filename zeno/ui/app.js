@@ -673,6 +673,7 @@ const PALETTE_ITEMS = [
   {label: 'What do you see?', hint: 'Command', run: () => { location.hash = 'home'; runCommand('what do you see?'); }},
   {label: 'Objective — put the army to work', hint: 'Objective', run: () => compose('objective ')},
   {label: 'Watch video & build same-design website — paste link', hint: 'Build', run: () => compose('watch and build ')},
+  {label: 'Watch & learn a video — paste link', hint: 'Learn', run: () => compose('watch and learn ')},
   {label: 'Build a website for…', hint: 'Build', run: () => compose('build a website for ')},
   {label: 'Research a topic and save sources', hint: 'Research', run: () => compose('research ')},
   {label: 'Plan an objective (dry run)', hint: 'Objective', run: () => compose('plan ')},

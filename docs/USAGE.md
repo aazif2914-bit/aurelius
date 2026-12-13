@@ -116,6 +116,15 @@ search cats`, `play lofi beats on YouTube`, `search best headphones`
 (Google), `open github`, `open https://example.com` — executed
 immediately in your default browser.
 
+**Watch & learn:** `watch and learn <youtube-url>` learns a video beyond
+captions. When a video-capable model is available (Gemini key filled, or
+the desktop model accepts a verified video attachment) Zeno sends a
+trimmed clip for native understanding — motion, screen actions and speech
+together; otherwise it falls back to captions + sampled-frame vision.
+Timestamped notes (concepts, on-screen steps/code, takeaways) are saved
+as sourced facts, so `memory about <topic>` and later questions answer
+from what was seen, with timestamps. Track progress with `build status`.
+
 ---
 
 ## 6. Learning by watching accounts

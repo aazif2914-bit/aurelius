@@ -6,6 +6,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- **Watch & learn mode**: “watch and learn \<YouTube link\>” learns a video
+  beyond captions — native video understanding when the model supports it
+  (Gemini direct video with a filled key, or the desktop service tried with
+  a verified attachment check), falling back automatically to sampled
+  frames + vision. Timestamped structured notes (concepts, on-screen
+  steps/code, takeaways) are saved as sourced memory facts, so later
+  questions answer from what was seen; completion is announced aloud.
 - **Watch video → build same-design website + voice site builder +
   research**: “watch and build \<YouTube link\>” learns the video
   (captions) and reads its design from sampled frames via vision, then

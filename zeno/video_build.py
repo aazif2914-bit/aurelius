@@ -54,6 +54,52 @@ def _unique_site_dir(title: str) -> Path:
     return base
 
 
+def _download_video(url: str, work_dir: Path) -> Path | None:
+    """Download a <=360p mp4 via yt-dlp (PATH or module) into work_dir."""
+    exe_cmd: list[str] = []
+    ytdlp = shutil.which("yt-dlp")
+    if ytdlp:
+        exe_cmd = [ytdlp]
+    else:
+        try:
+            import yt_dlp  # noqa: F401
+
+            exe_cmd = [sys.executable, "-m", "yt_dlp"]
+        except Exception:
+            exe_cmd = []
+    if not exe_cmd:
+        return None
+    video_file = work_dir / "video.mp4"
+    try:
+        subprocess.run(
+            [*exe_cmd, "-f", "bv*[height<=360]+ba/besta[height<=360]/worst",
+             "--merge-output-format", "mp4", "-o", str(video_file), url],
+            capture_output=True, text=True, timeout=600)
+    except Exception:
+        return None
+    if video_file.exists() and video_file.stat().st_size > 10000:
+        return video_file
+    return None
+
+
+def _prepare_clip(video_file: Path, out: Path, max_seconds: float) -> Path | None:
+    """Trim/transcode a short clip (ultrafast 360p) for native video models."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return video_file if video_file.stat().st_size <= 18_000_000 else None
+    try:
+        subprocess.run(
+            [ffmpeg, "-y", "-i", str(video_file), "-t", f"{max_seconds:.0f}",
+             "-vf", "scale=640:-2", "-c:v", "libx264", "-preset", "ultrafast",
+             "-c:a", "aac", str(out)],
+            capture_output=True, text=True, timeout=300)
+    except Exception:
+        return None
+    if out.exists() and out.stat().st_size > 10000:
+        return out
+    return None
+
+
 def extract_frames(url: str, work_dir: Path, max_frames: int = 5) -> list[Path]:
     """Thumbnail (always) + sampled video frames via yt-dlp/ffmpeg when present."""
     from .learning import youtube_video_id
@@ -70,28 +116,10 @@ def extract_frames(url: str, work_dir: Path, max_frames: int = 5) -> list[Path]:
                 frames.append(thumb)
         except Exception:
             pass
-    exe_cmd: list[str] = []
-    ytdlp = shutil.which("yt-dlp")
-    if ytdlp:
-        exe_cmd = [ytdlp]
-    else:
-        try:
-            import yt_dlp  # noqa: F401
-
-            exe_cmd = [sys.executable, "-m", "yt_dlp"]
-        except Exception:
-            exe_cmd = []
     ffmpeg = shutil.which("ffmpeg")
-    if exe_cmd and ffmpeg and vid:
-        video_file = work_dir / "video.mp4"
-        try:
-            subprocess.run(
-                [*exe_cmd, "-f", "bv*[height<=360]+ba/besta[height<=360]/worst",
-                 "--merge-output-format", "mp4", "-o", str(video_file), url],
-                capture_output=True, text=True, timeout=300)
-        except Exception:
-            pass
-        if video_file.exists() and video_file.stat().st_size > 10000:
+    if ffmpeg and vid:
+        video_file = _download_video(url, work_dir)
+        if video_file is not None:
             duration = 0.0
             ffprobe = shutil.which("ffprobe")
             if ffprobe:
@@ -150,6 +178,136 @@ def describe_frame(path: Path) -> str:
     return ""
 
 
+_VIDEO_IGNORE_MARKERS = (
+    "no video", "no file attached", "cannot see the video", "can't see the video",
+    "no attachment", "i don't see a video", "i do not see a video",
+    "video is not attached", "no media attached",
+)
+
+_LEARN_PROMPT = (
+    "Watch this video carefully and write learning notes for the viewer. "
+    "Structure: (1) what is shown on screen at each stage with timestamps, "
+    "(2) key concepts explained, (3) step-by-step actions or code/settings "
+    "visible on screen, (4) main takeaways. Be specific: quote important "
+    "on-screen text/code. If you cannot see any video, say exactly: "
+    "'I cannot see the video'."
+)
+
+
+def describe_video_native(video_path: Path, transcript: str = "") -> tuple[str, str]:
+    """Try true video understanding; return (notes, via) or ('', '').
+
+    Order: Gemini direct video (needs a Gemini key) -> OpenCode desktop
+    service session with a video attachment (verified: responses that say
+    they cannot see a video, or are empty, are treated as failures because
+    the service silently drops unsupported attachment shapes).
+    """
+    prompt = _LEARN_PROMPT
+    if transcript:
+        prompt += f"\n\nTranscript excerpt (for context):\n{transcript[:3500]}"
+    # 1) Gemini direct video (trimmed clip, inline base64).
+    if resolve_key("gemini"):
+        clip = _prepare_clip(video_path, video_path.with_name("clip_gemini.mp4"), 180)
+        if clip is not None and clip.stat().st_size <= 18_000_000:
+            try:
+                from .providers.direct import call_direct_video
+
+                res = call_direct_video(
+                    prompt, base64.b64encode(clip.read_bytes()).decode())
+                text = str(res.get("content") or "").strip()
+                if text and not any(mk in text.lower() for mk in _VIDEO_IGNORE_MARKERS):
+                    return text[:6000], "gemini-video"
+            except Exception:
+                pass
+    # 2) Desktop service session with video attachment (small clip only).
+    clip = _prepare_clip(video_path, video_path.with_name("clip_service.mp4"), 90)
+    if clip is not None and clip.stat().st_size <= 8_000_000:
+        try:
+            from .providers.opencode_service import call_service
+
+            res = call_service(
+                prompt, None, load_settings().get("default_model") or "",
+                video_b64=base64.b64encode(clip.read_bytes()).decode(),
+                video_mime="video/mp4", deadline_s=240)
+            text = str(res.get("content") or "").strip()
+            if text and not any(mk in text.lower() for mk in _VIDEO_IGNORE_MARKERS):
+                return text[:6000], "service-video"
+        except Exception:
+            pass
+    return "", ""
+
+
+def watch_and_learn(memory, url: str) -> dict:
+    """Watch a YouTube video and learn it: captions + (native video | frames).
+
+    Saves timestamped structured notes as sourced memory facts so later
+    questions (`memory about ...`, chat) answer from what was seen/learned.
+    Returns {ok, title, via, facts, detail, speak}.
+    """
+    from .learning import _yt_transcript, _yt_video_meta, learn_youtube_video, youtube_video_id
+
+    vid = youtube_video_id(url or "")
+    if not vid:
+        return {"ok": False, "detail": "not a recognisable YouTube URL", "path": ""}
+    try:
+        learned = learn_youtube_video(memory, url)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200], "path": ""}
+    title = _video_title(url, vid)
+    title = (title or f"Video {vid}").strip()
+    transcript = ""
+    try:
+        transcript = _yt_transcript(vid) or ""
+    except Exception:
+        transcript = ""
+    work = DATA_DIR / "video_build" / vid
+    work.mkdir(parents=True, exist_ok=True)
+    notes, via = "", ""
+    video_file = _download_video(url, work)
+    if video_file is not None:
+        try:
+            notes, via = describe_video_native(video_file, transcript)
+        except Exception:
+            notes, via = "", ""
+    if not notes:
+        frames: list[Path] = []
+        try:
+            frames = extract_frames(url, work)
+        except Exception:
+            frames = []
+        frame_notes = []
+        for frame in frames[:4]:
+            note = describe_frame(frame)
+            if note:
+                frame_notes.append(note)
+        if frame_notes:
+            notes = "\n---\n".join(frame_notes)
+            via = "frames"
+    facts_added = 0
+    if notes:
+        chunks = [notes[i:i + 1200] for i in range(0, len(notes), 1200)][:4]
+        for i, chunk in enumerate(chunks, 1):
+            memory.remember(f"Video lesson — {title} [{i}]: {chunk}",
+                            source=url, topic="video-lesson")
+            facts_added += 1
+        memory.remember(f"Video lesson summary — {title}: {notes[:500]}",
+                        source=url, topic="video-lesson")
+        facts_added += 1
+    if transcript and not notes:
+        memory.remember(f"Video lesson (captions) — {title}: {transcript[:1200]}",
+                        source=url, topic="video-lesson")
+        facts_added += 1
+        via = via or "captions"
+    ok = bool(notes or transcript or learned.get("facts"))
+    return {"ok": ok, "title": title, "via": via or "captions",
+            "facts": int(learned.get("facts") or 0) + facts_added,
+            "detail": (f"learned via {via or 'captions'}: {facts_added} visual note(s), "
+                       f"{learned.get('facts') or 0} caption fact(s)"),
+            "path": "",
+            "speak": (f"Learned, Boss: {title}. Ask me anything about it." if ok
+                      else f"Boss, I could not learn that video: {title}")}
+
+
 def _extract_html(text: str) -> str:
     m = re.search(r"```html\s*(.*?)```", text or "", re.S | re.I)
     if m:
@@ -186,6 +344,45 @@ def _template_fallback(title: str, memory) -> dict:
     return forge_site(title, facts)
 
 
+def _video_title(url: str, vid: str) -> str:
+    """Best-effort video title: page scrape first, yt-dlp info second."""
+    try:
+        from .learning import _yt_video_meta
+
+        title, _ = _yt_video_meta(vid)
+        if title:
+            return title
+    except Exception:
+        pass
+    exe_cmd: list[str] = []
+    ytdlp = shutil.which("yt-dlp")
+    if ytdlp:
+        exe_cmd = [ytdlp]
+    else:
+        try:
+            import yt_dlp  # noqa: F401
+
+            exe_cmd = [sys.executable, "-m", "yt_dlp"]
+        except Exception:
+            exe_cmd = []
+    if exe_cmd:
+        try:
+            import json as _json
+
+            pr = subprocess.run([*exe_cmd, "-j", "--skip-download", "--no-playlist", url],
+                                capture_output=True, text=True, timeout=90)
+            for line in (pr.stdout or "").splitlines():
+                try:
+                    info = _json.loads(line)
+                except Exception:
+                    continue
+                if info.get("title"):
+                    return str(info["title"])[:200]
+        except Exception:
+            pass
+    return ""
+
+
 def watch_and_build(memory, url: str) -> dict:
     """Learn a YouTube video, read its design from frames, build the site."""
     from .learning import _yt_transcript, _yt_video_meta, learn_youtube_video, youtube_video_id
@@ -197,10 +394,7 @@ def watch_and_build(memory, url: str) -> dict:
         learned = learn_youtube_video(memory, url)
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": str(e)[:200], "path": ""}
-    try:
-        title, _ = _yt_video_meta(vid)
-    except Exception:
-        title = ""
+    title = _video_title(url, vid)
     title = (title or learned.get("title") or f"Video {vid}").strip()
     transcript = ""
     try:
@@ -300,6 +494,10 @@ def _finish_job(kind: str, result: dict, brain=None) -> None:
         except Exception:
             pass
         speech = f"Website ready, Boss: {result.get('title') or 'your site'} is open in the browser."
+    if result.get("speak"):
+        speech = str(result["speak"])
+    elif ok and not result.get("path"):
+        speech = f"Done, Boss: {str(result.get('detail') or '')[:120]}"
     elif not ok:
         speech = f"Boss, the website build failed: {str(result.get('detail') or '')[:140]}"
     if speech and brain is not None and getattr(brain, "voice_on", False) is True:
@@ -323,6 +521,26 @@ def _run_job(kind: str, fn, brain=None) -> None:
     except Exception as e:  # noqa: BLE001
         result = {"ok": False, "detail": str(e)[:250], "path": ""}
     _finish_job(kind, result, brain=brain)
+
+
+def start_watch_and_learn(brain, memory, url: str) -> threading.Thread:
+    _set_job(status="running", kind="watch-and-learn",
+             detail=f"Watching and learning: {url}", path="", url="",
+             title="", started_at=time.time(), finished_at=0.0)
+
+    def _job() -> dict:
+        result = watch_and_learn(memory, url)
+        try:
+            memory.audit("video_build", "watch_and_learn",
+                         f"{result.get('ok')} via={result.get('via')} {result.get('title', '')}")
+        except Exception:
+            pass
+        return result
+
+    thread = threading.Thread(target=_run_job, args=("watch-and-learn", _job, brain),
+                              daemon=True, name="zeno-watch-learn")
+    thread.start()
+    return thread
 
 
 def start_watch_and_build(brain, memory, url: str) -> threading.Thread:

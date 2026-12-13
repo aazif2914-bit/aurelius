@@ -118,7 +118,8 @@ def _headers(extra: dict | None = None) -> dict:
 
 
 def _session_call(base: str, auth, prompt: str, model_id: str,
-                  image_b64: str | None = None, deadline: float | None = None) -> str:
+                  image_b64: str | None = None, deadline: float | None = None,
+                  video_b64: str | None = None, video_mime: str = "video/mp4") -> str:
     deadline = deadline or (time.time() + TIMEOUT)
     create_body: dict = {}
     if model_id:
@@ -131,13 +132,15 @@ def _session_call(base: str, auth, prompt: str, model_id: str,
     if not sid:
         raise ProviderError("bad_reply", "service session: no id returned")
     try:
+        files = []
         if image_b64:
+            files.append({"uri": "data:image/png;base64," + image_b64})
+        if video_b64:
+            files.append({"uri": f"data:{video_mime};base64," + video_b64})
+        if files:
             # Desktop service schema: top-level text + files[{uri}] (data URL).
             # (Verified live: attachments/parts shapes are silently dropped.)
-            payload = {
-                "text": prompt,
-                "files": [{"uri": "data:image/png;base64," + image_b64}],
-            }
+            payload = {"text": prompt, "files": files}
         else:
             payload = {"text": prompt}
         r = requests.post(f"{base}/api/session/{sid}/prompt", auth=auth,
@@ -185,7 +188,9 @@ def _generate_call(base: str, auth, prompt: str, deadline: float | None = None) 
 
 
 def call_service(prompt: str, system: str | None, model_id: str,
-                 image_b64: str | None = None, tools=None) -> dict:
+                 image_b64: str | None = None, tools=None,
+                 video_b64: str | None = None, video_mime: str = "video/mp4",
+                 deadline_s: float | None = None) -> dict:
     base = discover_service_url()
     if not base:
         raise ProviderError("unavailable", "desktop service not discovered")
@@ -195,8 +200,10 @@ def call_service(prompt: str, system: str | None, model_id: str,
     # 1) session with the requested model
     if model_id:
         try:
-            text = _session_call(base, auth, framed, model_id,
-                                 image_b64=image_b64)
+            text = _session_call(
+                base, auth, framed, model_id, image_b64=image_b64,
+                video_b64=video_b64, video_mime=video_mime,
+                deadline=(time.time() + deadline_s) if deadline_s else None)
             if text and not tools and is_persona_leak(text):
                 raise ProviderError("persona_leak", f"session leak: {text[:120]}")
             if text:
@@ -206,6 +213,9 @@ def call_service(prompt: str, system: str | None, model_id: str,
             errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - fall through to next transport
             errors.append(f"session: {e}")
+    if video_b64:
+        # The text-only generate endpoint cannot see the video; don't pretend.
+        raise ProviderError("unavailable", "; ".join(errors) or "service video unavailable")
     # 2) generate endpoint with the service default model
     try:
         text = _generate_call(base, auth, framed)
