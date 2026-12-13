@@ -128,12 +128,13 @@ async function loadStatus() {
     $('facts-count').textContent=new Intl.NumberFormat().format(status.facts||0);
     $('knowledge-count').textContent=new Intl.NumberFormat().format(status.knowledge||0);
     const watchers=status.watchers||[];$('watcher-count').textContent=String(watchers.filter(w=>w.approved).length);
-    updateInbox(status.pending_approvals||0);renderWatchers(watchers);
-  } catch(error) {setConnected(false);for(const id of ['facts-count','knowledge-count','watcher-count','approval-count'])$(id).textContent='–';$('review-title').textContent='Inbox unavailable';$('review-description').textContent='Reconnect to check pending actions.';}
+    updateInbox(status.pending_approvals||0);renderWatchers(watchers);renderGauges({memory:{used_pct:null}});loadRailServices();
+  } catch(error) {setConnected(false);pendingApprovals=0;refreshAppState();for(const id of ['facts-count','knowledge-count','watcher-count','approval-count'])$(id).textContent='–';$('review-title').textContent='Inbox unavailable';$('review-description').textContent='Reconnect to check pending actions.';}
 }
 async function loadInsights() {
   try {
     const insights=await api('/api/system'), system=insights.system||{}, used=system.memory?.used_pct;
+    renderGauges(system);
     $('memory-used').textContent=used!=null?`${used}%`:'Unavailable';
     $('disk-free').textContent=system.disk_free_gb!=null?`${system.disk_free_gb} GB`:'Unavailable';
     $('memory-bar').style.width=used!=null?`${Math.max(0,Math.min(100,used))}%`:'0%';
@@ -303,6 +304,7 @@ async function loadArmy() {
       }
       wrap.append(card);
     }
+    renderSidebarObjectives(data.recent_objectives || []);
     const recent = data.recent_objectives || [], box = $('army-objectives');
     box.replaceChildren();
     loadAutonomy();
@@ -351,15 +353,42 @@ async function loadPrivacy() {
 }
 $('refresh-privacy').addEventListener('click',e=>busy(e.currentTarget,'Refreshing…',loadPrivacy));
 function showLog(){$('conversation').hidden=false;$('log-heading').hidden=false;$('welcome').hidden=true;}
-function message(role,text){const el=node('article','message '+role),label=node('div','message-label',role==='user'?'DIRECTIVE':'ZENO'),body=node('div','',text);el.append(label,body);$('conversation').append(el);return {el,body};}
+function setMessageBody(body,text){
+  body.replaceChildren();
+  if(String(text).startsWith('Objective:')){
+    const lines=String(text).split('\n');
+    body.append(node('p','',lines[0]));
+    const steps=lines.filter(l=>/^[✓•✗]/.test(l));
+    if(steps.length){
+      const trace=node('details','agent-trace');
+      trace.append(node('summary','','Execution trace'));
+      for(const line of steps){
+        const row=node('div','trace-row');
+        row.append(node('span','trace-status '+(line[0]==='✓'?'done':line[0]==='✗'?'failed':'queued'),line[0]),
+                   node('span','trace-title',line.slice(2)));
+        trace.append(row);
+      }
+      body.append(trace);
+    }
+    const rest=lines.slice(1).filter(l=>!/^[✓•✗]/.test(l)).join('\n').trim();
+    if(rest) body.append(node('pre','message-pre',rest));
+  } else {
+    body.append(node('div','',text));
+  }
+}
+function message(role,text){
+  const el=node('article','message '+role),label=node('div','message-label',role==='user'?'DIRECTIVE':'ZENO'),body=node('div','message-body');
+  if(role==='assistant') setMessageBody(body,text); else body.append(node('div','',text));
+  el.append(label,body);$('conversation').append(el);return {el,body};
+}
 function appendExchange(userText,assistantText,failed=false){showLog();message('user',userText);const reply=message('assistant',assistantText);if(failed)reply.el.classList.add('failed');return reply;}
 async function runCommand(rawText){
   const text=(rawText||'').trim();if(!text||chatBusy)return false;
   chatBusy=true;refreshAppState();setError('command-error');showLog();
   message('user',text);const reply=message('assistant','Working…');$('q').value='';$('send').disabled=true;$('send').setAttribute('aria-busy','true');
   const longWait=setTimeout(()=>{reply.body.textContent='Still working. This directive is waiting for the local service or a provider.';},10000);
-  try{const result=await api('/api/chat',{text},120000);reply.body.textContent=result.reply||'The command returned no response. Check the activity log before trying again.';loadStatus();loadActivity();return true;}
-  catch(error){reply.el.classList.add('failed');reply.body.textContent=error.message;setError('command-error','Your directive is kept in the command bar so you can review it before trying again.');$('q').value=text;return false;}
+  try{const result=await api('/api/chat',{text},120000);setMessageBody(reply.body,result.reply||'The command returned no response. Check the activity log before trying again.');loadStatus();loadActivity();return true;}
+  catch(error){reply.el.classList.add('failed');setMessageBody(reply.body,error.message);setError('command-error','Your directive is kept in the command bar so you can review it before trying again.');$('q').value=text;return false;}
   finally{clearTimeout(longWait);chatBusy=false;refreshAppState();$('send').disabled=false;$('send').removeAttribute('aria-busy');}
 }
 $('command-form').addEventListener('submit',e=>{e.preventDefault();runCommand($('q').value);});
@@ -588,18 +617,64 @@ $('palette-input').addEventListener('keydown', e => {
 });
 $('palette-scrim').addEventListener('click', e => { if (e.target === $('palette-scrim')) closePalette(); });
 async function pollTopWave() {
-  const canvas = $('top-wave'); if (!canvas || document.hidden) return;
+  if (document.hidden) return;
   let level = 0, active = false;
   try { const s = await api('/api/mic/level'); level = s.level || 0; active = !!s.active; } catch (e) { /* keep flat */ }
-  const g = canvas.getContext('2d');
-  g.clearRect(0, 0, canvas.width, canvas.height);
-  g.fillStyle = active ? '#d9ad76' : '#3c5263';
   const now = Date.now() / 180;
-  for (let i = 0; i < 12; i++) {
-    const vary = 0.6 + 0.4 * Math.abs(Math.sin(now + i * 1.7));
-    const h = Math.max(2, Math.min(26, (2 + level * 300 * vary)));
-    g.fillRect(i * 10 + 1, canvas.height - h, 6, h);
+  for (const id of ['top-wave', 'cmd-wave']) {
+    const canvas = $(id); if (!canvas) continue;
+    const g = canvas.getContext('2d');
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    g.fillStyle = active ? '#d9ad76' : '#3c5263';
+    for (let i = 0; i < 12; i++) {
+      const vary = 0.6 + 0.4 * Math.abs(Math.sin(now + i * 1.7));
+      const h = Math.max(2, Math.min(26, (2 + level * 300 * vary)));
+      g.fillRect(i * 10 + 1, canvas.height - h, 6, h);
+    }
   }
+}
+function renderGauges(sys) {
+  if (!sys) return;
+  const mem = sys.memory?.used_pct;
+  if (mem != null) {
+    $('gauge-mem-val').textContent = mem + '%';
+    $('gauge-mem-bar').style.width = Math.min(100, mem) + '%';
+  }
+  if (sys.disk_free_gb != null) {
+    $('gauge-disk-val').textContent = sys.disk_free_gb + ' GB';
+    if (sys.disk_total_gb) $('gauge-disk-bar').style.width = Math.round(sys.disk_free_gb / sys.disk_total_gb * 100) + '%';
+  }
+  $('gauge-appr-val').textContent = String(pendingApprovals);
+  $('gauge-appr-bar').style.width = Math.min(100, pendingApprovals * 25) + '%';
+}
+async function loadRailServices() {
+  const wrap = $('rail-services'); if (!wrap) return;
+  try {
+    const data = await api('/api/services/status');
+    wrap.replaceChildren();
+    const labels = {spotify: 'Spotify', smart_home: 'Smart Home', gmail: 'Gmail', broker: 'Broker', discord: 'Discord'};
+    for (const [key, label] of Object.entries(labels)) {
+      const st = data[key] || {};
+      const on = key === 'broker' ? st.configured : key === 'discord' ? st.configured : key === 'spotify' ? !!st.detail?.startsWith('user') || st.configured : st.configured;
+      const row = node('div', 'metric-row');
+      row.append(node('span', '', label), node('strong', '', on ? 'Connected' : 'Off'));
+      wrap.append(row);
+    }
+  } catch (error) { wrap.replaceChildren(node('p', 'muted', 'Services unavailable')); }
+}
+function renderSidebarObjectives(recent) {
+  const box = $('sidebar-objectives'); if (!box) return;
+  box.replaceChildren();
+  if (!recent?.length) { box.append(node('p', 'muted', 'No objectives yet')); return; }
+  for (const o of recent.slice(0, 3)) {
+    const item = node('a', 'sidebar-objective');
+    item.href = '#army';
+    item.append(node('span', 'sidebar-objective-text', o.objective || ''), node('span', 'sidebar-objective-status', o.status || 'done'));
+    box.append(item);
+  }
+}
+async function loadSidebarObjectives() {
+  try { const d = await api('/api/agents'); renderSidebarObjectives(d.recent_objectives || []); } catch (e) { /* sidebar is decorative */ }
 }
 function deviceCard(title, lines) {
   const card = node('article', 'device-card');
@@ -699,7 +774,7 @@ for (const [id, key] of [['audio-in', 'input_device'], ['audio-out', 'output_dev
   });
 }
 applyCollapsed();
-route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();loadWakeService();
+route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();loadWakeService();loadSidebarObjectives();
 setInterval(()=>{if(!document.hidden)loadStatus();},30000);
 setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
 setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);

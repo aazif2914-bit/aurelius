@@ -33,6 +33,13 @@
     <a href="#voice" data-view="voice"><span data-icon="wave"></span><span class="nav-text">Voice studio</span></a>
     <a href="#privacy" data-view="privacy"><span data-icon="shield"></span><span class="nav-text">Privacy &amp; activity</span></a>
   </nav>
+  <div class="wing-gauges" aria-label="System gauges">
+    <div class="gauge-row"><span>Memory</span><span class="usage-track"><span id="gauge-mem-bar"></span></span><strong id="gauge-mem-val">–</strong></div>
+    <div class="gauge-row"><span>Disk free</span><span class="usage-track"><span id="gauge-disk-bar"></span></span><strong id="gauge-disk-val">–</strong></div>
+    <div class="gauge-row"><span>Approvals</span><span class="usage-track"><span id="gauge-appr-bar"></span></span><strong id="gauge-appr-val">–</strong></div>
+  </div>
+  <p class="nav-label">Recent objectives</p>
+  <div id="sidebar-objectives" class="sidebar-objectives"><p class="muted">No objectives yet</p></div>
   <div class="sidebar-bottom">
     <a href="https://github.com/aazif2914/zeno" target="_blank" rel="noopener" class="project-link"><span data-icon="github"></span><span class="nav-text">Open-source, by you</span><span aria-hidden="true">↗</span></a>
     <div class="local-profile"><span class="avatar">A</span><div><strong>Your workspace</strong><span id="sidebar-status">Connecting to Zeno…</span></div><span class="status-dot" id="local-dot"></span></div>
@@ -69,6 +76,7 @@
           <div class="command-line"><span class="command-prompt" aria-hidden="true">›</span><label for="q" class="sr-only">Directive for Zeno</label><textarea id="q" name="command" rows="1" placeholder="Issue a directive…" autocomplete="off"></textarea></div>
           <div class="composer-bottom">
             <span class="mic-status" id="mic-status" role="status"><span class="status-dot" id="mic-dot"></span><span id="mic-status-text">Text ready · Microphone available</span></span>
+            <canvas id="cmd-wave" width="120" height="28" aria-hidden="true"></canvas>
             <span class="command-actions">
               <button type="button" id="wake-toggle" class="tool-button" aria-label="Toggle always-on wake word listening" aria-pressed="false" title="Always-on wake word: say Hey Zeno"><span data-icon="wave"></span></button>
               <button type="button" id="mic-button" class="tool-button mic-button" aria-label="Push to talk" aria-pressed="false" title="Push to talk"><span data-icon="mic"></span></button>
@@ -152,6 +160,7 @@
       <div class="rail-top"><span class="eyebrow">At a glance</span><span data-icon="sliders"></span></div>
       <div class="connection-status"><span class="status-dot" id="connection-dot"></span><strong id="connection-status">Connecting…</strong></div><p class="rail-description" id="connection-description">Checking the local workspace.</p>
       <div class="rail-section"><div class="rail-heading"><h2>Your workspace</h2><span data-icon="layers"></span></div><a href="#memory" class="metric-row"><span>Saved facts</span><strong id="facts-count">–</strong></a><div class="metric-row"><span>Learned items</span><strong id="knowledge-count">–</strong></div><a href="#automation" class="metric-row"><span>Active watchers</span><strong id="watcher-count">–</strong></a></div>
+      <div class="rail-section"><div class="rail-heading"><h2>Services</h2><span data-icon="plug"></span></div><div id="rail-services"><p class="muted">Checking services…</p></div></div>
       <div class="rail-section review-section"><span class="review-icon" data-icon="inbox"></span><h2 id="review-title">Your approval inbox</h2><p id="review-description">Important actions wait here for your review.</p><a href="#approvals" class="text-link">Open inbox<span aria-hidden="true">↗</span></a></div>
       <div class="rail-section"><div class="rail-heading"><h2>This machine</h2><span data-icon="screen"></span></div><div class="metric-row"><span>Memory in use</span><strong id="memory-used">–</strong></div><div class="usage-track" role="meter" aria-label="System memory usage" aria-valuemin="0" aria-valuemax="100" id="memory-meter"><span id="memory-bar"></span></div><div class="metric-row"><span>Free disk space</span><strong id="disk-free">–</strong></div><p class="rail-footnote" id="system-note">Waiting for system information…</p></div>
       <div class="rail-end"><span class="mini-mark" aria-hidden="true">Z</span><p>Built to work with you.<br>Always in your control.</p></div>

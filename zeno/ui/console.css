@@ -66,6 +66,37 @@ body{background:var(--paper);font-size:14px}::selection{background:#805b36;color
 .autonomy-field select{background:#0c151e;color:#d5e5ef;border:1px solid #395363;border-radius:3px;min-height:44px;padding:8px;font-size:12px}
 .autonomy-panel .inline-error{grid-column:1/-1;padding:0}
 @media(max-width:760px){.autonomy-panel{grid-template-columns:1fr;padding:17px}.autonomy-field select{font-size:16px}}
+/* Center stage: Brahma composition, ZENO identity. */
+.welcome{grid-template-columns:1fr;justify-items:center;text-align:center;padding:24px 0 16px;min-height:0}
+.welcome .hero-copy{display:flex;flex-direction:column;align-items:center}
+.welcome .eyebrow{justify-content:center}
+.hero-signature{justify-content:center}
+.core-study{order:-1;width:min(430px,86%);margin:0 auto}
+.core-study img{max-height:300px}
+body[data-state=listening] .core-study img{filter:drop-shadow(0 0 22px rgba(136,184,194,.35))}
+body[data-state=thinking] .core-study img{filter:drop-shadow(0 0 22px rgba(150,110,220,.35))}
+body[data-state=attention] .core-study img{filter:drop-shadow(0 0 22px rgba(217,173,118,.4))}
+.conversation .message{display:block}
+.conversation .message-label{margin:0 0 6px}
+.conversation .message.user{margin-left:auto;width:fit-content;max-width:78%;background:#1a3040;border:1px solid #355062;border-radius:14px 14px 4px 14px;padding:12px 16px}
+.conversation .message.assistant{margin-right:auto;width:fit-content;max-width:88%;background:#101a23;border:1px solid #243441;border-radius:14px 14px 14px 4px;padding:12px 16px}
+.message-pre{background:transparent;border:0;padding:8px 0 0;min-height:0;margin-top:6px}
+.composer.command-bar{position:sticky;bottom:12px;z-index:35;box-shadow:0 14px 34px rgba(0,0,0,.38)}
+#cmd-wave{width:120px;height:28px;flex:none}
+.quick-actions{grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;border:0}
+.quick-actions button{border:1px solid #2b3d4b;border-radius:8px;background:#0d1620;padding:18px;min-height:110px}
+.quick-actions button+button{padding-left:18px}
+.home-bottom .briefing-section,.home-bottom .activity-section{border:1px solid #2b3d4b;border-radius:8px;background:#0d1620;padding:2px 18px 14px}
+.wing-gauges{margin-top:16px;border-top:1px solid #2b3d4b;padding-top:12px}
+.gauge-row{display:grid;grid-template-columns:56px minmax(0,1fr) 54px;gap:8px;align-items:center;font-size:11px;color:#9db4c4;margin:8px 0}
+.gauge-row strong{text-align:right;font:11px var(--mono);color:#d9ad76}
+.gauge-row .usage-track{margin:0}
+.sidebar-objectives{display:flex;flex-direction:column;gap:6px;margin:2px 2px 0;min-width:0}
+.sidebar-objective{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#9db4c4;padding:7px 8px;border:1px solid #243441;border-radius:6px;min-width:0}
+.sidebar-objective:hover{border-color:#355062;color:#e6eef4}
+.sidebar-objective-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sidebar-objective-status{font:11px var(--mono);color:#d9ad76;flex:none}
+@media(max-width:760px){.conversation .message.user{max-width:92%}.conversation .message.assistant{max-width:96%}#cmd-wave{display:none}.core-study{width:min(300px,88%)}.welcome{padding:18px 0 12px}}
 /* Brahma-style shell: segments, state badge, waveform, collapsibles, palette. */
 .top-segments{display:flex;gap:4px}
 .top-segments button{background:transparent;border:1px solid transparent;color:#9db4c4;font-size:11px;min-height:36px;padding:6px 12px;border-radius:6px;white-space:nowrap}
