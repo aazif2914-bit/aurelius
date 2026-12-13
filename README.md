@@ -101,8 +101,14 @@ can keep talking without repeating it. The command bar has exactly two buttons:
 the **microphone toggle** (ON = always listening, Zeno replies out loud;
 OFF = silent, just type) and **Send**. Voice Studio has the two companion switches
 (always listening / spoken replies), a follow-up-window control, live mic
-level and the last heard phrase. The background service is independent of the
-browser speech engine and keeps running while Zeno is open.
+level and the last heard phrase. While listening, the status line under the
+command bar shows live feedback — *Listening… I can hear you*, the awake
+state after “Hey Zeno”, and the last heard words — so you always know Zeno
+heard you. Zeno greets you aloud on launch and speaks conversationally
+(asks a short follow-up when it helps); spoken replies are cleaned of
+markdown, bullets and URLs so symbols are never read aloud. The background
+service is independent of the browser speech engine and keeps running while
+Zeno is open.
 
 For the offline ears install the small companion pack once:
 

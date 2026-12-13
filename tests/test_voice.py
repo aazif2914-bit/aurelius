@@ -157,6 +157,28 @@ class TestBrainVoiceCommands(unittest.TestCase):
         self.assertIn("Screen watch is", out)
         self.assertIn("Local OCR:", out)
 
+    def test_clean_for_speech_strips_markdown_and_symbols(self):
+        out = voice.clean_for_speech(
+            "**Media & generation**\n- Generate images, see https://example.com/x,, fast - now\n# Heading")
+        self.assertNotIn("*", out)
+        self.assertNotIn("http", out)
+        self.assertNotIn(",,", out)
+        self.assertTrue(out.startswith("Media and generation"))
+        self.assertIn("Heading", out)
+
+    def test_speak_cleans_text_before_synthesis(self):
+        captured = {}
+
+        def fake_synth(text, profile_name=None):
+            captured["text"] = text
+            return {"ok": True, "engine": "fake", "profile": "x", "wav": "", "seconds": 1}
+
+        with mock.patch.object(voice, "synthesize", side_effect=fake_synth):
+            voice.speak("**Orders** - 3 pending,, Boss — see https://shop.example.com/orders", play=False)
+        self.assertNotIn("*", captured["text"])
+        self.assertNotIn("http", captured["text"])
+        self.assertNotIn(",,", captured["text"])
+
     def test_greetings_and_leading_wake_word(self):
         import zeno.config as cfg
 

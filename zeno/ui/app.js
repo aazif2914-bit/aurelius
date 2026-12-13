@@ -372,11 +372,12 @@ async function loadPrivacy() {
 }
 $('refresh-privacy').addEventListener('click',e=>busy(e.currentTarget,'Refreshing…',loadPrivacy));
 function showLog(){$('conversation').hidden=false;$('log-heading').hidden=false;$('welcome').hidden=true;}
+function displayText(t){return String(t).replace(/\*\*/g,'').replace(/`/g,'').replace(/^#{1,6}\s+/gm,'').replace(/^(\s*)[-*•]\s+/gm,'$1• ');}
 function setMessageBody(body,text){
   body.replaceChildren();
   if(String(text).startsWith('Objective:')){
     const lines=String(text).split('\n');
-    body.append(node('p','',lines[0]));
+    body.append(node('p','',displayText(lines[0])));
     const steps=lines.filter(l=>/^[✓•✗]/.test(l));
     if(steps.length){
       const trace=node('details','agent-trace');
@@ -390,9 +391,9 @@ function setMessageBody(body,text){
       body.append(trace);
     }
     const rest=lines.slice(1).filter(l=>!/^[✓•✗]/.test(l)).join('\n').trim();
-    if(rest) body.append(node('pre','message-pre',rest));
+    if(rest) body.append(node('pre','message-pre',displayText(rest)));
   } else {
-    body.append(node('div','',text));
+    body.append(node('div','',displayText(text)));
   }
 }
 function message(role,text){
@@ -493,7 +494,7 @@ async function loadCompanion(){
       if(stream.last_command){appendExchange(stream.last_command,stream.last_reply||'Done, Boss.');loadStatus();loadActivity();}
     }
     if(!backendListening){
-      if(serverWakeActive)setMicStatus('Companion listening · say “Hey Zeno”','wake');
+      if(serverWakeActive)setMicStatus(stream.awake&&stream.last_text?`Awake — heard: “${stream.last_text.slice(0,60)}”`:'Companion listening · say “Hey Zeno”','wake');
       else if($('mic-status-text').textContent.startsWith('Companion listening'))setMicStatus('Microphone off · type your directive','ready');
     }
   }catch(error){if($('companion-status'))$('companion-status').textContent='Companion status unavailable. Check that Zeno is connected.';}
@@ -515,6 +516,17 @@ async function loadScreen(){
 }
 $('screen-look').addEventListener('click',async e=>{setError('screen-error');try{const r=await busy(e.currentTarget,'Looking…',()=>api('/api/screen/look',{},120000));compose();appendExchange('What do you see?',r.text||'I could not read the screen, Boss.');loadScreen();}catch(error){setError('screen-error',error.message);}});
 $('screen-watch-toggle').addEventListener('click',async e=>{setError('screen-error');try{await busy(e.currentTarget,'Working…',()=>api('/api/screen/watch',{enabled:!screenWatching}));notify(screenWatching?'Screen watch off.':'Screen watch on.');loadScreen();}catch(error){setError('screen-error',error.message);}});
+async function pollMicLive(){
+  if(document.hidden||activeView!=='home'||!serverWakeActive||backendListening)return;
+  try{
+    const s=await api('/api/mic/level');
+    const el=$('mic-status-text');if(!el)return;
+    if(s.awake)el.textContent=s.last_text?`Awake — heard: “${s.last_text.slice(0,70)}”`:'Zeno is awake — speak your directive';
+    else if((s.level||0)>0.015)el.textContent='Listening… I can hear you';
+    else if(s.last_text)el.textContent=`Companion listening · last heard: “${s.last_text.slice(0,60)}”`;
+    else el.textContent='Companion listening · say “Hey Zeno”';
+  }catch(error){/* status text keeps last value */}
+}
 async function setCompanionPatch(patch,message){
   setError('companion-error');
   try{
@@ -877,4 +889,5 @@ setInterval(()=>{if(!document.hidden)loadStatus();},30000);
 setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
 setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);
 setInterval(()=>{if(!document.hidden)loadCompanion();},3000);
+setInterval(pollMicLive,1200);
 setInterval(pollTopWave,700);

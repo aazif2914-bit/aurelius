@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import shutil
 import struct
 import subprocess
@@ -512,8 +513,32 @@ def synthesize(text: str, profile_name: str | None = None,
     return {"ok": False, "engine": "", "profile": name, "wav": "", "seconds": 0}
 
 
+def clean_for_speech(text: str) -> str:
+    """Strip markdown/symbols so TTS never reads '*', '-', '##' or URLs aloud."""
+    t = text or ""
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"https?://\S+", "link", t)
+    t = re.sub(r"www\.\S+", "link", t)
+    t = t.replace("```", " ").replace("`", " ")
+    t = t.replace("**", "").replace("__", " ")
+    t = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", t)
+    t = re.sub(r"(?m)^\s*>\s?", "", t)
+    t = re.sub(r"(?m)^\s*[-*•]\s+", "", t)
+    t = re.sub(r"(?m)^\s*\d+[.)]\s+", "", t)
+    t = t.replace("&", " and ")
+    for ch in "*#|~^[]{}()<>":
+        t = t.replace(ch, " ")
+    t = t.replace("_", " ")
+    t = t.replace("—", ", ").replace("–", ", ")
+    t = re.sub(r"\s+-\s+", ", ", t)
+    t = re.sub(r",\s*,+", ", ", t)
+    t = re.sub(r"\s+", " ", t)
+    t = re.sub(r"\s+([,.!?])", r"\1", t)
+    return t.strip()
+
+
 def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict:
-    text = " ".join((text or "").split()).strip()
+    text = " ".join(clean_for_speech(text).split()).strip()
     if not text:
         return {"ok": False, "engine": "", "profile": current_profile(), "wav": "", "seconds": 0}
     if len(text) > 900:

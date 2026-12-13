@@ -482,7 +482,10 @@ def _should_speak(brain) -> bool:
 
 
 def _speak_reply(brain, text: str) -> None:
-    text = " ".join((text or "").split())[:400]
+    text = " ".join((text or "").split())
+    if len(text) > 400:  # cut at a sentence boundary so speech never ends mid-word
+        cut = text.rfind(". ", 0, 400)
+        text = text[:cut + 1] if cut > 200 else text[:400]
     if not text or not _should_speak(brain):
         return
     try:
@@ -551,8 +554,8 @@ def _handle_utterance(brain, text: str) -> None:
         _stream_state["followups_left"] = int(_stream_state.get("followups_left") or 0) - 1
         _stream_state["awake_until"] = min(now + follow, deadline)
     if not directive:
-        _stream_state["last_reply"] = "Yes, Boss?"
-        _speak_reply(brain, "Yes, Boss?")
+        _stream_state["last_reply"] = "Yes, Boss? I'm here and listening. What are we working on?"
+        _speak_reply(brain, "Yes, Boss? I'm here and listening. What are we working on?")
         return
     if directive.lower().strip(" .!?,") in ("exit", "quit", "stop", "goodbye", "stand down"):
         _close_awake_window()

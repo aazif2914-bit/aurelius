@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- **Live listening feedback + cleaner speech + interactive persona**: the
+  command-bar status line now shows live mic state while companion mode
+  listens (“Listening… I can hear you”, awake state, and the last heard
+  words), so it is always obvious Zeno is hearing you. All spoken replies
+  are cleaned of markdown, bullet hyphens, symbols and URLs before TTS —
+  punctuation is never read aloud — and chat bubbles render without raw
+  `**` markers. Zeno now greets aloud on launch, asks short follow-up
+  questions, and offers next steps instead of only replying flatly.
 - **Watch & learn mode**: “watch and learn \<YouTube link\>” learns a video
   beyond captions — native video understanding when the model supports it
   (Gemini direct video with a filled key, or the desktop service tried with

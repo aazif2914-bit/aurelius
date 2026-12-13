@@ -182,9 +182,9 @@ class Brain:
             return "Standing by, Boss."
         if low in ("hi", "hey", "hello", "yo", "zeno", "hey zeno", "hi zeno",
                    "hello zeno", "yes zeno", "yes"):
-            return "Yes, Boss? I'm listening."
+            return "Yes, Boss? I'm here and listening. What are we working on?"
         if low in ("thanks", "thank you", "thanks zeno", "thank you zeno"):
-            return "Anytime, Boss."
+            return "Anytime, Boss. Anything else?"
         if low == "help":
             return HELP
         if low in ("agents", "agent army", "army", "departments"):
