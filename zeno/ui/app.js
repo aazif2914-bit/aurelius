@@ -128,7 +128,7 @@ async function loadStatus() {
     $('facts-count').textContent=new Intl.NumberFormat().format(status.facts||0);
     $('knowledge-count').textContent=new Intl.NumberFormat().format(status.knowledge||0);
     const watchers=status.watchers||[];$('watcher-count').textContent=String(watchers.filter(w=>w.approved).length);
-    updateInbox(status.pending_approvals||0);renderWatchers(watchers);renderGauges({memory:{used_pct:null}});loadRailServices();
+    updateInbox(status.pending_approvals||0);renderWatchers(watchers);renderGauges({memory:{used_pct:null}});loadRailServices();loadScreen();
   } catch(error) {setConnected(false);pendingApprovals=0;refreshAppState();for(const id of ['facts-count','knowledge-count','watcher-count','approval-count'])$(id).textContent='–';$('review-title').textContent='Inbox unavailable';$('review-description').textContent='Reconnect to check pending actions.';}
 }
 async function loadInsights() {
@@ -498,6 +498,23 @@ async function loadCompanion(){
     }
   }catch(error){if($('companion-status'))$('companion-status').textContent='Companion status unavailable. Check that Zeno is connected.';}
 }
+let screenWatching=false;
+async function loadScreen(){
+  try{
+    const st=await api('/api/screen/status');
+    screenWatching=!!st.watching;
+    const btn=$('screen-watch-toggle');
+    if(btn){btn.textContent=st.watching?'Screen watch: ON':'Screen watch: OFF';btn.setAttribute('aria-pressed',String(st.watching));}
+    const el=$('screen-now');
+    if(el){
+      if(st.last_text)el.textContent=`${st.last_title?st.last_title+' · ':''}${st.last_text}`;
+      else if(st.watching)el.textContent=st.ocr_available?'Watching your screen — ask “what am i doing?” any time.':'Watching (vision on window change) — ask “what do you see?” any time.';
+      else el.textContent='Screen watch is off. Turn it on and ask “what am i doing?” any time.';
+    }
+  }catch(error){const el=$('screen-now');if(el)el.textContent='Screen awareness unavailable.';}
+}
+$('screen-look').addEventListener('click',async e=>{setError('screen-error');try{const r=await busy(e.currentTarget,'Looking…',()=>api('/api/screen/look',{},120000));compose();appendExchange('What do you see?',r.text||'I could not read the screen, Boss.');loadScreen();}catch(error){setError('screen-error',error.message);}});
+$('screen-watch-toggle').addEventListener('click',async e=>{setError('screen-error');try{await busy(e.currentTarget,'Working…',()=>api('/api/screen/watch',{enabled:!screenWatching}));notify(screenWatching?'Screen watch off.':'Screen watch on.');loadScreen();}catch(error){setError('screen-error',error.message);}});
 async function setCompanionPatch(patch,message){
   setError('companion-error');
   try{

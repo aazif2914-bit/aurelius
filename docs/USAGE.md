@@ -94,13 +94,27 @@ backup brain. Claude gets proper tool-calling (Messages API).
 
 ## 5. Screen awareness
 
-`what do you see?` captures the screen and answers **only from what is
+`what do you see?` (also `process screen`, `look at my screen`,
+`what's on my screen`) captures the screen and answers **only from what is
 visible**, quoting on-screen text. Order: OpenCode service vision
 (keyless, multimodal session) → filled vision keys (Gemini/Claude/OpenAI)
 → local OCR (needs `requirements-optional.txt` + Tesseract binary) →
 honest abstention. Screenshots are processed in memory and not kept on
 disk. Only ask it to look when you're comfortable with what's on screen —
 see `SECURITY.md`.
+
+**Screen watch** (on by default with companion mode; toggle in the
+home rail card **On your screen**, or `screen watch on|off|status`):
+a background loop spots significant screen/window changes and keeps a
+fresh one-line summary (local OCR when Tesseract is installed, throttled
+vision when the window changes). Ask `what am i doing?` any time for an
+instant answer from that context; **Look now** in the rail card runs a
+full vision capture on demand.
+
+**Instant open/search (voice-friendly, no LLM wait):** `open YouTube
+search cats`, `play lofi beats on YouTube`, `search best headphones`
+(Google), `open github`, `open https://example.com` — executed
+immediately in your default browser.
 
 ---
 

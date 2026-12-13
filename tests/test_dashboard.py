@@ -160,6 +160,33 @@ class DashboardHTTPTests(unittest.TestCase):
                 self.assertEqual(cfg.custom_endpoint()["base_url"],
                                  "https://other.example.com/v2")
 
+    def test_screen_endpoints(self):
+        import zeno.config as cfg
+
+        fake_status = {"watching": True, "ocr_available": True,
+                       "last_text": "Editing a document", "last_at": 1.0,
+                       "last_title": "notes.txt", "via": "ocr-watch", "error": ""}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with patch.object(cfg, "CONFIG_DIR", Path(td)):
+                with patch("zeno.screen.watch_status", return_value=fake_status):
+                    status, _, body = self.request("/api/screen/status")
+                    self.assertEqual(status, 200)
+                    self.assertTrue(json.loads(body)["watching"])
+                with patch("zeno.screen.start_watch", return_value=fake_status) as start:
+                    status, _, body = self.request("/api/screen/watch", {"enabled": True})
+                    self.assertEqual(status, 200)
+                    self.assertTrue(json.loads(body)["watching"])
+                    start.assert_called_once()
+                status, _, _ = self.request("/api/screen/watch", {"enabled": "yes"})
+                self.assertEqual(status, 400)
+                with patch("zeno.screen.describe_screen",
+                           return_value={"text": "A video page.", "via": "service-session"}):
+                    status, _, body = self.request("/api/screen/look", {})
+                    self.assertEqual(status, 200)
+                    data = json.loads(body)
+                    self.assertTrue(data["ok"])
+                    self.assertIn("video page", data["text"])
+
     def test_mutation_without_token_is_rejected(self):
         status, _, body = self.request("/api/chat", {"text": "briefing"}, token=False)
         self.assertEqual(status, 401)

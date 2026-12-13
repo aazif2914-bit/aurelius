@@ -22,7 +22,8 @@ from .memory import Memory
 from .persona import SYSTEM_PROMPT
 from .providers.base import ProviderError
 from .providers.router import call_brain
-from .screen import describe_screen
+from .screen import (active_window_title, describe_screen, recent_screen_text,
+                     start_watch, stop_watch, watch_status)
 from .scheduler import run_watcher
 
 HELP = """Commands:
@@ -237,8 +238,29 @@ class Brain:
             if not rows:
                 return "Nothing sourced on that yet, Boss. Teach me with `remember:` or `learn`."
             return "\n".join(f"• {r['text']} (source: {r['source']})" for r in rows)
-        if low in ("what do you see", "what do you see?", "screen", "see screen"):
+        if low.startswith("screen watch") or low in ("stop watching my screen", "stop screen watch"):
+            if "off" in low or low.startswith("stop"):
+                stop_watch()
+                return "Screen watch off, Boss."
+            if "on" in low.split():
+                start_watch()
+                return "Screen watch on, Boss — I'll keep an eye on your screen and remember what you're doing."
+            st = watch_status()
+            return (f"Screen watch is {'on' if st['watching'] else 'off'}, Boss. "
+                    f"Local OCR: {'ready' if st['ocr_available'] else 'not installed'}. "
+                    f"Last seen: {st['last_text'] or 'nothing yet'}")
+        if low in ("what do you see", "what do you see?", "screen", "see screen",
+                   "process screen", "scan my screen", "describe my screen",
+                   "look at my screen", "what's on my screen", "what is on my screen",
+                   "analyze my screen", "analyse my screen", "screen awareness"):
             scr = describe_screen()
+            return scr["text"]
+        if low in ("what am i doing", "what am i doing?", "what'm i doing"):
+            recent = recent_screen_text()
+            if recent:
+                title = active_window_title()
+                return f"On screen now, Boss{(' — ' + title) if title else ''}: {recent}"
+            scr = describe_screen("What is the user doing on this screen right now? Answer in one or two sentences.")
             return scr["text"]
         if low.startswith("learn channel"):
             url = t[13:].strip()
@@ -432,6 +454,36 @@ class Brain:
                     f"Approval #{aid} required before posting — "
                     f"`approvals`, then `approve {aid}`.")
         # ── Phase A: workstation ───────────────────────────────────────────
+        # Fast deterministic open/search commands (no LLM round-trip):
+        # "open youtube search cats", "play cats on youtube", "google cats".
+        _open_m = re.match(r"^(?:please\s+)?(?:open|launch)\s+(youtube|google|amazon|github)(?:\s+and\s+search|\s+search|\s+find|\s+look\s+up|\s+play)?(?:\s+for)?\s*(.*)$", low)
+        _on_m = re.match(r"^(?:play|search|find|look\s+up)\s+(.+?)\s+on\s+(youtube|google|amazon|github)\s*$", low)
+        _yt_m = re.match(r"^youtube\s+(?:search\s+)?(.+)$", low)
+        _g_m = re.match(r"^(?:google|search)\s+(?:for\s+)?(.+)$", low)
+        _url_m = re.match(r"^(?:open|visit|go\s+to)\s+(https?://\S+|www\.\S+)$", low)
+        _site_hit = _on_m or _open_m or _yt_m or _g_m
+        if _url_m and not _site_hit:
+            from .workstation import open_url
+            r = open_url(_url_m.group(1))
+            return f"Opening {r['url']}, Boss." if r["ok"] else f"Could not open that, Boss: {r['detail']}"
+        if _site_hit:
+            from .workstation import open_search
+            if _on_m:
+                site, query = _on_m.group(2), _on_m.group(1)
+            elif _open_m:
+                site, query = _open_m.group(1), _open_m.group(2)
+            elif _yt_m:
+                site, query = "youtube", _yt_m.group(1)
+            else:
+                site, query = "google", _g_m.group(1)
+            query = query.strip(" .!?")
+            r = open_search(site, query)
+            if not r["ok"]:
+                return f"Could not open that, Boss: {r['detail']}"
+            label = {"youtube": "YouTube", "google": "Google",
+                     "amazon": "Amazon", "github": "GitHub"}.get(site, site.capitalize())
+            return (f"Opening {label} search for {query!r}, Boss." if query
+                    else f"Opening {label}, Boss.")
         if low.startswith("open app "):
             from .workstation import open_app
             r = open_app(t[9:].strip())

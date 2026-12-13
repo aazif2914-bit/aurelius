@@ -10,6 +10,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import os
+import shutil
+import threading
 import time
 
 from .config import load_settings, resolve_key
@@ -45,7 +48,73 @@ def ocr_text(png: bytes) -> str:
     except Exception:
         return ""
     try:
+        _ensure_tesseract_cmd(pytesseract)
         return pytesseract.image_to_string(Image.open(io.BytesIO(png))).strip()
+    except Exception:
+        return ""
+
+
+_OCR_OK: bool | None = None
+
+
+def _ensure_tesseract_cmd(pytesseract_module=None) -> bool:
+    """Point pytesseract at the tesseract binary (PATH or Program Files)."""
+    if pytesseract_module is None:
+        try:
+            import pytesseract as pytesseract_module  # type: ignore
+        except Exception:
+            return False
+    try:
+        if getattr(pytesseract_module.pytesseract, "_zeno_cmd_checked", False):
+            return bool(shutil.which("tesseract") or
+                        pytesseract_module.pytesseract.tesseract_cmd)
+        pytesseract_module.pytesseract._zeno_cmd_checked = True
+        if shutil.which("tesseract"):
+            return True
+        for env in ("ProgramFiles", "ProgramFiles(x86)"):
+            root = os.environ.get(env)
+            if root:
+                cand = os.path.join(root, "Tesseract-OCR", "tesseract.exe")
+                if os.path.exists(cand):
+                    pytesseract_module.pytesseract.tesseract_cmd = cand
+                    return True
+    except Exception:
+        return False
+    return False
+
+
+def ocr_available() -> bool:
+    """True when pytesseract + the tesseract binary are usable locally."""
+    global _OCR_OK
+    if _OCR_OK is not None:
+        return _OCR_OK
+    try:
+        import pytesseract  # noqa: F401
+
+        _OCR_OK = bool(_ensure_tesseract_cmd(pytesseract)
+                       and pytesseract.get_tesseract_version())
+    except Exception:
+        _OCR_OK = False
+    return _OCR_OK
+
+
+def active_window_title() -> str:
+    """Foreground window title on Windows ('' elsewhere/on failure)."""
+    if os.name != "nt":
+        return ""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value.strip()
     except Exception:
         return ""
 
@@ -56,7 +125,7 @@ def describe_screen(question: str = "Describe anything important or actionable v
     png = grab_png()
     ocr = ocr_text(png)
     _last_capture.update(hash=screen_hash(png), at=time.time(), ocr=ocr)
-    b64 = base64.b64encode(png).decode()
+    b64 = base64.b64encode(_vision_png(png)).decode()
     prompt = (
         f"{question} Answer ONLY from what is visibly on screen. "
         "If text is illegible or absent, say so. Quote visible text where relevant."
@@ -96,3 +165,129 @@ def describe_screen(question: str = "Describe anything important or actionable v
                     "and no vision model is available. Fill a Gemini key in the "
                     "Keys Hub (free via AI Studio) or keep the desktop app open.",
             "via": "abstain", "ocr": "", "sources": []}
+
+
+def _vision_png(png: bytes, max_width: int = 1280) -> bytes:
+    """Downscale a screenshot for vision calls (faster upload + inference)."""
+    try:
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(png))
+        if img.width <= max_width:
+            return png
+        img = img.resize((max_width, max(1, int(img.height * max_width / img.width))))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return png
+
+
+# ── Screen watch: Brahma-style "process screen" awareness, original code ────
+# Background loop: watches for significant frame/window changes and keeps a
+# short, fresh textual summary ("what is on screen now") that voice/chat can
+# answer from instantly. OCR locally when Tesseract is installed; otherwise
+# a throttled vision describe when the active window changes. Screenshots
+# are processed in memory only — nothing is written to disk.
+
+_watch: dict = {"thread": None, "stop": None, "last_text": "", "last_at": 0.0,
+                "last_title": "", "via": "", "error": ""}
+_WATCH_INTERVAL_S = 8.0
+_WATCH_MIN_GAP_S = 30.0
+_WATCH_DIFF_THRESHOLD = 0.015
+
+
+def _grab_small():
+    from PIL import ImageGrab
+
+    return ImageGrab.grab().convert("L").resize((160, 90))
+
+
+def _frame_diff(a, b) -> float:
+    from PIL import ImageChops
+
+    hist = ImageChops.difference(a, b).histogram()
+    total = sum(i * v for i, v in enumerate(hist))
+    return total / float(160 * 90 * 255)
+
+
+def _watch_loop() -> None:
+    stop = _watch["stop"]
+    prev = None
+    last_describe = 0.0
+    last_title = ""
+    while not stop.wait(_WATCH_INTERVAL_S):
+        try:
+            small = _grab_small()
+            title = active_window_title()
+            if prev is None:
+                prev = small
+                last_title = title
+                continue
+            diff = _frame_diff(prev, small)
+            prev = small
+            changed = diff > _WATCH_DIFF_THRESHOLD or title != last_title
+            if not changed:
+                continue
+            now = time.time()
+            if now - last_describe < _WATCH_MIN_GAP_S:
+                continue
+            text, via = "", ""
+            if ocr_available():
+                text = ocr_text(grab_png())
+                via = "ocr-watch" if text else ""
+            if not text and title != last_title:
+                scr = describe_screen(
+                    "Describe briefly what the user is doing on this screen "
+                    "in one or two sentences.")
+                text = scr.get("text") or ""
+                via = str(scr.get("via") or "vision")
+            if text:
+                _watch.update(last_text=" ".join(text.split())[:400],
+                              last_at=now, last_title=title, via=via, error="")
+                if via == "ocr-watch":
+                    _last_capture.update(ocr=text[:2000])
+            last_describe = now
+            last_title = title
+        except Exception as e:  # noqa: BLE001 - watch must never crash the app
+            _watch["error"] = str(e)[:200]
+
+
+def start_watch() -> dict:
+    thread = _watch.get("thread")
+    if thread is not None and thread.is_alive():
+        return watch_status()
+    stop = threading.Event()
+    _watch["stop"] = stop
+    thread = threading.Thread(target=_watch_loop, daemon=True, name="zeno-screen-watch")
+    _watch["thread"] = thread
+    thread.start()
+    return watch_status()
+
+
+def stop_watch() -> dict:
+    stop = _watch.get("stop")
+    if stop is not None:
+        stop.set()
+    thread = _watch.get("thread")
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=2.0)
+    return watch_status()
+
+
+def watch_status() -> dict:
+    thread = _watch.get("thread")
+    return {"watching": bool(thread is not None and thread.is_alive()),
+            "ocr_available": ocr_available(),
+            "last_text": _watch.get("last_text") or "",
+            "last_at": _watch.get("last_at") or 0.0,
+            "last_title": _watch.get("last_title") or active_window_title(),
+            "via": _watch.get("via") or "",
+            "error": _watch.get("error") or ""}
+
+
+def recent_screen_text(max_age_s: float = 180.0) -> str:
+    at = float(_watch.get("last_at") or 0.0)
+    if at and (time.time() - at) <= max_age_s:
+        return str(_watch.get("last_text") or "")
+    return ""

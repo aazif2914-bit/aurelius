@@ -18,11 +18,25 @@ __all__ = [
 
 
 def start(brain) -> dict:
-    """Start background ears (idempotent). Returns an honest status dict."""
-    return start_companion(brain)
+    """Start background ears + screen watch (idempotent, never raises)."""
+    result = start_companion(brain)
+    try:
+        if companion_settings().get("screen_watch", True):
+            from .screen import start_watch
+
+            start_watch()
+    except Exception:
+        pass
+    return result
 
 
 def stop() -> dict:
+    try:
+        from .screen import stop_watch
+
+        stop_watch()
+    except Exception:
+        pass
     return stop_companion()
 
 

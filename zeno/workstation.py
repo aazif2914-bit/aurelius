@@ -48,6 +48,45 @@ def open_app(name: str) -> dict:
         return {"ok": False, "detail": f"could not launch {target!r}: {e}"}
 
 
+SEARCH_SITES = {
+    "youtube": ("https://www.youtube.com/results?search_query={q}", "https://www.youtube.com"),
+    "google": ("https://www.google.com/search?q={q}", "https://www.google.com"),
+    "amazon": ("https://www.amazon.com/s?k={q}", "https://www.amazon.com"),
+    "github": ("https://github.com/search?q={q}&type=repositories", "https://github.com"),
+}
+
+
+def open_url(url: str) -> dict:
+    """Open a URL in the default browser. Returns {ok, detail, url}."""
+    import webbrowser
+
+    target = (url or "").strip()
+    if not target:
+        return {"ok": False, "detail": "no URL given", "url": ""}
+    try:
+        ok = bool(webbrowser.open(target))
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"could not open browser: {e}", "url": target}
+    return {"ok": bool(ok), "detail": f"opened {target}" if ok else "browser did not open",
+            "url": target}
+
+
+def open_search(site: str, query: str = "") -> dict:
+    """Open a search-results page (or the site home page) in the default browser."""
+    from urllib.parse import quote_plus
+
+    key = (site or "").strip().lower()
+    if key not in SEARCH_SITES:
+        return {"ok": False, "detail": f"unknown site {site!r}", "url": ""}
+    template, home = SEARCH_SITES[key]
+    q = (query or "").strip()
+    url = template.format(q=quote_plus(q)) if q else home
+    result = open_url(url)
+    result["site"] = key
+    result["query"] = q
+    return result
+
+
 def list_processes(limit: int = 25) -> list[dict]:
     """Running processes (Windows tasklist / POSIX ps), best-effort parse."""
     try:

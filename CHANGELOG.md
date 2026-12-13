@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- **Instant open/search voice commands + screen awareness**: “open YouTube
+  search cats”, “play lofi on YouTube”, “search …”, “google …” and
+  “open <url>” now execute immediately in the default browser (no LLM
+  round-trip, no reply-only dead ends). Screen awareness follows the
+  reference “process screen” idea in original code: background screen watch
+  (frame-change detection, local OCR when Tesseract is installed, throttled
+  vision on window change) keeps a fresh “what am I doing” context, an
+  **On your screen** rail card with Look now / watch toggle, and voice
+  commands `what do you see`, `process screen`, `what am i doing`,
+  `screen watch on|off|status`. Vision captures are downscaled for speed.
 - **Custom endpoint form**: the Custom provider row in Connections now has a
   base-URL box (placeholder `https://api.example.com/v1`) and a model-name
   box. Saving stores them in the private keys file (URL validated, trailing

@@ -182,4 +182,7 @@ body[data-state=attention] .composer{border-color:#8a6f3f}
 .provider-extra{margin-top:8px}
 .provider-extra input{min-width:0}
 @media(max-width:760px){.provider-extra{flex-direction:column}}
+.screen-now{font-size:12px;line-height:1.6;color:#9db4c4;overflow-wrap:anywhere}
+.screen-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#screen-watch-toggle[aria-pressed="true"]{border-color:#d9ad76;background:#302619;color:#f2cf9f}
 

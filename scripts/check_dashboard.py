@@ -158,6 +158,12 @@ def main():
                 else:
                     cfg_path.write_text(cfg_before, encoding="utf-8")
                 results["interactions"].append("Microphone toggle (only mic + send in chatbox) starts companion ears; heard Hey Zeno turn runs real Brain directive and appears in Operations log; toggling off stops listening")
+                page.set_viewport_size({"width":1440,"height":1000})
+                page.route("**/api/screen/look",lambda route:route.fulfill(content_type="application/json",body=json.dumps({"ok":True,"text":"You are watching a video page on screen.","via":"service-session"})))
+                page.locator("#screen-look").click()
+                page.locator(".message.assistant").filter(has_text="video page on screen").wait_for(timeout=15000)
+                page.unroute("**/api/screen/look")
+                results["interactions"].append("On your screen rail card: Look now captures the screen through vision and answers in the Operations log")
                 page.goto(base+"/?army-check#army")
                 page.locator("#army-departments .dept-card").first.wait_for()
                 assert page.locator("#army-departments .dept-card").count()==7

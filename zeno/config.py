@@ -74,7 +74,7 @@ def load_settings() -> dict:
     # Companion mode: background ears on by default, spoken replies on by
     # default. followup_seconds is the hands-free window after the wake word.
     merged.setdefault("companion", {
-        "always_listening": True, "voice_replies": True,
+        "always_listening": True, "voice_replies": True, "screen_watch": True,
         "followup_seconds": 12, "asr_model": "base.en",
     })
     merged.setdefault("planner", "keyword")
@@ -121,6 +121,7 @@ def companion_settings() -> dict:
     return {
         "always_listening": bool(raw.get("always_listening", True)),
         "voice_replies": bool(raw.get("voice_replies", True)),
+        "screen_watch": bool(raw.get("screen_watch", True)),
         "followup_seconds": max(4, min(60, int(raw.get("followup_seconds", 12) or 12))),
         "asr_model": str(raw.get("asr_model") or "base.en"),
     }
@@ -130,7 +131,7 @@ def set_companion(**changes) -> dict:
     """Persist companion toggles (booleans, follow-up seconds, ASR model)."""
     cfg = _read_json(CONFIG_DIR / "config.json")
     block = dict(cfg.get("companion") or {})
-    for key in ("always_listening", "voice_replies"):
+    for key in ("always_listening", "voice_replies", "screen_watch"):
         if key in changes and changes[key] is not None:
             block[key] = bool(changes[key])
     if changes.get("followup_seconds") is not None:

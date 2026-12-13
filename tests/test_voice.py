@@ -124,6 +124,39 @@ class TestBrainVoiceCommands(unittest.TestCase):
         self.assertIn("SOURCES", cb.call_args[0][0])
         self.assertIn("don't have a source", out)
 
+    def test_open_youtube_search_runs_instantly(self):
+        with mock.patch("webbrowser.open", return_value=True) as op:
+            out = self.brain.handle("open youtube search cats and dogs")
+        op.assert_called_once()
+        url = op.call_args[0][0]
+        self.assertIn("youtube.com/results", url)
+        self.assertIn("cats+and+dogs", url)
+        self.assertIn("Opening YouTube search", out)
+
+    def test_search_on_site_google_and_homepage(self):
+        with mock.patch("webbrowser.open", return_value=True) as op:
+            self.brain.handle("play lofi beats on youtube")
+            self.assertIn("lofi+beats", op.call_args[0][0])
+            self.brain.handle("search best headphones")
+            self.assertIn("google.com/search", op.call_args[0][0])
+            out = self.brain.handle("open youtube")
+        self.assertEqual(op.call_args[0][0], "https://www.youtube.com")
+        self.assertIn("Opening YouTube", out)
+
+    def test_what_am_i_doing_uses_recent_screen(self):
+        with mock.patch("zeno.brain.recent_screen_text",
+                        return_value="You are editing a document."), \
+             mock.patch("zeno.brain.active_window_title",
+                        return_value="notes.txt — Notepad"):
+            out = self.brain.handle("what am i doing")
+        self.assertIn("Notepad", out)
+        self.assertIn("editing a document", out)
+
+    def test_screen_watch_status_command(self):
+        out = self.brain.handle("screen watch status")
+        self.assertIn("Screen watch is", out)
+        self.assertIn("Local OCR:", out)
+
     def test_greetings_and_leading_wake_word(self):
         import zeno.config as cfg
 

@@ -214,6 +214,10 @@ def make_handler(brain):
                           else "vosk" if caps.get("vosk") else "none")
                 return self._json({"backend_listen": engine != "none", "engine": engine,
                                    "capabilities": caps, "hotkey": hotkey_status()})
+            if u.path == "/api/screen/status":
+                from .screen import watch_status
+
+                return self._json(watch_status())
             return self._json({"error": "Not found"}, 404)
 
         def do_POST(self):
@@ -352,12 +356,21 @@ def make_handler(brain):
                     saved = set_companion(
                         always_listening=body.get("always_listening"),
                         voice_replies=body.get("voice_replies"),
+                        screen_watch=body.get("screen_watch"),
                         followup_seconds=body.get("followup_seconds"),
                         asr_model=body.get("asr_model"),
                     )
                 except (TypeError, ValueError) as e:
                     return self._json({"error": str(e)}, 400)
                 brain.voice_on = bool(saved.get("voice_replies", True))
+                if saved.get("screen_watch"):
+                    from .screen import start_watch
+
+                    start_watch()
+                else:
+                    from .screen import stop_watch
+
+                    stop_watch()
                 if saved.get("always_listening"):
                     start(brain)
                 else:
@@ -365,6 +378,23 @@ def make_handler(brain):
 
                     stop_wake_service()
                 return self._json({"ok": True, **status(), "settings": saved})
+            if path == "/api/screen/watch":
+                from .companion import set_companion as _set_comp
+                from .screen import start_watch, stop_watch, watch_status
+
+                enabled = body.get("enabled")
+                if not isinstance(enabled, bool):
+                    return self._json({"error": "Enabled must be true or false."}, 400)
+                _set_comp(screen_watch=enabled)
+                result = start_watch() if enabled else stop_watch()
+                return self._json({"ok": True, **result})
+            if path == "/api/screen/look":
+                from .screen import describe_screen
+
+                scr = describe_screen()
+                return self._json({"ok": scr.get("via") != "abstain",
+                                   "text": scr.get("text") or "",
+                                   "via": scr.get("via") or ""})
             if path == "/api/models/set":
                 from .config import set_default_model
 

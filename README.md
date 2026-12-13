@@ -36,8 +36,12 @@ company mode, autostart, troubleshooting).
   base URL (`https://api.example.com/v1`) and model name, then **Save
   endpoint** and **Test saved keys** to connect (`keys status`,
   dashboard, or `config/keys.json`).
-- **Screen awareness** — sees your screen on request (vision via your models,
-  OCR fallback locally) and only reports what is actually visible.
+- **Screen awareness** — background screen watch keeps a fresh “what am I
+  doing” context (local OCR / vision on window change); ask `what do you
+  see?` or hit **Look now** for a full vision read of your screen (vision
+  via your models, OCR fallback locally) that only reports what is
+  actually visible. Voice commands like “open YouTube search cats” execute
+  instantly in your browser.
 - **Grounded answers** — factual replies cite memory/screen/tool sources or
   abstain ("I don't have a source for that, Boss"). Numbers are checked
   against sources before speaking.
