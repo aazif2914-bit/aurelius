@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
 from zeno.agents import AGENTS, AGENT_BY_ID, DEPARTMENTS, DEPARTMENT_BY_ID, agents_by_department
@@ -67,7 +67,8 @@ class OrchestratorTests(unittest.TestCase):
         self.assertTrue(self.memory.recall("Objective", limit=5))
 
     def test_publish_step_is_queued_not_executed(self):
-        report = run_objective(self.brain, "publish a promo post to Instagram for Widget")
+        with patch("zeno.orchestrator.autonomy_allows", return_value=False):
+            report = run_objective(self.brain, "publish a promo post to Instagram for Widget")
         pending = self.memory.pending_approvals()
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]["kind"], "post_social")
@@ -113,9 +114,18 @@ class BrainRoutingTests(unittest.TestCase):
         self.assertIn("Trader", out)
 
     def test_objective_command_runs_orchestrator(self):
+        import time
         out = self.brain.handle("objective check the store status today")
-        self.assertIn("Objective:", out)
-        self.assertIn("Operator", out)
+        self.assertIn("queued", out)
+        for _ in range(100):
+            obj = self.brain.memory.get_objective(1)
+            if obj and obj["status"] == "done":
+                break
+            time.sleep(0.1)
+        self.assertEqual(obj["status"], "done")
+        self.assertIn("Operator", obj["report"])
+        status = self.brain.handle("objective status 1")
+        self.assertIn("done", status)
 
 
 class DashboardAgentsTests(unittest.TestCase):

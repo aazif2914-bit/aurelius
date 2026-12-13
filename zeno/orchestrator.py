@@ -1,30 +1,44 @@
-"""Master orchestrator: one objective -> planned agent tasks -> reviewed run.
+"""Master orchestrator: one objective -> assigned agent tasks -> reviewed run.
 
-The planner is deterministic (keyword routing over the objective text) so it
-works offline and is fully testable; execution reuses the Brain's existing
-commands, so every side effect keeps the Brain's normal approval tiers.
-Publish/send/deploy steps are queued through Memory.request_action and never
-auto-run. Trader work is the paper simulator only. After execution the
-Critic verifies numbers against sources, the Evolver stores improvement
-proposals as sourced facts, and the Guardian records the approval state.
+Objectives run as background jobs (max two at a time) with per-task status
+persisted in SQLite, so the Agent Army view can show live progress and the
+run survives a UI refresh. Planning is deterministic keyword routing by
+default, with an optional validated LLM planner (`planner: "llm"`).
+
+Execution reuses the Brain's existing commands and approval executor.
+Publish/send/build/deploy steps follow the autonomy policy in
+config/config.json (`autonomy`): "auto" executes through the normal
+approved path immediately, "approval" waits in the queue. Trader work is
+live-data backed; real-money orders go through broker.py when configured
+and fall back to the paper simulator otherwise. After execution the Critic
+verifies numbers (and optionally reviews semantically), the Evolver stores
+proposals and — when build autonomy allows — queues them as dev tasks.
 """
 from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 
 from .agents import AGENTS, AGENT_BY_ID, DEPARTMENTS, agents_by_department
+from .config import autonomy_allows, load_settings
 from .grounding import verify
 
 MAX_TASKS = 12
+_JOB_SEMAPHORE = threading.BoundedSemaphore(2)
+_APPROVAL_ACTION = {
+    "post_social": "publish", "publish_product": "publish",
+    "send_message": "send", "dev_task": "build", "store_write": "deploy",
+}
+_NO_UPGRADES = "No upgrades proposed: objective completed within policy; keep current agent routing."
 
 
 def _subject(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").replace("|", "-")).strip()[:90] or "the objective"
 
 
-def build_plan(objective: str) -> list[dict]:
+def _keyword_plan(objective: str) -> list[dict]:
     text = (objective or "").strip()
     low = text.lower()
     subject = _subject(text)
@@ -46,12 +60,11 @@ def build_plan(objective: str) -> list[dict]:
     def has(*phrases):
         return any(p in low for p in phrases)
 
-    # Memory always goes first: recall context before anyone acts.
     add("memory", "Recall sourced context", f"memory about {subject}")
 
     if has("research", "competitor", "market", "trend", "scout", "rival", "opportunit"):
         add("researcher", "Scout sourced evidence", f"scout {subject}")
-    if has("trad", "stock", "crypto", "portfolio", "invest"):
+    if has("trad", "stock", "crypto", "portfolio", "invest", "quote", "backtest"):
         add("trader", "Review paper portfolio (simulation only)", "paper portfolio")
 
     software = has("build", "code", "bug", "fix", "deploy", "software", "tool")
@@ -60,7 +73,7 @@ def build_plan(objective: str) -> list[dict]:
     if has("website", "landing page", "web page", "site"):
         add("creator", "Forge draft site page", f"site forge {subject}")
     if software:
-        add("builder", "Dev task via OpenCode (approval-gated)", None, kind="approval",
+        add("builder", "Dev task via OpenCode", None, kind="approval",
             approval_kind="dev_task", payload={"prompt": text[:500], "cwd": "."})
 
     if has("video", "reel", "content", "script", "promo"):
@@ -80,13 +93,12 @@ def build_plan(objective: str) -> list[dict]:
             cmd = "intel"
         add("marketer", "Campaign / growth plan", cmd)
 
-    # Side-effecting steps: queued for approval, never auto-run.
     if has("publish") and has("instagram", "post", "social", "reel"):
-        add("creator", "Publish post (approval required)", None, kind="approval",
+        add("creator", "Publish post", None, kind="approval",
             approval_kind="post_social",
             payload={"caption": text[:300], "image_url": urls[0] if urls else "", "video_url": ""})
     elif has("publish", "push live", "list product", "put online"):
-        add("creator", "Publish listing (approval required)", None, kind="approval",
+        add("creator", "Publish listing", None, kind="approval",
             approval_kind="publish_product",
             payload={"name": subject, "title": subject, "description": text[:500],
                      "regular_price": numbers[0] if numbers else ""})
@@ -95,7 +107,7 @@ def build_plan(objective: str) -> list[dict]:
         payload = {"channel": channel, "text": text[:300]}
         if channel == "email":
             payload.update({"to": "", "subject": subject, "body": text[:500]})
-        add("sales", "Send outreach/message (approval required)", None, kind="approval",
+        add("sales", "Send outreach/message", None, kind="approval",
             approval_kind="send_message", payload=payload)
 
     add("guardian", "Policy check on approvals and limits", "approvals", kind="internal")
@@ -104,7 +116,79 @@ def build_plan(objective: str) -> list[dict]:
     return tasks[:MAX_TASKS]
 
 
-def _run_critic(memory, objective: str, results: list[dict]) -> dict:
+def _llm_plan(brain, objective: str) -> list[dict] | None:
+    """Optional LLM plan, strictly validated against the registry allowlist."""
+    try:
+        from .providers.router import call_brain
+
+        roster = "\n".join(
+            f"- {a.id} ({a.name}): {a.mission} Commands: {', '.join(a.commands) or '(internal)'}"
+            for a in AGENTS)
+        prompt = (
+            "Plan this objective as JSON only: a list of tasks "
+            '{"agent_id": "...", "title": "...", "command": "...", "kind": "auto"|"approval"|"internal", '
+            '"approval_kind": "", "payload": {}}. Use only these agents:\n'
+            f"{roster}\nObjective: {objective}\n"
+            "Commands must start with one of that agent's listed commands. "
+            "Publish/send/dev tasks must use kind=approval with approval_kind one of "
+            "post_social, publish_product, send_message, dev_task. Max 9 tasks.")
+        res = call_brain(prompt, system="You output only valid JSON.")
+        raw = res.get("content") or ""
+        m = re.search(r"\[.*\]", raw, re.S)
+        if not m:
+            return None
+        data = json.loads(m.group(0))
+        if not isinstance(data, list):
+            return None
+        tasks: list[dict] = []
+        for item in data[:9]:
+            if not isinstance(item, dict):
+                return None
+            agent = AGENT_BY_ID.get(str(item.get("agent_id") or ""))
+            if agent is None:
+                return None
+            kind = str(item.get("kind") or "auto")
+            if kind not in ("auto", "approval", "internal"):
+                return None
+            command = str(item.get("command") or "")
+            if kind == "auto" and agent.commands and not command.startswith(agent.commands):
+                return None
+            approval_kind = str(item.get("approval_kind") or "")
+            if kind == "approval" and approval_kind not in _APPROVAL_ACTION:
+                return None
+            tasks.append({
+                "agent_id": agent.id, "title": str(item.get("title") or agent.name)[:80],
+                "command": command or None, "kind": kind,
+                "approval_kind": approval_kind or None,
+                "payload": item.get("payload") if isinstance(item.get("payload"), dict) else {},
+            })
+        if not tasks:
+            return None
+        # Memory first, central staff last — same shape as the keyword plan.
+        tasks = [t for t in tasks if t["agent_id"] != "memory"]
+        tasks.insert(0, {"agent_id": "memory", "title": "Recall sourced context",
+                         "command": f"memory about {_subject(objective)}", "kind": "auto",
+                         "approval_kind": None, "payload": {}})
+        for aid, title in (("guardian", "Policy check on approvals and limits"),
+                           ("critic", "Review outputs and verify numbers"),
+                           ("evolver", "Propose improvements from findings")):
+            if not any(t["agent_id"] == aid for t in tasks):
+                tasks.append({"agent_id": aid, "title": title, "command": None,
+                              "kind": "internal", "approval_kind": None, "payload": {}})
+        return tasks[:MAX_TASKS]
+    except Exception:
+        return None
+
+
+def build_plan(objective: str, brain=None) -> list[dict]:
+    if brain is not None and str(load_settings().get("planner") or "keyword").lower() == "llm":
+        planned = _llm_plan(brain, objective)
+        if planned:
+            return planned
+    return _keyword_plan(objective)
+
+
+def _run_critic(memory, objective: str, results: list[dict], brain=None) -> dict:
     done = sum(1 for r in results if r["status"] == "done")
     failed = sum(1 for r in results if r["status"] == "failed")
     queued = sum(1 for r in results if r["status"] == "queued")
@@ -114,6 +198,21 @@ def _run_critic(memory, objective: str, results: list[dict]) -> dict:
     score = round(10 * done / max(1, done + failed)) if (done + failed) else 10
     if problems:
         score = max(0, score - 2)
+    if brain is not None and load_settings().get("critic_llm"):
+        try:
+            from .providers.router import call_brain
+
+            res = call_brain(
+                f"Score this objective run 0-10 for groundedness and completeness. "
+                f"Reply with only the integer.\nObjective: {objective[:200]}\nOutputs:\n{combined[:1500]}",
+                system="You are a strict reviewer. Reply with only an integer 0-10.")
+            m = re.search(r"\b([0-9]|10)\b", res.get("content") or "")
+            if m:
+                score = int(m.group(1))
+                if problems:
+                    score = max(0, score - 2)
+        except Exception:
+            pass
     memory.audit("critic", "review", f"score {score}/10 · unverified numbers: {len(problems)}")
     return {"score": score, "problems": problems, "done": done, "failed": failed, "queued": queued}
 
@@ -132,7 +231,7 @@ def _run_evolver(memory, objective: str, results: list[dict], critic: dict) -> l
         proposals.append("Require sourced numbers before reporting Trader/Marketer figures "
                          "(critic found unverified numbers).")
     if not proposals:
-        proposals.append("No upgrades proposed: objective completed within policy; keep current agent routing.")
+        proposals.append(_NO_UPGRADES)
     for proposal in proposals:
         memory.remember(proposal, source="evolver", topic="improvement")
         memory.audit("evolver", "proposal", proposal[:200])
@@ -173,47 +272,83 @@ def _format_report(objective, plan, results, critic=None, proposals=None, guardi
         lines += [f"• {p}" for p in proposals]
     if guardian is not None:
         lines.append(f"Guardian: approvals pending {guardian['before']} → {guardian['after']} this run. "
-                     "Publish/send/deploy steps never auto-run; Trader is paper-simulation only.")
+                     "Steps follow your autonomy policy (auto runs when connected; approval waits). "
+                     "Trader uses live data, broker execution only when configured.")
     return "\n".join(lines)
 
 
-def run_objective(brain, objective: str, execute: bool = True) -> str:
+def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None = None,
+                  task_ids: dict | None = None) -> str:
     memory = brain.memory
-    text = (objective or "").strip()
-    if not text:
-        return "Give me an objective, Boss — e.g. `objective research competitors and draft a listing for Widget`."
-    memory.audit("orchestrator", "objective_received", text[:200])
-    plan = build_plan(text)
-    if not execute:
-        return _format_report(text, plan, [], dry=True)
-
     pending_before = len(memory.pending_approvals())
     memory.audit("guardian", "check", f"pending approvals before objective: {pending_before}")
     results: list[dict] = []
+
+    def _task_row(task, status, output="", approval_id=0):
+        if objective_id and task_ids:
+            tid = task_ids.get((task["agent_id"], task["title"]))
+            if tid:
+                memory.update_objective_task(tid, status, output, approval_id)
+
     for task in plan:
         if task["kind"] == "internal":
             continue
         agent = AGENT_BY_ID[task["agent_id"]]
+        _task_row(task, "running")
         if task["kind"] == "approval":
             ok_now, aid = memory.request_action(
                 task["approval_kind"],
                 f"[{agent.name}] {task['title']} — objective: {text[:140]}",
                 json.dumps(task["payload"]))
-            status = "done" if ok_now else "queued"
-            output = "Executed immediately (small-kind policy)." if ok_now else f"Approval #{aid} waiting."
-            memory.audit(agent.id, status, task["title"])
+            if ok_now:
+                status, output = "done", "Executed immediately (small-kind policy)."
+                memory.audit(agent.id, status, task["title"])
+            elif autonomy_allows(_APPROVAL_ACTION.get(task["approval_kind"], "publish")):
+                try:
+                    output = brain.handle(f"approve {aid}")
+                    status = "done"
+                    memory.audit(agent.id, "done", task["title"])
+                except Exception as e:  # noqa: BLE001
+                    status, output = "failed", f"Auto-approve failed: {e}"[:300]
+                    memory.audit(agent.id, "failed", task["title"])
+            else:
+                status, output = "queued", f"Approval #{aid} waiting."
+                memory.audit(agent.id, status, task["title"])
+            _task_row(task, status, output, aid)
             results.append({**task, "status": status, "output": output, "approval_id": aid})
             continue
         try:
             out = brain.handle(task["command"] or "")
             memory.audit(agent.id, "run", task["title"])
+            _task_row(task, "done", (out or "")[:600])
             results.append({**task, "status": "done", "output": (out or "")[:600]})
         except Exception as e:  # noqa: BLE001 - one failed task must not kill the objective
             memory.audit(agent.id, "failed", f"{task['title']}: {str(e)[:160]}")
+            _task_row(task, "failed", f"Failed: {e}"[:300])
             results.append({**task, "status": "failed", "output": f"Failed: {e}"[:300]})
 
-    critic = _run_critic(memory, text, results)
+    critic = _run_critic(memory, text, results, brain=brain)
     proposals = _run_evolver(memory, text, results, critic)
+
+    # Evolver self-improvement: only failure-driven proposals become a dev
+    # task (queued/checklist proposals stay as stored suggestions), executed
+    # through the normal approval path when build autonomy allows.
+    actionable = [p for p in proposals if p != _NO_UPGRADES] if critic["failed"] else []
+    if actionable and autonomy_allows("build"):
+        try:
+            ok_now, aid = memory.request_action(
+                "dev_task", f"[Evolver] {actionable[0][:120]}",
+                json.dumps({"prompt": "Implement this ZENO improvement proposal, run the test suite, "
+                                      f"and summarise the change: {actionable[0]}", "cwd": "."}))
+            if ok_now:
+                proposals.append("Evolver upgrade executed (small-kind policy).")
+            else:
+                out = brain.handle(f"approve {aid}")
+                proposals.append(f"Evolver upgrade executed as dev task #{aid}: {(out or '')[:200]}")
+            memory.audit("evolver", "upgrade_run", f"dev task for: {actionable[0][:120]}")
+        except Exception as e:  # noqa: BLE001
+            proposals.append(f"Evolver upgrade could not run: {e}"[:250])
+
     guardian = {"before": pending_before, "after": len(memory.pending_approvals())}
     memory.audit("guardian", "check", f"pending approvals after objective: {guardian['after']}")
     memory.remember(
@@ -223,13 +358,69 @@ def run_objective(brain, objective: str, execute: bool = True) -> str:
     return _format_report(text, plan, results, critic, proposals, guardian)
 
 
+def run_objective(brain, objective: str, execute: bool = True) -> str:
+    memory = brain.memory
+    text = (objective or "").strip()
+    if not text:
+        return "Give me an objective, Boss — e.g. `objective research competitors and draft a listing for Widget`."
+    memory.audit("orchestrator", "objective_received", text[:200])
+    plan = build_plan(text, brain=brain)
+    if not execute:
+        return _format_report(text, plan, [], dry=True)
+    return _execute_plan(brain, text, plan)
+
+
+def start_objective(brain, objective: str) -> int:
+    """Queue an objective as a background job; returns its objective id."""
+    memory = brain.memory
+    text = (objective or "").strip()
+    oid = memory.create_objective(text)
+    memory.audit("orchestrator", "objective_received", text[:200])
+    plan = build_plan(text, brain=brain)
+    task_ids = {}
+    for t in plan:
+        task_ids[(t["agent_id"], t["title"])] = memory.create_objective_task(
+            oid, t["agent_id"], t["title"], t.get("command") or "", t["kind"],
+            t.get("approval_kind") or "")
+
+    def _job():
+        with _JOB_SEMAPHORE:
+            memory.update_objective(oid, "running")
+            try:
+                report = _execute_plan(brain, text, plan, objective_id=oid, task_ids=task_ids)
+                memory.update_objective(oid, "done", report)
+            except Exception as e:  # noqa: BLE001
+                memory.update_objective(oid, "failed", f"Objective failed: {e}"[:500])
+                memory.audit("orchestrator", "objective_failed", str(e)[:200])
+
+    threading.Thread(target=_job, daemon=True, name=f"zeno-objective-{oid}").start()
+    return oid
+
+
+def objective_status_text(memory, objective_id: int | None = None) -> str:
+    obj = memory.get_objective(objective_id) if objective_id else None
+    if obj is None:
+        rows = memory.list_objectives(limit=5)
+        if not rows:
+            return "No objectives yet, Boss. Start one with `objective <goal>`."
+        obj = rows[0]
+    lines = [f"Objective #{obj['id']} [{obj['status']}]: {obj['objective']}"]
+    for t in obj.get("tasks") or memory.list_objective_tasks(obj["id"]):
+        agent = AGENT_BY_ID.get(t["agent_id"])
+        name = agent.name if agent else t["agent_id"]
+        lines.append(f"• [{t['agent_id']}] {name}: {t['title']} — {t['status']}")
+    if obj.get("report"):
+        lines.append("\n" + obj["report"][-1200:])
+    return "\n".join(lines)
+
+
 def agent_status(memory) -> dict:
-    """Real per-agent status derived from the audit log (no invented activity)."""
+    """Real per-agent status from audit rows + persisted objective jobs."""
     rows = memory.recent_audit(limit=500)
     stats: dict[str, dict] = {}
     for agent in AGENTS:
         mine = [r for r in rows if r.get("actor") == agent.id]
-        runs = sum(1 for r in mine if r.get("action") in ("run", "done"))
+        runs = sum(1 for r in mine if r.get("action") in ("run", "done") or str(r.get("action", "")).startswith("cmd:"))
         queued = sum(1 for r in mine if r.get("action") == "queued")
         failed = sum(1 for r in mine if r.get("action") == "failed")
         if mine and mine[0].get("action") == "queued":
@@ -250,9 +441,16 @@ def agent_status(memory) -> dict:
         "id": d.id, "number": d.number, "name": d.name, "tagline": d.tagline,
         "agents": [stats[a.id] for a in agents_by_department(d.id)],
     } for d in DEPARTMENTS]
-    recent = [{"objective": r.get("detail") or "", "at": r.get("created_at")}
-              for r in rows if r.get("actor") == "orchestrator" and r.get("action") == "objective_received"][:5]
-    return {"departments": departments, "recent_objectives": recent,
+    objectives = [{
+        "id": o["id"], "objective": o["objective"], "status": o["status"],
+        "at": o["created_at"], "tasks": o.get("tasks") or [],
+    } for o in memory.list_objectives(limit=5)]
+    if not objectives:
+        objectives = [{"id": None, "objective": r.get("detail") or "", "status": "done",
+                       "at": r.get("created_at"), "tasks": []}
+                      for r in rows if r.get("actor") == "orchestrator"
+                      and r.get("action") == "objective_received"][:5]
+    return {"departments": departments, "recent_objectives": objectives,
             "pending_approvals": len(memory.pending_approvals())}
 
 

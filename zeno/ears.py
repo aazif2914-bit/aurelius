@@ -214,6 +214,56 @@ def KbHotkeyStr(parts) -> str:  # pynput format helper (e.g. '<ctrl>+<space>')
     return "+".join(names)
 
 
+_wake_service: dict = {"thread": None, "stop": None, "brain": None}
+
+
+def start_wake_service(brain) -> dict:
+    """Background wake-word listening on the system microphone.
+
+    Loops short listen windows; when the wake word is heard, the rest of the
+    phrase is handed to the Brain (same path as a typed directive). Works
+    wherever listen_once works (Windows SAPI first) — no browser needed.
+    """
+    import threading
+
+    if _wake_service["thread"] is not None and _wake_service["thread"].is_alive():
+        return {"ok": True, "detail": "wake-word service already listening"}
+    stop = threading.Event()
+    _wake_service["stop"] = stop
+    _wake_service["brain"] = brain
+
+    def _loop():
+        while not stop.is_set():
+            res = listen_once(timeout_s=5)
+            if stop.is_set():
+                break
+            text = res.get("text") or ""
+            if text and contains_wake_word(text):
+                try:
+                    brain.handle(text)
+                except Exception:
+                    pass
+
+    thread = threading.Thread(target=_loop, daemon=True, name="zeno-wake-service")
+    _wake_service["thread"] = thread
+    thread.start()
+    return {"ok": True, "detail": "wake-word service listening on the system microphone"}
+
+
+def stop_wake_service() -> dict:
+    stop = _wake_service.get("stop")
+    if stop is not None:
+        stop.set()
+    thread = _wake_service.get("thread")
+    return {"ok": True, "detail": "wake-word service stopping"
+            if thread is not None and thread.is_alive() else "wake-word service was not running"}
+
+
+def wake_service_status() -> dict:
+    thread = _wake_service.get("thread")
+    return {"active": bool(thread is not None and thread.is_alive())}
+
+
 def scribe_meeting(memory, wav_path: str) -> dict:
     """Transcribe a meeting recording into memory + a saved transcript."""
     res = transcribe_file(wav_path)

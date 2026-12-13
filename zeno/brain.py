@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 
+from .agents import agent_for_command
 from .brief import build_briefing
 from .config import load_settings
 from .ecommerce import competitor_price, make_listing, profit, scout, store_status
@@ -43,9 +44,18 @@ HELP = """Commands:
   run watchers             run due watchers now
   approvals                pending important actions
   approve <id> / deny <id> decide
-  objective <goal>         Agent Army: plan -> assign to 12 agents -> execute -> review
+  objective <goal>         Agent Army background job: plan -> assign -> execute -> review
+  objective now <goal>     run an objective synchronously and print the full report
+  objective status [id]    progress/result of a background objective
+  objectives               recent objectives with status
   plan <goal>              dry-run plan for an objective (nothing executes)
   agents                   list the 12 agents and their real run status
+  autonomy [action mode]   full-autonomy policy (auto/approval) per action
+  quote/history/backtest   live market data + simulation backtest
+  trade buy|sell <sym> <qty>  broker order if configured, else paper fallback
+  leads / lead add / lead stage   CRM pipeline
+  ad insights              real Meta Ads insights when connected
+  deploy staging           push HEAD to the staging branch (policy-gated)
   briefing                 company morning briefing
   profit <cost> <price> [fees] [shipping]
   store status             WooCommerce pulse
@@ -70,6 +80,19 @@ class Brain:
         self.memory = memory or Memory()
         self.voice_on = False
         self.voice_profile: str | None = None
+
+    def _exec_if_auto(self, action: str, approval_id: int) -> str | None:
+        """Autonomy policy: execute a queued approval now and return its
+        result text, or None when the action must wait for the Boss."""
+        try:
+            from .config import autonomy_allows
+            if not autonomy_allows(action):
+                return None
+        except Exception:
+            return None
+        if self.memory.decide(approval_id, approve=True):
+            return self._execute_approved(approval_id)
+        return None
 
     # -- grounded chat ------------------------------------------------------
     def chat(self, user_text: str, use_screen: bool = False) -> str:
@@ -114,10 +137,10 @@ class Brain:
         t = (text or "").strip()
         low = t.lower()
         m = self.memory
-        try:  # command-frequency tracking for self-evolution suggestions
+        try:  # command-frequency tracking + agent attribution for the Army view
             first = low.split()[0] if low.split() else ""
             if first:
-                m.audit("boss", f"cmd:{first}", t[:120])
+                m.audit(agent_for_command(t) or "boss", f"cmd:{first}", t[:120])
         except Exception:
             pass
 
@@ -128,14 +151,49 @@ class Brain:
         if low in ("agents", "agent army", "army", "departments"):
             from .orchestrator import agents_status_text
             return agents_status_text(m)
-        if low.startswith("objective ") or low.startswith("plan "):
-            parts = t.split(None, 1)
-            goal = parts[1].strip() if len(parts) > 1 else ""
+        if low.startswith("objective status"):
+            bits = low.split()
+            oid = int(bits[2]) if len(bits) > 2 and bits[2].isdigit() else None
+            from .orchestrator import objective_status_text
+            return objective_status_text(m, oid)
+        if low == "objectives":
+            rows = m.list_objectives(limit=10)
+            if not rows:
+                return "No objectives yet, Boss. Start one with `objective <goal>`."
+            return "\n".join(f"#{o['id']} [{o['status']}] {o['objective'][:100]}" for o in rows)
+        if low.startswith("objective now ") or low.startswith("objective ") or low.startswith("plan "):
+            sync = low.startswith("objective now ")
+            parts = t.split(None, 2 if sync else 1)
+            goal = parts[(2 if sync else 1)].strip() if len(parts) > (2 if sync else 1) else ""
             if not goal:
                 return ("Give me a goal, Boss — e.g. `objective research competitors "
                         "and draft a listing for Widget`.")
-            from .orchestrator import run_objective
-            return run_objective(self, goal, execute=low.startswith("objective"))
+            from .orchestrator import run_objective, start_objective
+            if low.startswith("plan "):
+                return run_objective(self, goal, execute=False)
+            if sync:
+                return run_objective(self, goal, execute=True)
+            oid = start_objective(self, goal)
+            return (f"Objective #{oid} queued, Boss — the army is on it. "
+                    f"Track it with `objective status {oid}` or the Agent Army view.")
+        if low == "autonomy" or low.startswith("autonomy "):
+            from .config import AUTONOMY_ACTIONS, get_autonomy, set_autonomy
+            bits = low.split()
+            if len(bits) == 1:
+                pol = get_autonomy()
+                return "Autonomy policy, Boss:\n" + "\n".join(
+                    f"• {a}: {pol[a]}" for a in AUTONOMY_ACTIONS) \
+                    + "\nSet with: autonomy <publish|send|build|deploy|trade> <auto|approval>"
+            if len(bits) == 3 and bits[1] == "all" and bits[2] in ("auto", "approval"):
+                for a in AUTONOMY_ACTIONS:
+                    set_autonomy(a, bits[2])
+                return f"Autonomy set to {bits[2]} for every action, Boss."
+            if len(bits) == 3:
+                try:
+                    pol = set_autonomy(bits[1], bits[2])
+                except ValueError as e:
+                    return f"Boss: {e}"
+                return f"Autonomy: {bits[1]} = {pol[bits[1]]}, Boss."
         if low.startswith("remember:") or low.startswith("remember "):
             fact = t.split(":", 1)[1].strip() if ":" in t else t[9:].strip()
             rid = m.remember(fact, source="boss")
@@ -263,6 +321,10 @@ class Brain:
             ok_now, aid = m.request_action(
                 "publish_product", f"draft listing: {title} @ {price}",
                 json.dumps(payload))
+            if not ok_now:
+                auto = self._exec_if_auto("publish", aid)
+                if auto is not None:
+                    return f"Draft forged and pushed under autonomy (publish=auto), Boss: {title}. {auto}"
             return (f"Draft forged, Boss (grounded in {len(facts)} sourced facts): {title}. "
                     + ("Small-action policy: draft only, nothing published." if ok_now else
                        f"Approval #{aid} required to push to store — `approve {aid}`."))
@@ -785,6 +847,102 @@ class Brain:
             lines += [f"• {p['symbol']} qty {p['qty']} avg {p['avg']} last {p['last']} pnl {p['pnl']}"
                       for p in r["positions"]]
             return "\n".join(lines)
+        if low.startswith("quote "):
+            from .market import fetch_quote
+            r = fetch_quote(t[6:].strip())
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            return f"{r['symbol']}, Boss: {r['price']} ({r['source']}, live)."
+        if low.startswith("history "):
+            from .market import fetch_history
+            r = fetch_history(t[8:].strip())
+            if not r.get("ok") or not r.get("closes"):
+                return f"Boss: {r.get('detail') or 'no history'}"
+            return (f"{r['symbol']} history, Boss: last close {r['closes'][-1]} "
+                    f"over {len(r['closes'])} bars ({r['source']}).")
+        if low.startswith("backtest "):
+            from .market import backtest
+            bits = t[len("backtest "):].split()
+            if not bits:
+                return "Usage: backtest <SYMBOL> [fast] [slow]"
+            nums = [int(float(x)) for x in bits[1:] if re.fullmatch(r"[\d.]+", x or "")]
+            r = backtest(bits[0], nums[0] if nums else 9, nums[1] if len(nums) > 1 else 21)
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            return (f"Backtest {r['symbol']}, Boss ({r['source']}, {r['bars']} bars, {r['trades']} trades): "
+                    f"{r['start_equity']} → {r['final_equity']} ({r['return_pct']}%). Simulation only.")
+        if low.startswith("trade buy ") or low.startswith("trade sell "):
+            from .broker import broker_status, place_order
+            from .config import autonomy_allows
+            side = "buy" if low.startswith("trade buy ") else "sell"
+            rest = t[len("trade buy "):].strip() if side == "buy" else t[len("trade sell "):].strip()
+            bits = rest.split()
+            if len(bits) < 2:
+                return "Usage: trade buy|sell <SYMBOL> <qty>"
+            symbol, qty = bits[0].upper(), bits[1]
+            if not broker_status()["configured"]:
+                from .market import fetch_quote
+                from .commerce2 import paper_trade
+                q = fetch_quote(symbol)
+                price = q.get("price") if q.get("ok") else None
+                if price is None:
+                    return (f"Boss: no broker configured and no live quote for {symbol} "
+                            "to paper-trade against. Connect a broker in Connections "
+                            "(broker block) or try quote first.")
+                r = paper_trade(symbol, float(qty), float(price), side)
+                return (f"Paper fallback ({side} {symbol} x{qty} @ {price}, SIMULATION — "
+                        f"no broker connected), Boss. Cash {r.get('cash')}.")
+            if not autonomy_allows("trade"):
+                ok_now, aid = m.request_action(
+                    "trade_order", f"{side} {qty} {symbol} (broker)",
+                    json.dumps({"symbol": symbol, "qty": qty, "side": side}))
+                return f"Approval #{aid} required — `approve {aid}` to place the broker order."
+            r = place_order(symbol, float(qty), side)
+            if not r.get("ok"):
+                return f"Broker order failed, Boss: {r.get('detail')}"
+            return (f"Broker {r['environment']} order placed, Boss: {side} {r.get('qty')} "
+                    f"{r.get('symbol')} — status {r.get('status')} (id {r.get('order_id')}).")
+        if low.startswith("lead add "):
+            from .commerce2 import lead_add
+            bits = [b.strip() for b in t[len("lead add "):].split("|")]
+            r = lead_add(m, bits[0] if bits else "", bits[1] if len(bits) > 1 else "",
+                         bits[2] if len(bits) > 2 else "new")
+            return f"Lead stored, Boss: {r['text']}" if r["ok"] else f"Boss: {r.get('detail') or 'already in CRM'}"
+        if low == "leads":
+            from .commerce2 import lead_list
+            rows = lead_list(m)
+            return ("\n".join(f"• {r['detail']}" for r in rows) if rows
+                    else "CRM is empty, Boss — add one with `lead add <name> | <contact> | <stage>`.")
+        if low.startswith("lead stage "):
+            from .commerce2 import lead_set_stage
+            name, sep, stage = t[len("lead stage "):].partition("|")
+            if not sep:
+                return "Usage: lead stage <name> | <stage>"
+            r = lead_set_stage(m, name.strip(), stage.strip())
+            return f"Lead updated, Boss: {r['text']}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low == "ad insights":
+            from .commerce2 import ad_insights
+            r = ad_insights()
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            lines = [f"Meta Ads insights, Boss: {r['campaigns']} campaign row(s), last 30d."]
+            for row in r["rows"][:10]:
+                lines.append(f"• {row.get('campaign_name', '?')}: spend {row.get('spend')} "
+                             f"clicks {row.get('clicks')} CTR {row.get('ctr')}% CPC {row.get('cpc')}")
+            return "\n".join(lines)
+        if low.startswith("deploy staging"):
+            from .devtools import deploy_staging
+            target = t[len("deploy staging"):].strip() or "."
+            ok_now, aid = m.request_action(
+                "deploy", f"push staging branch from {target}",
+                json.dumps({"path": target, "branch": "staging"}))
+            if not ok_now:
+                auto = self._exec_if_auto("deploy", aid)
+                if auto is not None:
+                    return auto
+                return f"Approval #{aid} required — `approve {aid}` to push the staging branch."
+            r = deploy_staging(target)
+            return f"Staging deploy done, Boss: {r.get('detail')}" if r.get("ok") else f"Boss: {r.get('detail')}"
 
         # ── Phase G: network guard + vault ─────────────────────────────────
         if low == "net scan":
@@ -917,6 +1075,10 @@ class Brain:
             prompt_text = t[len("dev task "):].strip()
             ok_now, aid = m.request_action("dev_task", f"delegate to OpenCode: {prompt_text[:100]}",
                                            json.dumps({"prompt": prompt_text, "cwd": "."}))
+            if not ok_now:
+                auto = self._exec_if_auto("build", aid)
+                if auto is not None:
+                    return auto
             return ("Done." if ok_now else
                     f"Approval #{aid} required — `approve {aid}` to run it in OpenCode.")
         if low.startswith("game check "):
@@ -1069,6 +1231,16 @@ class Brain:
             else:
                 return "Usage: purge source <name> | purge topic <name>"
             return f"Purged {n} fact(s), Boss. Gone for good."
+        if low.startswith("wake service"):
+            from .ears import start_wake_service, stop_wake_service, wake_service_status
+            rest = low[len("wake service"):].strip()
+            if rest == "off":
+                return stop_wake_service()["detail"] + ", Boss."
+            if rest == "status":
+                st = wake_service_status()
+                return ("Wake-word service listening on the system microphone, Boss."
+                        if st["active"] else "Wake-word service is off, Boss. `wake service on` to start it.")
+            return start_wake_service(self)["detail"] + ", Boss."
         if low.startswith("hotkey"):
             from .ears import start_hotkey
             combo = t[len("hotkey"):].strip() or "ctrl+space"
@@ -1087,6 +1259,10 @@ class Brain:
             ok_now, aid = m.request_action("post_social",
                                            f"post reel: {payload['caption'][:80]}",
                                            json.dumps(payload))
+            if not ok_now:
+                auto = self._exec_if_auto("publish", aid)
+                if auto is not None:
+                    return auto
             return ("Queued." if ok_now else
                     f"Approval #{aid} required — `approve {aid}` to post the reel.")
         if low == "autostart status":
@@ -1266,4 +1442,15 @@ class Brain:
                 return f"Draft pushed to store, Boss: product #{created.get('id')} ({created.get('status')})."
             except Exception as e:  # noqa: BLE001
                 return f"Approved, but the store push failed: {str(e)[:300]}"
+        if kind == "trade_order":
+            from .broker import place_order
+            r = place_order(data.get("symbol", ""), float(data.get("qty") or 0), data.get("side", ""))
+            return (f"Broker {r.get('environment')} order, Boss: {r.get('detail')}"
+                    if not r.get("ok") else
+                    f"Broker {r['environment']} order placed, Boss: {r.get('side')} {r.get('qty')} "
+                    f"{r.get('symbol')} — status {r.get('status')} (id {r.get('order_id')}).")
+        if kind == "deploy":
+            from .devtools import deploy_staging
+            r = deploy_staging(data.get("path", "."), data.get("branch", "staging"))
+            return f"Staging deploy done, Boss: {r.get('detail')}" if r.get("ok") else f"Deploy failed: {r.get('detail')}"
         return f"Approved #{approval_id} ({kind}), Boss. Executed under your authority."

@@ -1,5 +1,6 @@
 """HTTP regressions for dashboard execution, failures and local UI delivery."""
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +20,8 @@ class DashboardHTTPTests(unittest.TestCase):
         self.brain.handle.return_value = "Action executed"
         self.server = serve_async(self.brain, port=0)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
+        page = urlopen(self.base + "/", timeout=5).read().decode()
+        self.token = re.search(r'name="zeno-token" content="([0-9a-f]+)"', page).group(1)
 
     def tearDown(self):
         self.server.shutdown()
@@ -26,9 +29,12 @@ class DashboardHTTPTests(unittest.TestCase):
         self.memory.close()
         self.temp.cleanup()
 
-    def request(self, path, body=None, raw=None):
+    def request(self, path, body=None, raw=None, token=True):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
-        request = Request(self.base + path, data=data, headers={"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json"}
+        if data is not None and token:
+            headers["X-Zeno-Token"] = self.token
+        request = Request(self.base + path, data=data, headers=headers)
         try:
             response = urlopen(request, timeout=5)
         except HTTPError as error:
@@ -41,6 +47,12 @@ class DashboardHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.brain.handle.assert_called_once_with("approve 42")
         self.assertEqual(json.loads(body)["reply"], "Action executed")
+
+    def test_mutation_without_token_is_rejected(self):
+        status, _, body = self.request("/api/chat", {"text": "briefing"}, token=False)
+        self.assertEqual(status, 401)
+        self.assertIn("error", json.loads(body))
+        self.brain.handle.assert_not_called()
 
     def test_bad_json_and_invalid_approval_do_not_execute(self):
         for raw in (b"{broken", b"[]", b'{"id":"nope"}', b'{"id":0}'):

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#090e13">
   <meta name="description" content="Zeno local operations console: directives by voice or text, approvals, memory, connections and automations.">
+  <meta name="zeno-token" content="__ZENO_TOKEN__">
   <title>Zeno · Operations</title>
   <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -97,6 +98,7 @@
       </section>
       <section class="view" id="view-army" aria-labelledby="army-heading" hidden>
         <div class="page-heading"><h1 id="army-heading">Agent Army</h1><p>One objective, twelve specialists. Type <code>objective &lt;goal&gt;</code> in the command bar and Zeno plans, assigns, executes and reviews it. Publish, send and deploy steps always wait for your approval.</p></div>
+        <div class="autonomy-panel"><div><h2>Autonomy policy</h2><p>Auto runs publish, send, build, deploy and trade steps when the account is connected. Switch any action to Approval to queue it for your tap instead.</p></div><div id="autonomy-controls" class="autonomy-controls"></div><p id="autonomy-error" class="inline-error" role="alert" hidden></p></div>
         <div class="section-heading"><h2>Six departments, one core</h2><button id="refresh-army" class="text-button"><span data-icon="refresh"></span>Refresh</button></div>
         <div id="army-departments" class="dept-grid" aria-live="polite"></div>
         <div class="section-heading"><h2>Recent objectives</h2><span class="muted">From the audit log</span></div>
@@ -110,7 +112,7 @@
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
-        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Push-to-talk lives in the operations command bar. Always-on wake word listens in this open tab while you enable it. Browser speech recognition may use your browser’s speech service; the Windows system microphone stays on this machine.</p></div><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div>
+        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Push-to-talk lives in the operations command bar. Always-on wake word listens in this open tab while you enable it. Browser speech recognition may use your browser’s speech service; the Windows system microphone stays on this machine.</p></div><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Enable background wake word</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div>
         <div class="section-heading"><h2>Your voice collection</h2><span class="muted">Free engines · Original profiles</span></div><div id="voices" class="item-list"></div><p id="voice-error" class="inline-error" role="alert" hidden></p>
       </section>
       <section class="view" id="view-privacy" aria-labelledby="privacy-heading" hidden>

@@ -53,17 +53,37 @@ def store_status() -> dict:
             "low_stock_items": low if isinstance(low, list) else []}
 
 
+def _extract_price(html: str) -> float | None:
+    """Best-effort price extraction: JSON-LD, meta tags, microdata, then a
+    currency-marked amount near price-ish context."""
+    patterns = [
+        r'"price"\s*:\s*"?([\d,]+\.\d{2})"?',
+        r'property="product:price:amount"[^>]*content="([\d.,]+)"',
+        r'content="([\d.,]+)"[^>]*property="product:price:amount"',
+        r'itemprop="price"[^>]*content="([\d.,]+)"',
+    ]
+    for pat in patterns:
+        m = re.search(pat, html, re.S | re.I)
+        if m:
+            try:
+                return float(m.group(1).replace(",", ""))
+            except ValueError:
+                continue
+    m = re.search(r'(?:price|₹|rs\.?|\$|€|£)\s*[:\-]?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)', html, re.I)
+    if m:
+        try:
+            value = float(m.group(1).replace(",", ""))
+            return value if value > 0 else None
+        except ValueError:
+            return None
+    return None
+
+
 def competitor_price(url: str) -> dict:
-    """Extract a visible price from a competitor product page (JSON-LD or meta)."""
+    """Extract a visible price from a competitor product page."""
     r = requests.get(url, headers=HEADERS, timeout=25)
     html = r.text or ""
-    price = None
-    m = re.search(r'"price"\s*:\s*"?([\d,]+\.\d{2})"?', html)
-    if m:
-        price = float(m.group(1).replace(",", ""))
-    if price is None:
-        m = re.search(r'property="product:price:amount" content="([\d.]+)"', html)
-        price = float(m.group(1)) if m else None
+    price = _extract_price(html)
     t = re.search(r'<meta property="og:title" content="(.*?)"', html, re.S)
     title = t.group(1)[:200] if t else ""
     if price is None:

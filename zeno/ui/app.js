@@ -1,5 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const ZENO_TOKEN = (document.querySelector('meta[name="zeno-token"]') || {}).content || '';
 const ICONS = {
   plus:'M12 5v14M5 12h14', home:'m3 10 9-7 9 7v10H3ZM9 20v-7h6v7',
   inbox:'M4 4h16l2 11v5H2v-5ZM2 15h6l2 3h4l2-3h6',
@@ -53,7 +54,7 @@ async function api(path, body, timeout=30000, signal) {
   const timer = setTimeout(()=>controller.abort(), timeout);
   try {
     const options = {signal:controller.signal,cache:'no-store'};
-    if(body !== undefined) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(body !== undefined) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify(body)});
     const response = await fetch(path,options);
     const result = await response.json();
     if(!response.ok || result.error || (result.ok === false && !result.report)) throw new Error(result.error || result.message || `Request failed (${response.status}). Try again.`);
@@ -240,6 +241,32 @@ async function loadVoice() {
     loadMicStatus();
   }catch(error){errorIn($('voices'),error,loadVoice);}
 }
+async function loadAutonomy() {
+  const wrap = $('autonomy-controls'); if (!wrap) return;
+  try {
+    const data = await api('/api/autonomy'), policy = data.autonomy || {};
+    wrap.replaceChildren();
+    for (const action of ['publish', 'send', 'build', 'deploy', 'trade']) {
+      const label = node('label', 'autonomy-field', action[0].toUpperCase() + action.slice(1));
+      const select = node('select');
+      select.setAttribute('aria-label', action + ' autonomy');
+      for (const mode of ['auto', 'approval']) {
+        const option = node('option', '', mode === 'auto' ? 'Auto' : 'Approval');
+        option.value = mode; select.append(option);
+      }
+      select.value = policy[action] || 'auto';
+      select.addEventListener('change', async () => {
+        setError('autonomy-error'); select.disabled = true;
+        try {
+          const saved = await api('/api/autonomy/set', {action, mode: select.value});
+          notify(`${action[0].toUpperCase() + action.slice(1)} autonomy: ${saved.autonomy[action]}`);
+        } catch (error) { setError('autonomy-error', error.message); loadAutonomy(); }
+        finally { select.disabled = false; }
+      });
+      label.append(select); wrap.append(label);
+    }
+  } catch (error) { setError('autonomy-error', error.message); }
+}
 async function loadArmy() {
   try {
     const data = await api('/api/agents');
@@ -267,10 +294,14 @@ async function loadArmy() {
     }
     const recent = data.recent_objectives || [], box = $('army-objectives');
     box.replaceChildren();
+    loadAutonomy();
     if (recent.length) {
       for (const o of recent) {
         const row = node('div', 'item-row'), body = node('div', 'item-body');
-        body.append(node('h3', '', o.objective), node('div', 'item-meta', when(o.at)));
+        const done = (o.tasks || []).filter(t => t.status === 'done').length;
+        const total = (o.tasks || []).length;
+        body.append(node('h3', '', o.objective),
+                    node('div', 'item-meta', `${o.status || 'done'} · ${total ? `${done}/${total} tasks` : 'recorded'} · ${when(o.at)}`));
         row.append(body); box.append(row);
       }
     } else empty(box, 'No objectives yet', 'Type objective <goal> in the command bar to put the army to work.', 'cpu');
@@ -394,9 +425,26 @@ async function loadMicStatus(){
 }
 $('system-listen').addEventListener('click',()=>{compose();backendListen();});
 $('hotkey-start').addEventListener('click',async e=>{setError('mic-panel-error');try{await busy(e.currentTarget,'Enabling…',()=>api('/api/hotkey/start',{combo:'ctrl+space'}));notify('Ctrl+Space voice hotkey active.');loadMicStatus();}catch(error){setError('mic-panel-error',error.message);}});
+async function loadWakeService(){
+  const button = $('wake-service-toggle'); if (!button) return;
+  try {
+    const status = await api('/api/wake/status');
+    button.textContent = status.active ? 'Background wake word ON — tap to stop' : 'Enable background wake word';
+  } catch (error) { /* mic panel already surfaces connection errors */ }
+}
+$('wake-service-toggle').addEventListener('click', async e => {
+  setError('mic-panel-error');
+  try {
+    const status = await api('/api/wake/status');
+    await busy(e.currentTarget, 'Working…', () => api(status.active ? '/api/wake/stop' : '/api/wake/start', {}));
+    notify(status.active ? 'Background wake word stopped.' : 'Background wake word listening on the system microphone.');
+    loadWakeService();
+  } catch (error) { setError('mic-panel-error', error.message); }
+});
 function dismissStar(){try{localStorage.setItem('zeno_star_notice','done');}catch(error){}$('starnotice').hidden=true;}
 $('dismiss-star').addEventListener('click',dismissStar);$('star-link').addEventListener('click',dismissStar);
 try{if(!localStorage.getItem('zeno_star_notice')&&!localStorage.getItem('aurelius_star_notice')){$('starnotice').hidden=false;setTimeout(()=>$('starnotice').hidden=true,10000);}}catch(error){}
 window.addEventListener('beforeunload',e=>{if($('q').value.trim()||Array.from(document.querySelectorAll('#keys input')).some(el=>el.value.trim())){e.preventDefault();e.returnValue='';}});
-route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();
+route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();loadWakeService();
 setInterval(()=>{if(!document.hidden)loadStatus();},30000);
+setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);

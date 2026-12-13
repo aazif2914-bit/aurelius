@@ -319,3 +319,62 @@ def autopilot_suggestions(memory) -> list[str]:
         out.append(f"{len(low)} low-stock signal(s) in memory — draft POs to "
                    "suppliers in your vault (`supplier list`).")
     return out or ["Autopilot clear, Boss — no dead stock or competitor drops detected."]
+
+
+# ── CRM leads (facts-backed, same pattern as the supplier vault) ─────────────
+
+def lead_add(memory, name: str, contact: str = "", stage: str = "new") -> dict:
+    name = (name or "").strip()
+    if not name:
+        return {"ok": False, "detail": "lead name required"}
+    stage = (stage or "new").strip().lower() or "new"
+    text = f"Lead {name}" + (f" contact {contact}" if contact else "") + f" stage {stage}"
+    rid = memory.remember(text, source="crm-leads", topic=f"lead:{name}")
+    return {"ok": rid > 0, "text": text, "name": name, "stage": stage}
+
+
+def lead_list(memory) -> list[dict]:
+    rows = [f for f in memory.recall("Lead", limit=100)
+            if (f.get("topic") or "").startswith("lead:")]
+    return [{"name": f["topic"].split(":", 1)[1], "detail": f["text"]} for f in rows]
+
+
+def lead_set_stage(memory, name: str, stage: str) -> dict:
+    """Move a lead to a new pipeline stage (supersedes the old fact text)."""
+    existing = [f for f in memory.recall(f"Lead {name}", limit=20)
+                if (f.get("topic") or "") == f"lead:{name}"]
+    if not existing:
+        return {"ok": False, "detail": f"no lead named {name}"}
+    stage = (stage or "new").strip().lower()
+    text = existing[0]["text"]
+    contact = ""
+    m = re.search(r"contact (\S+)", text)
+    if m:
+        contact = m.group(1)
+    memory.purge_facts(topic=f"lead:{name}")
+    return lead_add(memory, name, contact, stage)
+
+
+# ── real ad insights (read-only; Meta Marketing API when configured) ─────────
+
+def ad_insights() -> dict:
+    """Campaign insights from Meta when a token + ad account id are set."""
+    import requests
+
+    from .config import resolve_key
+
+    token = resolve_key("meta")
+    account = ((load_settings().get("ads") or {}).get("account_id") or "").strip()
+    if not token or not account:
+        return {"ok": False, "detail": "Meta ads not connected — set a Meta token in the Keys Hub "
+                                       "and ads.account_id in config/config.json"}
+    act = account if account.startswith("act_") else f"act_{account}"
+    r = requests.get(f"https://graph.facebook.com/v21.0/{act}/insights",
+                     params={"access_token": token, "date_preset": "last_30d",
+                             "fields": "campaign_name,impressions,clicks,spend,ctr,cpc"},
+                     timeout=30)
+    if r.status_code >= 400:
+        return {"ok": False, "detail": f"Meta ads HTTP {r.status_code}: {r.text[:250]}"}
+    rows = (r.json() or {}).get("data") or []
+    return {"ok": True, "campaigns": len(rows), "rows": rows[:20],
+            "note": "Read-only Meta Ads insights, last 30 days."}

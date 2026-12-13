@@ -198,15 +198,33 @@ Configure WooCommerce in `config/config.json`:
   inbox with working Approve/Deny execution, Connections, Voice Studio with
   previews, Automation/autostart, Audit & Privacy with purge, Ask with
   quick-command chips; 10-second star notice bar). Localhost only.
-- **Agent Army:** `objective <goal>` gives one goal to twelve specialist
-  agents across six departments — Trading Desk (paper-trading simulator
-  only), Content Studio, Business Ops, Software Dev, Research & Intel and
-  Growth Engine — plus central Memory, Critic, Evolver and Guardian staff.
-  Tasks run through the normal Brain commands; publish/send/deploy steps
-  wait in Approvals, the Critic verifies numbers and scores the run, and
-  the Evolver stores improvement proposals for your review. `plan <goal>`
-  dry-runs the assignment, `agents` lists real per-agent run status, and
-  the dashboard Agent Army view shows all departments with live status.
+- **Agent Army:** `objective <goal>` runs one goal as a background job
+  across twelve specialist agents in six departments — Trading Desk,
+  Content Studio, Business Ops, Software Dev, Research & Intel and Growth
+  Engine — plus central Memory, Critic, Evolver and Guardian staff.
+  Track it with `objective status [id]` / `objectives` or the Agent Army
+  view (live progress, per-task status). Side-effecting steps follow your
+  autonomy policy (`autonomy` command or the Army view panel:
+  publish/send/build/deploy/trade = auto|approval, default auto): auto
+  executes through the normal approval executor when the account is
+  connected; approval queues it in Approvals. The Critic verifies numbers
+  (optional semantic LLM review via `critic_llm`) and scores the run; the
+  Evolver stores proposals and, for failed tasks under build=auto, queues
+  them as dev tasks. `objective now <goal>` runs synchronously; `plan
+  <goal>` dry-runs; `agents` lists real per-agent run status (direct
+  commands are credited to their owning agent too).
+- **Trading:** `quote <symbol>`, `history <symbol>`, `backtest <symbol>
+  [fast] [slow]` use live Binance/Stooq data (no key). `trade buy|sell
+  <symbol> <qty>` places a broker order when Alpaca keys are set in the
+  `broker` config block (`"paper": true` for Alpaca paper); without a
+  broker it falls back to the paper simulator at the live quote price and
+  says so. Set trade autonomy to approval to queue orders instead.
+- **Growth:** `lead add <name> | <contact> | <stage>`, `leads`,
+  `lead stage <name> | <stage>` manage the CRM pipeline; `ad insights`
+  reads real Meta Ads performance when a Meta token and
+  `ads.account_id` are configured.
+- **Deploy:** `deploy staging [path]` pushes HEAD to origin's staging
+  branch (policy-gated like other deploys).
 - **Service mode:** `python main.py service` runs the browser dashboard +
   scheduler daemon headless, with no window.
 - **Autostart at login:** `autostart on` / `autostart off` /

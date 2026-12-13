@@ -56,6 +56,12 @@ labels use readable body sizes.
   with the scheduler thread inside the app. No separate browser tab or
   user-facing URL. `--browser`, the `dashboard` command, and automatic
   fallback when the desktop runtime is missing keep the browser form.
+- Objectives run as background jobs (max two concurrent) with per-task rows
+  in SQLite; the Army view polls while open and shows live progress.
+  An autonomy policy (`autonomy` in config: publish/send/build/deploy/
+  trade = auto|approval) decides whether side-effecting steps execute via
+  the approval executor immediately or wait in the queue. Mutating API
+  calls require the per-launch page token.
 - Agent Army view: six department panels (Trading Desk, Content Studio,
   Business Ops, Software Dev, Research & Intel, Growth Engine) plus a
   Central Intelligence staff row (Memory, Critic, Evolver, Guardian).

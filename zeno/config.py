@@ -67,7 +67,48 @@ def load_settings() -> dict:
     merged.setdefault("morning_time", "08:00")
     merged.setdefault("morning_voice", False)
     merged.setdefault("boot_greeting", True)
+    merged.setdefault("autonomy", {
+        "publish": "auto", "send": "auto", "build": "auto",
+        "deploy": "auto", "trade": "auto",
+    })
+    merged.setdefault("planner", "keyword")
+    merged.setdefault("critic_llm", False)
+    merged.setdefault("broker", {})
+    merged.setdefault("ads", {})
     return merged
+
+
+AUTONOMY_ACTIONS = ("publish", "send", "build", "deploy", "trade")
+
+
+def get_autonomy() -> dict:
+    """Per-action autonomy policy: 'auto' runs when connected, 'approval' queues."""
+    raw = load_settings().get("autonomy") or {}
+    out = {}
+    for action in AUTONOMY_ACTIONS:
+        value = str(raw.get(action, "auto")).lower()
+        out[action] = value if value in ("auto", "approval") else "auto"
+    return out
+
+
+def autonomy_allows(action: str) -> bool:
+    return get_autonomy().get(action, "auto") == "auto"
+
+
+def set_autonomy(action: str, mode: str) -> dict:
+    action = (action or "").lower().strip()
+    mode = (mode or "").lower().strip()
+    if action not in AUTONOMY_ACTIONS:
+        raise ValueError(f"unknown autonomy action {action!r}; known: {', '.join(AUTONOMY_ACTIONS)}")
+    if mode not in ("auto", "approval"):
+        raise ValueError("mode must be 'auto' or 'approval'")
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    autonomy = dict(cfg.get("autonomy") or get_autonomy())
+    autonomy[action] = mode
+    cfg["autonomy"] = autonomy
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return get_autonomy()
 
 
 def _keys_file() -> dict:

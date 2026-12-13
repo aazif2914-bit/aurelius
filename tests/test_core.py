@@ -148,8 +148,10 @@ class TestBrainCommands(unittest.TestCase):
         self.assertIn("margin", out.lower())
 
     def test_draft_listing_needs_approval(self):
+        from unittest.mock import patch
         self.brain.handle("remember: widget fits M4 bolts")
-        out = self.brain.handle("draft listing Widget | 19.99")
+        with patch("zeno.config.autonomy_allows", return_value=False):
+            out = self.brain.handle("draft listing Widget | 19.99")
         self.assertIn("Approval", out)
         self.assertEqual(len(self.brain.memory.pending_approvals()), 1)
 

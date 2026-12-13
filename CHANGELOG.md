@@ -6,6 +6,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Limitations upgrade pass (full autonomy): objectives now run as background
+  jobs with persisted per-task status and progress (`objective status`);
+  standalone commands are credited to their owning agent; an autonomy
+  policy (publish/send/build/deploy/trade = auto|approval, default auto)
+  executes connected actions through the normal approval executor; live
+  market quotes/history and SMA backtests (Binance/Stooq, no key), Alpaca
+  broker execution when configured (paper fallback otherwise); deeper
+  competitor-price extraction; CRM leads pipeline; read-only Meta Ads
+  insights; staging-branch deploys; optional validated LLM planner and
+  semantic critic; background system-microphone wake-word service;
+  per-launch dashboard token on mutating API calls.
 - Agent Army: twelve specialist agents in six departments (Trading Desk,
   Content Studio, Business Ops, Software Dev, Research & Intel, Growth
   Engine) plus central Memory/Critic/Evolver/Guardian staff. One

@@ -51,16 +51,21 @@ def code_summarize(path: str = ".", max_files: int = 40) -> dict:
     files = [f for f in p.rglob("*") if f.is_file() and f.suffix in exts
              and ".venv" not in f.parts and "__pycache__" not in f.parts]
     todos = []
+    languages: dict[str, int] = {}
+    symbols: list[str] = []
     for f in files[:200]:
+        languages[f.suffix] = languages.get(f.suffix, 0) + 1
         try:
             for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
                 if "TODO" in line or "FIXME" in line:
                     todos.append(f"{f.name}: {line.strip()[:100]}")
-                    if len(todos) >= 10:
-                        break
+                if len(symbols) < 25 and f.suffix == ".py":
+                    s = line.strip()
+                    if s.startswith(("def ", "class ", "async def ")):
+                        symbols.append(f"{f.name}: {s[:80]}")
         except OSError:
             continue
-        if len(todos) >= 10:
+        if len(todos) >= 10 and len(symbols) >= 25:
             break
     readme = ""
     for cand in ("README.md", "readme.md"):
@@ -70,7 +75,26 @@ def code_summarize(path: str = ".", max_files: int = 40) -> dict:
     return {"ok": True, "path": str(p), "files_sampled": min(len(files), 200),
             "total_matching_files": len(files),
             "sample": [str(f.relative_to(p)) for f in files[:max_files]],
-            "todos_or_fixmes": todos, "readme_head": readme}
+            "languages": languages, "symbols": symbols[:25],
+            "todos_or_fixmes": todos[:10], "readme_head": readme}
+
+
+def deploy_staging(path: str = ".", branch: str = "staging") -> dict:
+    """Push HEAD to a staging branch on origin (the deploy target ZENO uses).
+
+    Production deploys stay out of scope: this only ever pushes to `branch`.
+    """
+    p = Path(path).expanduser()
+    if not _is_git_dir(p):
+        return {"ok": False, "detail": f"not a git repo: {p}"}
+    try:
+        r = subprocess.run(["git", "-C", str(p), "push", "origin", f"HEAD:{branch}"],
+                           capture_output=True, text=True, timeout=300)
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        return {"ok": r.returncode == 0, "target": branch,
+                "detail": out[:500] or ("pushed" if r.returncode == 0 else "push failed")}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:250]}
 
 
 def run_dev_task(prompt: str, cwd: str = ".") -> dict:

@@ -67,6 +67,28 @@ CREATE TABLE IF NOT EXISTS jobs (
     last_run REAL NOT NULL DEFAULT 0,
     enabled INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS objectives (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    objective TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    report TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS objective_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    objective_id INTEGER NOT NULL,
+    agent_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    command TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'auto',
+    approval_kind TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'queued',
+    output TEXT NOT NULL DEFAULT '',
+    approval_id INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
 """
 
 
@@ -99,7 +121,10 @@ class Memory:
                       "list_watchers", "approve_watcher", "touch_watcher",
                       "request_action", "pending_approvals", "decide",
                       "due_jobs", "touch_job", "audit", "recent_audit",
-                      "purge_facts", "facts_by_source"):
+                      "purge_facts", "facts_by_source",
+                      "create_objective", "update_objective", "get_objective",
+                      "list_objectives", "create_objective_task",
+                      "update_objective_task", "list_objective_tasks"):
             _fn = getattr(self, _name)
 
             def _wrap(fn=_fn):
@@ -197,7 +222,7 @@ class Memory:
         "store_write", "watch_enable",
         "desktop_control", "web_action", "macro_run", "phone_action",
         "network_scan", "system_command", "dev_task", "iot_action",
-        "purge_execute",
+        "purge_execute", "trade_order", "deploy",
     }
     SMALL_KINDS = {"fetch", "draft", "remember", "watch_run", "price_check", "summarize",
                    "workstation_read", "weather", "reminder_set", "web_read"}
@@ -270,6 +295,63 @@ class Memory:
             rows = self.conn.execute(
                 "SELECT source, topic, COUNT(*) AS n FROM facts "
                 "GROUP BY source, topic ORDER BY n DESC LIMIT 50").fetchall()
+        return [dict(r) for r in rows]
+
+    # -- objectives (Agent Army background jobs) ---------------------------
+    def create_objective(self, objective: str) -> int:
+        now = time.time()
+        cur = self.conn.execute(
+            "INSERT INTO objectives(objective, status, created_at, updated_at) VALUES (?,?,?,?)",
+            (objective, "queued", now, now))
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def update_objective(self, objective_id: int, status: str, report: str = "") -> None:
+        self.conn.execute(
+            "UPDATE objectives SET status=?, report=?, updated_at=? WHERE id=?",
+            (status, report, time.time(), objective_id))
+        self.conn.commit()
+
+    def get_objective(self, objective_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM objectives WHERE id=?", (objective_id,)).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        out["tasks"] = self.list_objective_tasks(objective_id)
+        return out
+
+    def list_objectives(self, limit: int = 10) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM objectives ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["tasks"] = self.list_objective_tasks(d["id"])
+            out.append(d)
+        return out
+
+    def create_objective_task(self, objective_id: int, agent_id: str, title: str,
+                              command: str = "", kind: str = "auto", approval_kind: str = "") -> int:
+        now = time.time()
+        cur = self.conn.execute(
+            "INSERT INTO objective_tasks(objective_id, agent_id, title, command, kind,"
+            " approval_kind, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+            (objective_id, agent_id, title, command, kind, approval_kind, now, now))
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def update_objective_task(self, task_id: int, status: str, output: str = "",
+                             approval_id: int = 0) -> None:
+        self.conn.execute(
+            "UPDATE objective_tasks SET status=?, output=?, approval_id=?, updated_at=?"
+            " WHERE id=?",
+            (status, output[:2000], approval_id, time.time(), task_id))
+        self.conn.commit()
+
+    def list_objective_tasks(self, objective_id: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM objective_tasks WHERE objective_id=? ORDER BY id",
+            (objective_id,)).fetchall()
         return [dict(r) for r in rows]
 
     def close(self) -> None:

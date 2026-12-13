@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -37,6 +38,11 @@ def _revenue() -> list:
 
 
 def make_handler(brain):
+    # Per-launch token: the served page carries it, mutating API calls must
+    # present it. Other local processes cannot drive approvals/mic/etc.
+    _token = secrets.token_hex(16)
+    _page = PAGE.replace("__ZENO_TOKEN__", _token)
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
@@ -68,7 +74,7 @@ def make_handler(brain):
         def _get(self):
             u = urlparse(self.path)
             if u.path == "/":
-                return self._send(PAGE, ctype="text/html; charset=utf-8")
+                return self._send(_page, ctype="text/html; charset=utf-8")
             if u.path in ASSETS:
                 filename, mime = ASSETS[u.path]
                 asset = ASSET_ROOT / "assets" / filename
@@ -121,6 +127,12 @@ def make_handler(brain):
             if u.path == "/api/agents":
                 from .orchestrator import agent_status
                 return self._json(agent_status(m))
+            if u.path == "/api/autonomy":
+                from .config import get_autonomy
+                return self._json({"autonomy": get_autonomy()})
+            if u.path == "/api/wake/status":
+                from .ears import wake_service_status
+                return self._json(wake_service_status())
             if u.path == "/api/mic/status":
                 from .ears import audio_capabilities, hotkey_status
                 caps = audio_capabilities()
@@ -138,6 +150,8 @@ def make_handler(brain):
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     return self._json({"error": "Expected a JSON object."}, 400)
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Missing or invalid dashboard token. Reload the page."}, 401)
                 return self._post(urlparse(self.path).path, body)
             except (ValueError, TypeError):
                 return self._json({"error": "Invalid request. Check the supplied values."}, 400)
@@ -171,6 +185,24 @@ def make_handler(brain):
                 reply = brain.handle(result["text"]) if execute else None
                 return self._json({"ok": True, "text": result["text"], "engine": result.get("engine", ""),
                                    "reply": reply})
+            if path == "/api/autonomy/set":
+                from .config import AUTONOMY_ACTIONS, get_autonomy, set_autonomy
+                policy = body.get("policy") if isinstance(body.get("policy"), dict) else None
+                if policy:
+                    for action in AUTONOMY_ACTIONS:
+                        if action in policy:
+                            set_autonomy(action, str(policy[action]))
+                else:
+                    set_autonomy(str(body.get("action") or ""), str(body.get("mode") or ""))
+                return self._json({"ok": True, "autonomy": get_autonomy()})
+            if path == "/api/wake/start":
+                from .ears import start_wake_service
+                result = start_wake_service(brain)
+                return self._json({"ok": True, "detail": result.get("detail", "")})
+            if path == "/api/wake/stop":
+                from .ears import stop_wake_service
+                result = stop_wake_service()
+                return self._json({"ok": True, "detail": result.get("detail", "")})
             if path == "/api/hotkey/start":
                 from .ears import start_hotkey
                 combo = str(body.get("combo") or "ctrl+space").strip()[:40] or "ctrl+space"

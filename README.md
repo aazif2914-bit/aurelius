@@ -73,8 +73,11 @@ type, and cool status accents. The original static core artwork keeps GPU use
 low. It is labeled a concept render; the adjacent status indicators show real
 workspace data. References and design tokens live in [`DESIGN.md`](DESIGN.md).
 
-The sidebar separates Operations, Approvals, Memory, Automations, Connections,
-Voice Studio, and Privacy & Activity. Press **Ctrl+K** (Mac: **⌘K**) to focus
+The sidebar separates Operations, Approvals, Memory, Automations, Agent Army,
+Connections, Voice Studio, and Privacy & Activity. The Agent Army view shows
+the six departments with real per-agent status and an autonomy policy panel
+(publish/send/build/deploy/trade: Auto runs when the account is connected,
+Approval queues for your tap). Press **Ctrl+K** (Mac: **⌘K**) to focus
 the command bar. **Enter** runs a directive; **Shift+Enter** adds a line. Views
 and memory searches have direct URLs. Fonts and artwork load locally.
 
@@ -102,9 +105,16 @@ learn youtube <channel-or-video-url> # ingest + extract facts
 watch youtube <channel-url>          # approval-gated account watcher
 watch instagram <handle>             # approval-gated, capped
 approvals                            # review important actions
-objective <goal>                     # Agent Army: plan -> assign 12 agents -> execute -> review
+objective <goal>                     # Agent Army background job: plan -> assign -> execute -> review
+objective now <goal>                 # same, synchronously with the full report
+objective status [id] / objectives   # background job progress and history
 plan <goal>                          # dry-run plan for an objective
 agents                               # the 12 agents in 6 departments, with real run status
+autonomy                             # full-autonomy policy (auto|approval per action)
+quote <sym> / backtest <sym>         # live market data + simulation backtest
+trade buy|sell <sym> <qty>           # broker order when configured, else paper fallback
+leads / lead add / ad insights       # CRM pipeline + real Meta Ads insights
+deploy staging                       # push HEAD to the staging branch
 briefing                             # company morning briefing
 profit 40 99 12                      # cost, price, fees -> margin math
 store status                         # WooCommerce pulse

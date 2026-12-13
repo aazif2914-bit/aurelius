@@ -86,3 +86,31 @@ DEPARTMENT_BY_ID = {d.id: d for d in DEPARTMENTS}
 
 def agents_by_department(department_id: str) -> list[Agent]:
     return [a for a in AGENTS if a.department == department_id]
+
+
+# Standalone Brain commands are credited to the agent that owns them, so the
+# Army status reflects direct commands as well as orchestrated objectives.
+COMMAND_AGENT_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("paper", "trader"), ("quote", "trader"), ("trade", "trader"), ("backtest", "trader"),
+    ("history", "trader"), ("broker", "trader"),
+    ("promo reel", "creator"), ("site forge", "creator"), ("draft listing", "creator"),
+    ("instagram reel", "creator"), ("instagram post", "creator"),
+    ("briefing", "operator"), ("store status", "operator"), ("store doctor", "operator"),
+    ("orders", "operator"), ("order set", "operator"),
+    ("supplier", "sales"), ("leads", "sales"), ("lead add", "sales"),
+    ("ad plan", "marketer"), ("ad insights", "marketer"),
+    ("code summary", "architect"), ("git check", "builder"), ("dev task", "builder"),
+    ("deploy", "builder"),
+    ("scout", "researcher"), ("competitor", "researcher"), ("intel", "researcher"),
+    ("memory about", "memory"), ("remember", "memory"), ("privacy", "memory"), ("purge", "memory"),
+    ("approvals", "guardian"), ("approve", "guardian"), ("deny", "guardian"),
+    ("autonomy", "guardian"), ("proactive", "critic"),
+)
+
+
+def agent_for_command(command: str) -> str | None:
+    low = (command or "").lower().strip()
+    for prefix, agent_id in COMMAND_AGENT_PREFIXES:
+        if low.startswith(prefix):
+            return agent_id
+    return None

@@ -247,7 +247,8 @@ class TestBrainPhases(unittest.TestCase):
         self.assertIn("Proactive check", out)
 
     def test_dev_task_gated(self):
-        out = self.brain.handle("dev task add a docstring")
+        with mock.patch("zeno.config.autonomy_allows", return_value=False):
+            out = self.brain.handle("dev task add a docstring")
         self.assertIn("Approval #", out)
         self.assertEqual(self.brain.memory.pending_approvals()[0]["kind"], "dev_task")
 

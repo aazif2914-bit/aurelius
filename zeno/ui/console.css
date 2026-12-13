@@ -46,3 +46,11 @@ body{background:var(--paper);font-size:14px}::selection{background:#805b36;color
 .agent-status.queued{border-color:#8a6f3f;color:#ecc98f}
 .agent-status.attention{border-color:#9a5a44;color:#f2b090}
 @media(max-width:760px){.dept-grid{grid-template-columns:1fr}.dept-card{padding:14px}.agent-row p{font-size:12px}}
+.autonomy-panel{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 22px;margin-top:20px;border:1px solid #304555;background:#111e29;border-radius:3px;padding:20px}
+.autonomy-panel h2{font:500 17px var(--serif);color:#d8e5ed;margin-bottom:7px}
+.autonomy-panel p{font-size:12px;line-height:1.75;color:#91a6b5}
+.autonomy-controls{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}
+.autonomy-field{display:flex;flex-direction:column;gap:5px;font-size:11px;color:#9db4c4}
+.autonomy-field select{background:#0c151e;color:#d5e5ef;border:1px solid #395363;border-radius:3px;min-height:44px;padding:8px;font-size:12px}
+.autonomy-panel .inline-error{grid-column:1/-1;padding:0}
+@media(max-width:760px){.autonomy-panel{grid-template-columns:1fr;padding:17px}.autonomy-field select{font-size:16px}}
