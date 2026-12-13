@@ -6,6 +6,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Wake word fixed Brahma-style: the background wake service now streams the
+  microphone continuously with RMS voice-activity segmentation (sounddevice)
+  and transcribes segments offline-first, instead of respawned 5-second
+  SAPI listen windows (which missed boundary words). Voice Studio shows a
+  live mic-level meter; the SAPI loop remains the zero-dependency fallback.
 - Limitations upgrade pass (full autonomy): objectives now run as background
   jobs with persisted per-task status and progress (`objective status`);
   standalone commands are credited to their owning agent; an autonomy

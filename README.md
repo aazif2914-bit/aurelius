@@ -84,9 +84,12 @@ and memory searches have direct URLs. Fonts and artwork load locally.
 Talk to it: the mic button in the command bar is push-to-talk (browser speech
 recognition, falling back to the local system microphone on Windows). The wave
 button turns on always-on **“Hey Zeno”** listening while the dashboard tab
-stays open. Voice Studio can also enable the system-wide **Ctrl+Space**
-hotkey. Browser speech may use your browser’s speech service; the Windows
-system microphone path stays local.
+stays open. Voice Studio’s **background wake word** streams the system
+microphone continuously (voice-activity segmentation, offline-first
+transcription) independent of the browser engine — watch the live mic-level
+meter there. It can also enable the system-wide **Ctrl+Space** hotkey.
+Browser speech may use your browser’s speech service; the streaming/system
+microphone paths stay local.
 
 Double-click **`Zeno.bat`** (Windows) to open the Zeno desktop app window —
 one native window, no separate Chrome tab and no URL to manage; the scheduler

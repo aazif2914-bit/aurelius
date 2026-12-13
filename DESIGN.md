@@ -78,7 +78,10 @@ labels use readable body sizes.
   recognition ends, and stops when toggled off or permission is denied. A
   system-wide Ctrl+Space hotkey can be enabled from Voice Studio when pynput
   is installed. Browser speech recognition may use the browser vendor’s
-  service; the system-microphone path is local.
+  service; the system-microphone path is local. The background wake service
+  streams continuously with RMS voice-activity segmentation (sounddevice,
+  optional) and transcribes segments offline-first (faster-whisper/Vosk),
+  falling back to repeated SAPI listen windows without the dependency.
 - Async work shows pending state immediately and prevents duplicate submits.
 - Errors remain close to the action. Failed requests never report success.
 - Fetched/user text uses DOM text nodes. Actions carry data via closures.

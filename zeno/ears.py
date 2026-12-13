@@ -215,14 +215,156 @@ def KbHotkeyStr(parts) -> str:  # pynput format helper (e.g. '<ctrl>+<space>')
 
 
 _wake_service: dict = {"thread": None, "stop": None, "brain": None}
+_stream_state: dict = {"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
+                       "last_wake_at": None, "error": ""}
+
+_STREAM_RATE = 16000
+_STREAM_BLOCK = 1024            # ~64 ms per audio callback
+_LEVEL_THRESHOLD = 0.015        # normalised RMS above this counts as speech
+_SILENCE_CHUNKS = 12            # ~0.75 s of silence ends an utterance
+
+
+def _streaming_available() -> bool:
+    import importlib.util
+    return (importlib.util.find_spec("sounddevice") is not None
+            and importlib.util.find_spec("numpy") is not None)
+
+
+def streaming_status() -> dict:
+    thread = _wake_service.get("thread")
+    return {"active": bool(thread is not None and thread.is_alive()
+                            and _stream_state.get("mode") == "streaming"),
+            "level": round(float(_stream_state.get("level") or 0.0), 4),
+            "segments": int(_stream_state.get("segments") or 0),
+            "heard": int(_stream_state.get("heard") or 0),
+            "last_text": _stream_state.get("last_text") or "",
+            "last_wake_at": _stream_state.get("last_wake_at"),
+            "error": _stream_state.get("error") or "",
+            "available": _streaming_available()}
+
+
+def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
+    """Transcribe one VAD segment (offline engines first, Google last)."""
+    import wave as _wave
+
+    seg_dir = DATA_DIR / "wake_segments"
+    seg_dir.mkdir(parents=True, exist_ok=True)
+    path = seg_dir / f"seg_{int(time.time() * 1000)}.wav"
+    try:
+        with _wave.open(str(path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(_STREAM_RATE)
+            wf.writeframes(pcm_bytes)
+        res = transcribe_file(str(path))
+        text = (res.get("text") or "").strip() if res.get("ok") else ""
+        if not text:
+            try:
+                import speech_recognition as sr  # optional, online Google webspeech
+                r = sr.Recognizer()
+                text = r.recognize_google(sr.AudioData(pcm_bytes, _STREAM_RATE, 2)).strip()
+            except Exception:
+                text = ""
+        _stream_state["segments"] += 1
+        if text:
+            _stream_state["last_text"] = text[:200]
+        if text and contains_wake_word(text):
+            _stream_state["heard"] += 1
+            _stream_state["last_wake_at"] = time.time()
+            try:
+                brain.handle(text)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    finally:
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _sapi_loop(brain, stop) -> None:
+    """Zero-dependency fallback: repeated short SAPI listen windows."""
+    _stream_state["mode"] = "sapi-loop"
+    while not stop.is_set():
+        res = listen_once(timeout_s=5)
+        if stop.is_set():
+            break
+        text = res.get("text") or ""
+        if text:
+            _stream_state["last_text"] = text[:200]
+        if text and contains_wake_word(text):
+            _stream_state["heard"] += 1
+            _stream_state["last_wake_at"] = time.time()
+            try:
+                brain.handle(text)
+            except Exception:
+                pass
+
+
+def _stream_thread(brain, stop) -> None:
+    """Continuous mic stream with RMS voice-activity segmentation."""
+    import threading
+
+    import numpy as np
+    import sounddevice as sd
+
+    _stream_state["mode"] = "streaming"
+    _stream_state["error"] = ""
+    speech = bytearray()
+    silence = 0
+    active = False
+
+    def _callback(indata, frames, _time_info, _status):
+        nonlocal silence, active
+        if stop.is_set():
+            return
+        level = float(np.sqrt(np.mean(np.square(indata.astype(np.float32)))) / 32768.0) if len(indata) else 0.0
+        _stream_state["level"] = level
+        if getattr(brain, "_speaking", False):
+            speech.clear()
+            active = False
+            return
+        if level > _LEVEL_THRESHOLD:
+            speech.extend(indata.tobytes())
+            silence = 0
+            active = True
+            if len(speech) > _STREAM_RATE * 2 * 30:  # cap: flush noisy-room run-ons
+                segment = bytes(speech)
+                speech.clear()
+                active = False
+                threading.Thread(target=_transcribe_segment, args=(brain, segment),
+                                 daemon=True, name="zeno-wake-transcribe").start()
+        elif active:
+            silence += 1
+            if silence >= _SILENCE_CHUNKS:
+                segment = bytes(speech)
+                speech.clear()
+                active = False
+                silence = 0
+                if len(segment) > _STREAM_RATE * 2 * 0.4:
+                    threading.Thread(target=_transcribe_segment, args=(brain, segment),
+                                     daemon=True, name="zeno-wake-transcribe").start()
+
+    try:
+        with sd.InputStream(samplerate=_STREAM_RATE, channels=1, dtype="int16",
+                            blocksize=_STREAM_BLOCK, callback=_callback):
+            while not stop.wait(0.2):
+                pass
+    except Exception as e:  # noqa: BLE001 - fall back to the SAPI loop
+        _stream_state["error"] = str(e)[:200]
+        if not stop.is_set():
+            _sapi_loop(brain, stop)
 
 
 def start_wake_service(brain) -> dict:
     """Background wake-word listening on the system microphone.
 
-    Loops short listen windows; when the wake word is heard, the rest of the
-    phrase is handed to the Brain (same path as a typed directive). Works
-    wherever listen_once works (Windows SAPI first) — no browser needed.
+    Streams the mic continuously with voice-activity segmentation when
+    sounddevice is available (no browser speech engine involved); otherwise
+    falls back to repeated Windows SAPI listen windows. When the wake word
+    is heard, the phrase is handed to the Brain.
     """
     import threading
 
@@ -231,23 +373,14 @@ def start_wake_service(brain) -> dict:
     stop = threading.Event()
     _wake_service["stop"] = stop
     _wake_service["brain"] = brain
-
-    def _loop():
-        while not stop.is_set():
-            res = listen_once(timeout_s=5)
-            if stop.is_set():
-                break
-            text = res.get("text") or ""
-            if text and contains_wake_word(text):
-                try:
-                    brain.handle(text)
-                except Exception:
-                    pass
-
-    thread = threading.Thread(target=_loop, daemon=True, name="zeno-wake-service")
+    _stream_state.update({"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
+                          "last_wake_at": None, "error": "", "mode": "streaming" if _streaming_available() else "sapi-loop"})
+    target = _stream_thread if _streaming_available() else _sapi_loop
+    thread = threading.Thread(target=target, args=(brain, stop), daemon=True, name="zeno-wake-service")
     _wake_service["thread"] = thread
     thread.start()
-    return {"ok": True, "detail": "wake-word service listening on the system microphone"}
+    mode = "streaming microphone" if target is _stream_thread else "system microphone (SAPI loop)"
+    return {"ok": True, "detail": f"wake-word service listening on the {mode}"}
 
 
 def stop_wake_service() -> dict:
@@ -255,13 +388,16 @@ def stop_wake_service() -> dict:
     if stop is not None:
         stop.set()
     thread = _wake_service.get("thread")
+    if thread is not None and thread.is_alive():
+        thread.join(timeout=2.0)
     return {"ok": True, "detail": "wake-word service stopping"
-            if thread is not None and thread.is_alive() else "wake-word service was not running"}
+            if thread is not None and thread.is_alive() else "wake-word service stopped"}
 
 
 def wake_service_status() -> dict:
     thread = _wake_service.get("thread")
-    return {"active": bool(thread is not None and thread.is_alive())}
+    return {"active": bool(thread is not None and thread.is_alive()),
+            "mode": _stream_state.get("mode") or "off"}
 
 
 def scribe_meeting(memory, wav_path: str) -> dict:

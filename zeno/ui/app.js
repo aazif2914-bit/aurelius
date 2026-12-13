@@ -432,6 +432,19 @@ async function loadWakeService(){
     button.textContent = status.active ? 'Background wake word ON — tap to stop' : 'Enable background wake word';
   } catch (error) { /* mic panel already surfaces connection errors */ }
 }
+async function loadMicLevel(){
+  const bar = $('mic-level-bar'), text = $('mic-level-text');
+  if (!bar || !text || activeView !== 'voice') return;
+  try {
+    const status = await api('/api/mic/level');
+    const pct = Math.min(100, Math.round((status.level || 0) * 300));
+    bar.style.width = pct + '%';
+    text.textContent = status.active
+      ? `Microphone level: ${pct}% · ${pct > 5 ? 'hearing you' : 'streaming, waiting for speech'}`
+      : (status.available ? 'Microphone level: enable the background wake word to stream' : 'Microphone level: streaming unavailable (install sounddevice)');
+    if (status.error) text.textContent = 'Microphone stream error: ' + status.error;
+  } catch (error) { text.textContent = 'Microphone level unavailable — check the local service.'; }
+}
 $('wake-service-toggle').addEventListener('click', async e => {
   setError('mic-panel-error');
   try {
@@ -448,3 +461,4 @@ window.addEventListener('beforeunload',e=>{if($('q').value.trim()||Array.from(do
 route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();loadWakeService();
 setInterval(()=>{if(!document.hidden)loadStatus();},30000);
 setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
+setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);

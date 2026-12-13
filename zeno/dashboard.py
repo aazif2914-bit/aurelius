@@ -131,8 +131,11 @@ def make_handler(brain):
                 from .config import get_autonomy
                 return self._json({"autonomy": get_autonomy()})
             if u.path == "/api/wake/status":
-                from .ears import wake_service_status
-                return self._json(wake_service_status())
+                from .ears import streaming_status, wake_service_status
+                return self._json({**wake_service_status(), "streaming": streaming_status()})
+            if u.path == "/api/mic/level":
+                from .ears import streaming_status
+                return self._json(streaming_status())
             if u.path == "/api/mic/status":
                 from .ears import audio_capabilities, hotkey_status
                 caps = audio_capabilities()

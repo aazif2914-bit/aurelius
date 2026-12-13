@@ -28,7 +28,7 @@ datas = [
     ("docs/USAGE.md", "docs"),
 ]
 datas += _webview_datas
-hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw"] + _webview_hidden
+hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw", "sounddevice"] + _webview_hidden
 
 a = Analysis(
     ["main.py"],
@@ -39,7 +39,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "numpy"],
+    excludes=["tkinter", "matplotlib"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)

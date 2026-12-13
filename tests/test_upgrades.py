@@ -125,7 +125,8 @@ class WakeServiceTests(unittest.TestCase):
             ears._wake_service["stop"].set()
             return {"ok": False, "text": "", "engine": "fake"}
 
-        with patch("zeno.ears.listen_once", side_effect=fake_listen):
+        with patch("zeno.ears.listen_once", side_effect=fake_listen), \
+             patch("zeno.ears._streaming_available", return_value=False):
             r = ears.start_wake_service(brain)
             self.assertTrue(r["ok"])
             thread = ears._wake_service["thread"]

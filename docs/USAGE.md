@@ -298,6 +298,10 @@ briefing via scheduler) · `schedule every morning briefing` /
 `autopilot` (dead-stock/competitor-drop suggestions) · `consolidate`
 (memory summaries) · `privacy` + `purge source|topic …` ·
 `hotkey [ctrl+space]` (global push-to-talk, needs `pynput`) ·
+`wake service on|off|status` (background wake word on the system microphone:
+continuous streaming with voice-activity segmentation when `sounddevice`
+is installed — see `requirements-optional.txt` — otherwise repeated SAPI
+listen windows; Voice Studio shows a live mic-level meter) ·
 `instagram reel <public-video-url> | <caption>` (approval-gated posting) ·
 emotion voice profiles `zeno_alert` / `zeno_whisper`; Hindi profiles
 auto-route on Devanagari/Hinglish text; Tanglish/Hinglish detection in ears ·
