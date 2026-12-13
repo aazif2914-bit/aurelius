@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- **Watch video → build same-design website + voice site builder +
+  research**: “watch and build \<YouTube link\>” learns the video
+  (captions) and reads its design from sampled frames via vision, then
+  generates an original one-page site in that style under `data/sites/`
+  and opens the preview — as a background job (“build status” tracks it;
+  completion is announced aloud when voice is on). “build a website for
+  \<topic\>” does the same via an OpenCode dev task with an LLM fallback.
+  “research \<topic\>” scouts the web and saves the top sourced results to
+  memory. Palettes and `help` updated.
 - **Instant open/search voice commands + screen awareness**: “open YouTube
   search cats”, “play lofi on YouTube”, “search …”, “google …” and
   “open <url>” now execute immediately in the default browser (no LLM

@@ -32,6 +32,10 @@ HELP = """Commands:
   remember: <fact>         store a sourced fact
   memory about <topic>     recall sourced facts
   learn <youtube-url>      ingest one video
+  watch and build <url>    watch a YouTube video, read its design, build a website like it
+  build a website for <x>  build a website (background job; opens preview when ready)
+  build status             progress/result of the last website build
+  research <topic>         web research — top sources saved to memory
   learn channel <url>      ingest a whole YouTube channel (capped)
   ingest <instagram-url>   ingest one IG post/reel link
   instagram login          open browser, YOU log in (watch accounts)
@@ -262,6 +266,36 @@ class Brain:
                 return f"On screen now, Boss{(' — ' + title) if title else ''}: {recent}"
             scr = describe_screen("What is the user doing on this screen right now? Answer in one or two sentences.")
             return scr["text"]
+        _vid_m = re.search(r"https?://[^\s'\"]+", t)
+        _build_words = ("build" in low or "website" in low or "same design" in low
+                        or "make a site" in low or "make the site" in low)
+        if _vid_m and _build_words and any(w in low for w in (
+                "watch", "youtube", "video", "learn", "see that",
+                "same design", "website", "site")):
+            from .video_build import start_watch_and_build
+
+            start_watch_and_build(self, m, _vid_m.group(0).strip(".,)"))
+            return ("On it, Boss — watching that video, reading its design, and "
+                    "building your website. I'll open it when it's ready. "
+                    "Track it with `build status`.")
+        if low in ("build status", "website status"):
+            from .video_build import last_job
+
+            job = last_job()
+            if job["status"] == "idle":
+                return "No website build running, Boss. Say: watch and build <youtube link>."
+            return (f"Build {job['status']}, Boss ({job.get('kind') or 'website'}): "
+                    f"{job.get('detail') or ''}"
+                    + (f" — {job['path']}" if job.get("path") else ""))
+        _build_m = re.match(r"^(?:please\s+)?(?:build|make|create)\s+(?:a\s+|an\s+|me\s+a\s+|me\s+an\s+)?website(?:\s+for)?\s+(.+)$", low) or \
+            re.match(r"^(?:please\s+)?(?:build|make|create)\s+(?:a\s+|an\s+)?site(?:\s+for)?\s+(.+)$", low)
+        if _build_m:
+            from .video_build import start_build_website
+
+            topic = _build_m.group(1).strip(" .!?")
+            start_build_website(self, m, topic)
+            return (f"On it, Boss — building a website for {topic!r}. "
+                    "I'll open it when ready. Track it with `build status`.")
         if low.startswith("learn channel"):
             url = t[13:].strip()
             caps = load_settings().get("watch_caps") or {}
@@ -362,6 +396,18 @@ class Brain:
             if not rows:
                 return "Scout came back empty, Boss."
             return "\n".join(f"• {r['title']} — {r['url']}" for r in rows)
+        if low.startswith("research "):
+            q = t[len("research "):].strip()
+            rows = scout(q)
+            if not rows:
+                return "Research came back empty, Boss — check the connection and try again."
+            for r in rows[:5]:
+                snippet = (r.get("snippet") or r.get("title") or "").strip()
+                if snippet:
+                    m.remember(f"{r['title']}: {snippet}", source=r["url"], topic="research")
+            lines = "\n".join(f"• {r['title']} — {r['url']}" for r in rows[:5])
+            return (f"Research done, Boss — top sources on {q!r} saved to memory:\n{lines}\n"
+                    "Ask me `memory about <topic>` for the details anytime.")
         if low.startswith("draft listing"):
             rest = t[13:].strip()
             title, price = rest, None

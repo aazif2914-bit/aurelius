@@ -97,11 +97,14 @@ def scout(query: str, limit: int = 8) -> list[dict]:
                      params={"q": query}, headers=HEADERS, timeout=25)
     html = r.text or ""
     results = []
-    for m in re.finditer(r'class="result__a" href="([^"]+)">(.*?)</a>', html, re.S):
+    snippets = [re.sub(r"<[^>]+>", "", m.group(1)).strip()
+                for m in re.finditer(r'class="result__snippet"[^>]*>(.*?)</a>', html, re.S)]
+    for i, m in enumerate(re.finditer(r'class="result__a" href="([^"]+)">(.*?)</a>', html, re.S)):
         href = re.sub(r".*uddg=([^&]+).*", r"\1", m.group(1))
         from urllib.parse import unquote
         title = re.sub(r"<[^>]+>", "", m.group(2)).strip()
-        results.append({"title": title, "url": unquote(href)})
+        snippet = snippets[i] if i < len(snippets) else ""
+        results.append({"title": title, "url": unquote(href), "snippet": snippet})
         if len(results) >= limit:
             break
     return results

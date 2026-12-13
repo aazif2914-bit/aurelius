@@ -105,6 +105,13 @@ def run_dev_task(prompt: str, cwd: str = ".") -> dict:
         tools_bin = extracted_cli_path()
         exe = str(tools_bin) if tools_bin.exists() else ""
     if not exe:
+        try:
+            from .providers.opencode_service import find_desktop_cli
+
+            exe = find_desktop_cli() or ""
+        except Exception:
+            exe = ""
+    if not exe:
         return {"ok": False, "detail": "opencode CLI not found (first-setup installer "
                                        "puts it in data/tools)"}
     try:
