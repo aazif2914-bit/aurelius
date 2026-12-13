@@ -369,9 +369,18 @@ def _stream_thread(brain, stop) -> None:
                     threading.Thread(target=_transcribe_segment, args=(brain, segment),
                                      daemon=True, name="zeno-wake-transcribe").start()
 
+    stream_kwargs: dict = {}
+    try:
+        from .config import load_settings as _ls
+
+        wanted = str((_ls().get("audio") or {}).get("input_device") or "")
+        if wanted and wanted.lower() != "default":
+            stream_kwargs["device"] = int(wanted) if wanted.isdigit() else wanted
+    except Exception:
+        pass
     try:
         with sd.InputStream(samplerate=_STREAM_RATE, channels=1, dtype="int16",
-                            blocksize=_STREAM_BLOCK, callback=_callback):
+                            blocksize=_STREAM_BLOCK, callback=_callback, **stream_kwargs):
             while not stop.wait(0.2):
                 pass
     except Exception as e:  # noqa: BLE001 - fall back to the SAPI loop

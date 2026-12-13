@@ -48,6 +48,45 @@ class DashboardHTTPTests(unittest.TestCase):
         self.brain.handle.assert_called_once_with("approve 42")
         self.assertEqual(json.loads(body)["reply"], "Action executed")
 
+    def test_devices_services_audio_and_circuit_shapes(self):
+        with patch("zeno.smarthome.list_entities", return_value={"ok": True, "entities": [{"entity_id": "light.kitchen", "state": "on"}]}), \
+             patch("zeno.smarthome.home_status", return_value={"configured": True, "detail": "ok"}), \
+             patch("zeno.smarthome.tuya_devices", return_value=[{"id": "dev1"}]), \
+             patch("zeno.phone.devices", return_value=[{"serial": "abc"}]), \
+             patch("zeno.spotify.spotify_status", return_value={"configured": True, "detail": "ok"}), \
+             patch("zeno.discord_bot.discord_status", return_value={"configured": False, "installed": False}), \
+             patch("zeno.broker.broker_status", return_value={"configured": False, "environment": "paper"}), \
+             patch("zeno.gmail.gmail_status", return_value={"configured": False, "detail": "off"}):
+            status, _, body = self.request("/api/devices")
+            self.assertEqual(status, 200)
+            devices = json.loads(body)
+            self.assertEqual(devices["smart_home"]["entities"][0]["entity_id"], "light.kitchen")
+            self.assertEqual(devices["phone"]["devices"][0]["serial"], "abc")
+            status, _, body = self.request("/api/services/status")
+            self.assertIn("spotify", json.loads(body))
+        status, _, body = self.request("/api/audio/devices")
+        self.assertEqual(status, 200)
+        self.assertIn("inputs", json.loads(body))
+        status, _, body = self.request("/api/circuit?q=DHT11%20to%20Arduino%20Uno")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ok"])
+
+    def test_service_test_and_autonomy_endpoints(self):
+        import zeno.config as cfg
+
+        with patch("zeno.spotify.search_tracks",
+                   return_value={"ok": True, "tracks": [{"name": "Song"}]}):
+            status, _, body = self.request("/api/services/test", {"service": "spotify"})
+            self.assertEqual(status, 200)
+            self.assertIn("found 1", json.loads(body)["detail"])
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with patch.object(cfg, "CONFIG_DIR", Path(td)):
+                status, _, body = self.request("/api/autonomy/set", {"action": "publish", "mode": "approval"})
+                self.assertEqual(json.loads(body)["autonomy"]["publish"], "approval")
+                status, _, body = self.request("/api/audio/settings",
+                                               {"input_device": "Mic A", "output_device": "Spk B"})
+                self.assertEqual(json.loads(body)["audio"]["input_device"], "Mic A")
+
     def test_mutation_without_token_is_rejected(self):
         status, _, body = self.request("/api/chat", {"text": "briefing"}, token=False)
         self.assertEqual(status, 401)

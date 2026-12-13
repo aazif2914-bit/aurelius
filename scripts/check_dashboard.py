@@ -47,16 +47,16 @@ def main():
                 assert results["layout_shift"] <= .1
                 for width,height in [(1440,1000),(1366,768),(1024,768),(768,1024),(390,844),(320,740)]:
                     page.set_viewport_size({"width":width,"height":height})
-                    for view in ["home","approvals","memory","automation","army","connections","voice","privacy"]:
+                    for view in ["home","approvals","memory","automation","army","devices","settings","connections","voice","privacy"]:
                         page.goto(base+"/#"+view)
                         page.locator("#view-"+view).wait_for(state="visible")
                         # Wait for view data, rather than arbitrary screenshot sleeps.
-                        selector={"home":"#brief .brief-item","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
+                        selector={"home":"#brief .brief-item","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
                         page.locator(selector).first.wait_for()
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overflow: {width}/{view}"
                         assert page.locator("h1:visible").count()==1
                         if width in [1440,390]:page.screenshot(path=str(OUT/f"{view}-{width}.png"),full_page=True)
-                    results["viewports"].append({"width":width,"height":height,"views":8,"overflow":False})
+                    results["viewports"].append({"width":width,"height":height,"views":10,"overflow":False})
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#menu-toggle").click()
                 page.locator('a[data-view="memory"]').click()
@@ -74,6 +74,9 @@ def main():
                 results["interactions"].append("Real Brain approval execution enables a temporary local watcher")
                 page.goto(base+"/#home")
                 page.keyboard.press("Control+k")
+                assert page.locator("#palette-input").evaluate("el=>el===document.activeElement")
+                page.keyboard.press("Escape")
+                page.locator("#q").click()
                 assert page.locator("#q").evaluate("el=>el===document.activeElement")
                 page.locator("#q").fill("remember: browser verification fact")
                 page.locator("#q").press("Shift+Enter")
@@ -150,6 +153,18 @@ window.SpeechRecognition = class {
                 page.locator("#army-departments .agent-row button").first.click()
                 assert page.locator("#q").input_value()=="objective "
                 results["interactions"].append("Agent Army renders six departments plus central staff; Assign focuses an objective directive")
+                page.keyboard.press("Control+k")
+                page.locator("#palette-input").fill("agent army")
+                page.keyboard.press("Enter")
+                page.wait_for_function("() => location.hash === '#army'", timeout=10000)
+                assert page.locator("#palette-scrim").is_hidden()
+                page.set_viewport_size({"width":1440,"height":1000})
+                page.locator("#left-toggle").click()
+                assert page.locator("body").evaluate("el=>el.classList.contains('collapsed-left')")
+                page.locator("#left-toggle").click()
+                assert not page.locator("body").evaluate("el=>el.classList.contains('collapsed-left')")
+                page.set_viewport_size({"width":390,"height":844})
+                results["interactions"].append("Command palette (Ctrl+K) navigates; sidebar collapse toggles and restores")
                 page.route("**/api/status",lambda route:route.abort())
                 page.goto(base+"/#home")
                 page.wait_for_function("() => document.getElementById('sidebar-status').textContent.includes('Service unavailable')")
@@ -159,7 +174,7 @@ window.SpeechRecognition = class {
                 page.emulate_media(reduced_motion="reduce")
                 page.goto(base)
                 assert page.locator("#send").evaluate("el=>getComputedStyle(el).transitionDuration")=="0s"
-                assert page.locator("canvas").count()==1  # spectrum canvas only; no WebGL loop
+                assert page.locator("canvas").count()==2  # top waveform + spectrum only; no WebGL loop
                 external=page.evaluate("performance.getEntriesByType('resource').filter(r=>!r.name.startsWith(location.origin)).map(r=>r.name)")
                 assert not external,external
                 results["interactions"].append("Reduced-motion, no canvas loop, and no external UI resource requests")

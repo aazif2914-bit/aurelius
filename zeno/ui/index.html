@@ -15,32 +15,42 @@
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <aside class="sidebar" id="sidebar">
-  <a class="brand" href="#home"><span class="brand-mark">Z</span><span>ZENO<span class="brand-note">PERSONAL INTELLIGENCE</span></span></a>
-  <button id="new-chat" class="new-chat"><span data-icon="plus"></span>New directive<kbd>↗</kbd></button>
+  <a class="brand" href="#home"><span class="brand-mark">Z</span><span class="brand-text">ZENO<span class="brand-note">PERSONAL INTELLIGENCE</span></span></a>
+  <button id="new-chat" class="new-chat"><span data-icon="plus"></span><span class="nav-text">New directive</span><kbd class="nav-text">↗</kbd></button>
   <p class="nav-label">Workspace</p>
   <nav aria-label="Workspace">
-    <a href="#home" data-view="home"><span data-icon="home"></span>Operations</a>
-    <a href="#approvals" data-view="approvals"><span data-icon="inbox"></span>Approvals<span class="nav-count" id="approval-count">–</span></a>
-    <a href="#memory" data-view="memory"><span data-icon="layers"></span>Memory</a>
-    <a href="#automation" data-view="automation"><span data-icon="flow"></span>Automations</a>
-    <a href="#army" data-view="army"><span data-icon="cpu"></span>Agent Army</a>
+    <a href="#home" data-view="home"><span data-icon="home"></span><span class="nav-text">Operations</span></a>
+    <a href="#approvals" data-view="approvals"><span data-icon="inbox"></span><span class="nav-text">Approvals</span><span class="nav-count" id="approval-count">–</span></a>
+    <a href="#memory" data-view="memory"><span data-icon="layers"></span><span class="nav-text">Memory</span></a>
+    <a href="#automation" data-view="automation"><span data-icon="flow"></span><span class="nav-text">Automations</span></a>
+    <a href="#army" data-view="army"><span data-icon="cpu"></span><span class="nav-text">Agent Army</span></a>
+    <a href="#devices" data-view="devices"><span data-icon="plug"></span><span class="nav-text">Devices</span></a>
   </nav>
   <p class="nav-label settings-label">Preferences</p>
   <nav aria-label="Preferences">
-    <a href="#connections" data-view="connections"><span data-icon="plug"></span>Connections</a>
-    <a href="#voice" data-view="voice"><span data-icon="wave"></span>Voice studio</a>
-    <a href="#privacy" data-view="privacy"><span data-icon="shield"></span>Privacy &amp; activity</a>
+    <a href="#settings" data-view="settings"><span data-icon="sliders"></span><span class="nav-text">Settings</span></a>
+    <a href="#connections" data-view="connections"><span data-icon="plug"></span><span class="nav-text">Connections</span></a>
+    <a href="#voice" data-view="voice"><span data-icon="wave"></span><span class="nav-text">Voice studio</span></a>
+    <a href="#privacy" data-view="privacy"><span data-icon="shield"></span><span class="nav-text">Privacy &amp; activity</span></a>
   </nav>
   <div class="sidebar-bottom">
-    <a href="https://github.com/aazif2914/zeno" target="_blank" rel="noopener" class="project-link"><span data-icon="github"></span>Open-source, by you<span aria-hidden="true">↗</span></a>
+    <a href="https://github.com/aazif2914/zeno" target="_blank" rel="noopener" class="project-link"><span data-icon="github"></span><span class="nav-text">Open-source, by you</span><span aria-hidden="true">↗</span></a>
     <div class="local-profile"><span class="avatar">A</span><div><strong>Your workspace</strong><span id="sidebar-status">Connecting to Zeno…</span></div><span class="status-dot" id="local-dot"></span></div>
   </div>
 </aside>
 <div class="app">
   <header class="topbar">
     <button id="menu-toggle" class="icon-button mobile-menu" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><span data-icon="menu"></span></button>
+    <button id="left-toggle" class="icon-button desktop-toggle" aria-expanded="true" aria-controls="sidebar" aria-label="Collapse sidebar"><span data-icon="menu"></span></button>
+    <nav class="top-segments" aria-label="Quick pages">
+      <button type="button" data-goto="home">Operations</button>
+      <button type="button" data-goto="army">Agent Army</button>
+      <button type="button" data-goto="settings">Settings</button>
+    </nav>
+    <span class="state-badge" id="state-badge"><span class="status-dot"></span><span id="state-badge-text">ONLINE</span></span>
+    <canvas id="top-wave" width="120" height="28" aria-hidden="true"></canvas>
     <div class="breadcrumb">Zeno<span aria-hidden="true">/</span><strong id="view-title">Operations</strong></div>
-    <div class="topbar-right"><span class="local-label"><span class="status-dot"></span>Local workspace</span><button class="icon-button top-mic" id="top-mic" aria-label="Operations home and push to talk"><span data-icon="mic"></span></button><button class="command-shortcut" id="command-shortcut">Command <kbd>Ctrl K</kbd></button></div>
+    <div class="topbar-right"><span class="local-label"><span class="status-dot"></span>Local workspace</span><button class="icon-button top-mic" id="top-mic" aria-label="Operations home and push to talk"><span data-icon="mic"></span></button><button class="icon-button desktop-toggle" id="right-toggle" aria-expanded="true" aria-controls="context-rail" aria-label="Collapse context rail"><span data-icon="sliders"></span></button><button class="command-shortcut" id="command-shortcut">Command <kbd>Ctrl K</kbd></button></div>
   </header>
   <div class="workspace">
     <main id="main" tabindex="-1">
@@ -67,7 +77,7 @@
           </div>
           <p id="command-error" class="inline-error" role="alert" hidden></p>
         </form>
-        <div class="composer-hint"><span>Enter runs directive<span class="hint-dot">·</span>Shift + Enter for a new line<span class="hint-dot">·</span>Ctrl + K to focus</span><span>Important actions wait for your approval.</span></div>
+        <div class="composer-hint"><span>Enter runs directive<span class="hint-dot">·</span>Shift + Enter for a new line<span class="hint-dot">·</span>Ctrl + K palette</span><span>Important actions wait for your approval.</span></div>
         <div class="section-heading first-section"><h2>Frequent operations</h2><button class="text-button" id="all-commands">Explore commands<span aria-hidden="true">↗</span></button></div>
         <div class="quick-actions">
           <button data-command="briefing"><span class="action-icon" data-icon="sun"></span><strong>Plan my day</strong><span>Get your daily briefing</span><span class="action-arrow" aria-hidden="true">↗</span></button>
@@ -104,15 +114,32 @@
         <div class="section-heading"><h2>Recent objectives</h2><span class="muted">From the audit log</span></div>
         <div id="army-objectives" class="item-list"></div>
       </section>
+      <section class="view" id="view-settings" aria-labelledby="settings-heading" hidden>
+        <div class="page-heading"><h1 id="settings-heading">Settings Hub</h1><p>Select a section below to configure your Zeno environment.</p></div>
+        <div class="hub-grid" id="settings-hub">
+          <a class="hub-card" href="#devices"><span class="hub-icon" data-icon="plug"></span><strong>Devices</strong><span>Smart home, phone and connected hardware</span></a>
+          <a class="hub-card" href="#connections"><span class="hub-icon" data-icon="sliders"></span><strong>System &amp; Connect</strong><span>Providers, API keys and service tests</span></a>
+          <a class="hub-card" href="#voice"><span class="hub-icon" data-icon="mic"></span><strong>Voice &amp; Audio</strong><span>Microphone, wake word and voice profiles</span></a>
+        </div>
+      </section>
+      <section class="view" id="view-devices" aria-labelledby="devices-heading" hidden>
+        <div class="page-heading"><h1 id="devices-heading">Devices</h1><p>Connected hardware and services, with live status from each integration.</p></div>
+        <div class="section-heading"><h2>Connected devices</h2><span class="view-toggle"><button type="button" id="devices-grid-btn" class="secondary" aria-pressed="true">Grid</button><button type="button" id="devices-list-btn" class="secondary" aria-pressed="false">List</button><button id="refresh-devices" class="text-button"><span data-icon="refresh"></span>Refresh</button></span></div>
+        <div id="devices-grid" class="device-grid" aria-live="polite"></div>
+        <div class="section-heading"><h2>Circuit advisor</h2><span class="muted">Pinouts + starter sketch</span></div>
+        <form id="circuit-form" class="search-form"><span data-icon="search"></span><label class="sr-only" for="circuit-q">Circuit components</label><input type="text" id="circuit-q" name="circuit" placeholder="e.g. DHT11 to Arduino Uno…" autocomplete="off"><button type="submit" class="secondary">Advise</button></form>
+        <div id="circuit-result" class="circuit-result" aria-live="polite"></div>
+      </section>
       <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
         <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Connect a provider with your own API key. Saved keys stay on this machine.</p></div>
         <div class="connection-note"><span data-icon="plug"></span><div><strong>Already using OpenCode?</strong><p>Zeno can use the desktop or local service. A key is only needed for providers that require one.</p></div></div>
         <div class="section-heading"><h2>API providers</h2><button id="test-keys" class="secondary"><span data-icon="check"></span>Test saved keys</button></div><div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
+        <div class="section-heading"><h2>Connected services</h2><span class="muted">Live status + per-service test</span></div><div id="service-cards" class="device-grid" aria-live="polite"></div>
       </section>
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
-        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Push-to-talk lives in the operations command bar. Always-on wake word listens in this open tab while you enable it. Browser speech recognition may use your browser’s speech service; the Windows system microphone stays on this machine.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><canvas id="spectrum" width="260" height="48" aria-hidden="true"></canvas><button id="spectrum-toggle" class="secondary" type="button">Show live spectrum</button><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Enable background wake word</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div>
+        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Push-to-talk lives in the operations command bar. Always-on wake word listens in this open tab while you enable it. Browser speech recognition may use your browser’s speech service; the Windows system microphone stays on this machine.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><canvas id="spectrum" width="260" height="48" aria-hidden="true"></canvas><button id="spectrum-toggle" class="secondary" type="button">Show live spectrum</button><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Enable background wake word</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div>
         <div class="section-heading"><h2>Your voice collection</h2><span class="muted">Free engines · Original profiles</span></div><div id="voices" class="item-list"></div><p id="voice-error" class="inline-error" role="alert" hidden></p>
       </section>
       <section class="view" id="view-privacy" aria-labelledby="privacy-heading" hidden>
@@ -121,7 +148,7 @@
         <div class="section-heading"><h2>Activity log</h2></div><div id="audit" class="item-list"></div>
       </section>
     </main>
-    <aside class="context-rail" aria-label="Workspace context">
+    <aside class="context-rail" id="context-rail" aria-label="Workspace context">
       <div class="rail-top"><span class="eyebrow">At a glance</span><span data-icon="sliders"></span></div>
       <div class="connection-status"><span class="status-dot" id="connection-dot"></span><strong id="connection-status">Connecting…</strong></div><p class="rail-description" id="connection-description">Checking the local workspace.</p>
       <div class="rail-section"><div class="rail-heading"><h2>Your workspace</h2><span data-icon="layers"></span></div><a href="#memory" class="metric-row"><span>Saved facts</span><strong id="facts-count">–</strong></a><div class="metric-row"><span>Learned items</span><strong id="knowledge-count">–</strong></div><a href="#automation" class="metric-row"><span>Active watchers</span><strong id="watcher-count">–</strong></a></div>
@@ -132,6 +159,12 @@
   </div>
 </div>
 <div id="starnotice" class="star-notice" role="status" hidden><span class="tiny-mark" aria-hidden="true">✳</span><div><strong>Make Zeno a little bigger.</strong><a href="https://github.com/aazif2914/zeno" target="_blank" rel="noopener" id="star-link">Star the project on GitHub <span aria-hidden="true">↗</span></a></div><button id="dismiss-star" class="icon-button" aria-label="Dismiss GitHub notice"><span data-icon="close"></span></button></div>
+<div id="palette-scrim" class="palette-scrim" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-head"><span data-icon="search"></span><label class="sr-only" for="palette-input">Command palette</label><input id="palette-input" type="text" placeholder="Type a page or command…" autocomplete="off"><kbd>esc</kbd></div>
+    <div id="palette-list" class="palette-list" role="listbox"></div>
+  </div>
+</div>
 <div id="notification" class="notification" role="status" hidden></div>
 <script>__ZENO_SCRIPT__</script>
 </body>

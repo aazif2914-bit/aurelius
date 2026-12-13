@@ -127,6 +127,57 @@ def make_handler(brain):
             if u.path == "/api/agents":
                 from .orchestrator import agent_status
                 return self._json(agent_status(m))
+            if u.path == "/api/devices":
+                from .smarthome import home_status, list_entities, tuya_devices
+                try:
+                    home = list_entities()
+                except Exception as e:  # noqa: BLE001
+                    home = {"ok": False, "detail": str(e)[:200]}
+                phone_devices = []
+                try:
+                    from .phone import devices as _phone_devices
+
+                    phone_devices = _phone_devices()
+                except Exception:
+                    phone_devices = []
+                from .broker import broker_status
+                from .discord_bot import discord_status
+                from .spotify import spotify_status
+                return self._json({
+                    "smart_home": {"status": home_status(), "entities": home.get("entities") or [],
+                                   "detail": home.get("detail") if not home.get("ok") else ""},
+                    "tuya": {"devices": tuya_devices()},
+                    "phone": {"devices": phone_devices},
+                    "spotify": spotify_status(),
+                    "discord": discord_status(),
+                    "broker": broker_status(),
+                })
+            if u.path == "/api/services/status":
+                from .broker import broker_status
+                from .discord_bot import discord_status
+                from .gmail import gmail_status
+                from .smarthome import home_status
+                from .spotify import spotify_status
+                return self._json({
+                    "spotify": spotify_status(), "smart_home": home_status(),
+                    "gmail": gmail_status(), "broker": broker_status(),
+                    "discord": discord_status(),
+                })
+            if u.path == "/api/audio/devices":
+                try:
+                    import sounddevice as sd
+
+                    devices = sd.query_devices()
+                    inputs = [d["name"] for d in devices if d.get("max_input_channels", 0) > 0]
+                    outputs = [d["name"] for d in devices if d.get("max_output_channels", 0) > 0]
+                    return self._json({"ok": True, "inputs": ["Default"] + inputs,
+                                       "outputs": ["Default"] + outputs})
+                except Exception as e:  # noqa: BLE001
+                    return self._json({"ok": False, "inputs": [], "outputs": [], "detail": str(e)[:200]})
+            if u.path == "/api/circuit":
+                from .circuit import advise
+
+                return self._json(advise(parse_qs(u.query).get("q", [""])[0]))
             if u.path == "/api/autonomy":
                 from .config import get_autonomy
                 return self._json({"autonomy": get_autonomy()})
@@ -188,6 +239,45 @@ def make_handler(brain):
                 reply = brain.handle(result["text"]) if execute else None
                 return self._json({"ok": True, "text": result["text"], "engine": result.get("engine", ""),
                                    "reply": reply})
+            if path == "/api/audio/settings":
+                from .config import set_audio_devices
+
+                audio = set_audio_devices(str(body.get("input_device") or ""),
+                                          str(body.get("output_device") or ""))
+                return self._json({"ok": True, "audio": audio})
+            if path == "/api/services/test":
+                service = str(body.get("service") or "")
+                if service == "spotify":
+                    from .spotify import search_tracks
+
+                    r = search_tracks("test", limit=1)
+                    detail = (f"found {len(r.get('tracks') or [])} track(s)" if r.get("ok") else r.get("detail", "failed"))
+                    return self._json({"ok": bool(r.get("ok")), "detail": detail})
+                if service == "smart_home":
+                    from .smarthome import list_entities
+
+                    r = list_entities()
+                    detail = (f"{len(r.get('entities') or [])} entit(y/ies) visible" if r.get("ok") else r.get("detail", "failed"))
+                    return self._json({"ok": bool(r.get("ok")), "detail": detail})
+                if service == "gmail":
+                    from .gmail import inbox as mail_inbox
+
+                    r = mail_inbox(limit=1)
+                    detail = (f"{len(r.get('messages') or [])} message(s) visible" if r.get("ok") else r.get("detail", "failed"))
+                    return self._json({"ok": bool(r.get("ok")), "detail": detail})
+                if service == "broker":
+                    from .broker import broker_status
+
+                    st = broker_status()
+                    return self._json({"ok": bool(st["configured"]),
+                                       "detail": f"{st['environment']} broker {'configured' if st['configured'] else 'not configured'}"})
+                if service == "discord":
+                    from .discord_bot import discord_status
+
+                    st = discord_status()
+                    return self._json({"ok": bool(st["configured"]),
+                                       "detail": f"installed={st['installed']} configured={st['configured']}"})
+                return self._json({"error": f"unknown service {service!r}"}, 400)
             if path == "/api/autonomy/set":
                 from .config import AUTONOMY_ACTIONS, get_autonomy, set_autonomy
                 policy = body.get("policy") if isinstance(body.get("policy"), dict) else None

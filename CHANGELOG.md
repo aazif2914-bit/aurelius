@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Brahma-style shell (original design): collapsible sidebars, top taskbar
+  with real state badge + live waveform, Ctrl+K command palette, Settings
+  Hub page, Devices page (smart-home/phone/Spotify/broker/discord status
+  with grid/list toggle + circuit advisor panel), per-service Test
+  Connection cards, audio input/output device settings, and command-bar
+  state glow.
 - Depth pass on the gap features: streaming voice conversation over the
   VAD mic stream, continuous vision watch with described motion events,
   planner discovery of forged skills, live exception sentry, circuit SVG

@@ -62,6 +62,14 @@ labels use readable body sizes.
   trade = auto|approval) decides whether side-effecting steps execute via
   the approval executor immediately or wait in the queue. Mutating API
   calls require the per-launch page token.
+- Shell follows the reference structure (top taskbar with state badge and
+  waveform, collapsible sidebars, center page stack, Settings Hub) in
+  original Zeno styling: left nav 216px expandable to icon rail, right
+  context rail collapsible, Ctrl+K opens a command palette, and the
+  command-bar border reflects real state (online/listening/thinking/
+  attention). Devices page aggregates smart-home/phone/Spotify/broker/
+  Discord status; Connections adds per-service test cards; Voice Studio
+  gains input/output device selectors persisted to config.
 - Depth features are original implementations behind the same command and
   approval paths: streaming-conversation segments reuse the wake VAD;
   forged skills run sandboxed in subprocesses and are matched into plans

@@ -95,6 +95,20 @@ def autonomy_allows(action: str) -> bool:
     return get_autonomy().get(action, "auto") == "auto"
 
 
+def set_audio_devices(input_device: str = "", output_device: str = "") -> dict:
+    """Persist microphone/speaker choices for the streaming wake service."""
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    audio = dict(cfg.get("audio") or {})
+    if input_device:
+        audio["input_device"] = input_device
+    if output_device:
+        audio["output_device"] = output_device
+    cfg["audio"] = audio
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return audio
+
+
 def set_autonomy(action: str, mode: str) -> dict:
     action = (action or "").lower().strip()
     mode = (mode or "").lower().strip()
