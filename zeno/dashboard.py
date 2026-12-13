@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .brief import build_briefing
-from .config import ASSET_ROOT, PROVIDER_NAMES, key_status, set_key
+from .config import ASSET_ROOT, PROVIDER_NAMES, custom_endpoint, key_status, set_custom_endpoint, set_key
 from .keys_hub import test_keys
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
@@ -88,7 +88,9 @@ def make_handler(brain):
                 return self._json({"facts": m.fact_count(), "knowledge": m.knowledge_count(),
                                    "pending_approvals": len(m.pending_approvals()), "watchers": m.list_watchers()})
             if u.path == "/api/keys":
-                return self._json({"status": key_status(), "providers": list(PROVIDER_NAMES)})
+                ep = custom_endpoint()
+                return self._json({"status": key_status(), "providers": list(PROVIDER_NAMES),
+                                   "custom": {"base_url": ep["base_url"], "model": ep["model"]}})
             if u.path == "/api/approvals":
                 return self._json({"approvals": m.pending_approvals()})
             if u.path == "/api/briefing":
@@ -237,8 +239,27 @@ def make_handler(brain):
 
         def _post(self, path, body):
             if path == "/api/keys":
-                set_key(str(body.get("provider", "")), str(body.get("key", "")))
-                return self._json({"status": key_status()})
+                provider = str(body.get("provider") or "")
+                key = str(body.get("key") or "")
+                is_custom = provider.lower().strip() == "custom"
+                custom = None
+                if is_custom and ("base_url" in body or "model" in body):
+                    try:
+                        custom = set_custom_endpoint(str(body.get("base_url") or ""),
+                                                     str(body.get("model") or ""))
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                if is_custom and not key.strip():
+                    pass  # editing URL/model only: keep the saved key
+                else:
+                    try:
+                        set_key(provider, key)
+                    except ValueError as e:
+                        return self._json({"error": str(e)}, 400)
+                if custom is None:
+                    ep = custom_endpoint()
+                    custom = {"base_url": ep["base_url"], "model": ep["model"]}
+                return self._json({"status": key_status(), "custom": custom})
             if path == "/api/chat":
                 reply = brain.handle(str(body.get("text") or ""))
                 try:

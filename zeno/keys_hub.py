@@ -44,6 +44,10 @@ def test_keys(keys: dict | None = None) -> tuple[bool, str]:
         if name == "custom":
             ep = custom_endpoint()
             url = (ep["base_url"].rstrip("/") + "/models") if ep["base_url"] else ""
+            if not ep["base_url"]:
+                lines.append("custom: FAILED (add the base URL in the Keys Hub, e.g. https://api.example.com/v1)")
+                all_ok = False
+                continue
         if name == "gemini":
             url = "https://generativelanguage.googleapis.com/v1beta/models"
             ok = _ping(url, params={"key": key})

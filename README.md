@@ -32,7 +32,10 @@ company mode, autostart, troubleshooting).
   and direct APIs, automatically ordered with a free-model ladder.
 - **Fillable API Keys Hub** — paste keys for Claude, Gemini, OpenAI, Groq,
   DeepSeek, OpenRouter, NVIDIA, OpenCode Console, or any custom
-  OpenAI-compatible endpoint (`keys status`, dashboard, or `config/keys.json`).
+  OpenAI-compatible endpoint: in Connections → Custom endpoint, paste your
+  base URL (`https://api.example.com/v1`) and model name, then **Save
+  endpoint** and **Test saved keys** to connect (`keys status`,
+  dashboard, or `config/keys.json`).
 - **Screen awareness** — sees your screen on request (vision via your models,
   OCR fallback locally) and only reports what is actually visible.
 - **Grounded answers** — factual replies cite memory/screen/tool sources or

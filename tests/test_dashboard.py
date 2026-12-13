@@ -120,6 +120,46 @@ class DashboardHTTPTests(unittest.TestCase):
                 self.assertIn("conduit/gpt-5.5", models["models"])
                 self.assertEqual(models["source"], "opencode-desktop")
 
+    def test_custom_endpoint_save_url_model_and_keep_key(self):
+        import zeno.config as cfg
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with patch.object(cfg, "CONFIG_DIR", Path(td)):
+                status, _, body = self.request("/api/keys")
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["custom"], {"base_url": "", "model": ""})
+                # Save endpoint: trailing slash trimmed, key masked in status.
+                status, _, body = self.request("/api/keys", {
+                    "provider": "custom", "key": "sk-test-9876",
+                    "base_url": "https://api.example.com/v1/",
+                    "model": "gpt-4o-mini",
+                })
+                self.assertEqual(status, 200)
+                data = json.loads(body)
+                self.assertEqual(data["custom"]["base_url"], "https://api.example.com/v1")
+                self.assertEqual(data["custom"]["model"], "gpt-4o-mini")
+                self.assertEqual(data["status"]["custom"], "•••9876")
+                self.assertEqual(cfg.custom_endpoint()["base_url"], "https://api.example.com/v1")
+                self.assertEqual(cfg.resolve_key("custom"), "sk-test-9876")
+                # Editing URL/model with an empty key keeps the saved key.
+                status, _, body = self.request("/api/keys", {
+                    "provider": "custom", "key": "",
+                    "base_url": "https://other.example.com/v2", "model": "m2",
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(cfg.resolve_key("custom"), "sk-test-9876")
+                self.assertEqual(json.loads(body)["custom"]["base_url"],
+                                 "https://other.example.com/v2")
+                # Invalid scheme is a clear 400, and nothing bogus is stored.
+                status, _, body = self.request("/api/keys", {
+                    "provider": "custom", "key": "",
+                    "base_url": "ftp://bad.example.com", "model": "m2",
+                })
+                self.assertEqual(status, 400)
+                self.assertIn("Base URL", body.decode())
+                self.assertEqual(cfg.custom_endpoint()["base_url"],
+                                 "https://other.example.com/v2")
+
     def test_mutation_without_token_is_rejected(self):
         status, _, body = self.request("/api/chat", {"text": "briefing"}, token=False)
         self.assertEqual(status, 401)

@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Added
+- **Custom endpoint form**: the Custom provider row in Connections now has a
+  base-URL box (placeholder `https://api.example.com/v1`) and a model-name
+  box. Saving stores them in the private keys file (URL validated, trailing
+  slash trimmed; re-saving the URL/model keeps the saved key), shows them in
+  the status line, and **Test saved keys** then pings `<base>/models` — so a
+  custom OpenAI-compatible provider connects entirely from the dashboard.
 - **Companion mode**: the desktop app now starts background ears at launch
   (always listening by default), transcribes mic segments offline with
   faster-whisper `base.en`, beam 5 (~3 s per utterance on this laptop), wakes on “Hey Zeno”

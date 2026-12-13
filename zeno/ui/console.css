@@ -178,4 +178,8 @@ body[data-state=attention] .composer{border-color:#8a6f3f}
 .companion-panel .inline-error{grid-column:1/-1;padding:0}
 @media(max-width:900px){.companion-panel{grid-template-columns:1fr}.companion-actions{flex-direction:row;flex-wrap:wrap}.companion-actions .secondary{white-space:normal}}
 @media(max-width:760px){.model-row .autonomy-field select{font-size:16px}.companion-actions .secondary{min-height:44px}}
+/* Custom endpoint: base URL + model row under the key field. */
+.provider-extra{margin-top:8px}
+.provider-extra input{min-width:0}
+@media(max-width:760px){.provider-extra{flex-direction:column}}
 

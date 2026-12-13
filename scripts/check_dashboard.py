@@ -17,6 +17,7 @@ def main():
     from zeno.brain import Brain
     from zeno.browser_profile import chrome_executable
     from zeno import ears as zeno_ears
+    from zeno import config as zeno_config
     from zeno.dashboard import serve_async
     from zeno.memory import Memory
 
@@ -106,6 +107,15 @@ def main():
                 page.locator("#test-keys").click()
                 page.locator("#key-result").filter(has_text="Gemini: unavailable").wait_for()
                 results["interactions"].append("Key form submission mocked at persistence boundary; failed key report retained")
+                custom_row = page.locator("form.provider-row").filter(has=page.locator("#key-custom"))
+                assert page.locator("#custom-base-url").get_attribute("placeholder")=="https://api.example.com/v1"
+                custom_row.locator("#custom-base-url").fill("https://api.example.com/v1")
+                custom_row.locator("#custom-model").fill("gpt-4o-mini")
+                custom_row.locator("#key-custom").fill("fake-custom-key")
+                with patch.object(zeno_config, "CONFIG_DIR", Path(tmp) / "custom-keys"):
+                    custom_row.get_by_role("button", name="Save endpoint").click()
+                    custom_row.locator(".provider-status").filter(has_text="https://api.example.com/v1").wait_for()
+                results["interactions"].append("Custom endpoint row shows base-URL placeholder; saving URL + model + key stores the endpoint and the status line displays it")
                 page.goto(base+"/?startup-check#automation")
                 page.locator("#autostart-status").filter(has_text="Start").wait_for()
                 page.route("**/api/autostart/set",lambda route:route.fulfill(status=500,content_type="application/json",body=json.dumps({"error":"Startup registration failed"})))

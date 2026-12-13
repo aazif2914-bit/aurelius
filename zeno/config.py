@@ -207,6 +207,37 @@ def set_key(provider: str, value: str) -> None:
         json.dumps(keys, indent=2), encoding="utf-8")
 
 
+def set_custom_endpoint(base_url: str = "", model: str = "") -> dict:
+    """Persist the Custom provider's base URL + model in the keys hub.
+
+    Stored as custom_base_url/custom_model in keys.json (git-ignored, same
+    file as the API keys). Empty values clear the stored endpoint. The URL
+    must be http(s); a trailing slash is trimmed because callers append
+    /chat/completions and /models themselves.
+    """
+    base = (base_url or "").strip()
+    if base:
+        if not (base.startswith("http://") or base.startswith("https://")):
+            raise ValueError("Base URL must start with https:// (or http://).")
+        if len(base) > 300 or any(ch.isspace() for ch in base):
+            raise ValueError("Base URL looks invalid — paste the full provider URL, e.g. https://api.example.com/v1")
+        base = base.rstrip("/")
+    model = (model or "").strip()[:120]
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    keys = _keys_file()
+    if base:
+        keys["custom_base_url"] = base
+    else:
+        keys.pop("custom_base_url", None)
+    if model:
+        keys["custom_model"] = model
+    else:
+        keys.pop("custom_model", None)
+    (CONFIG_DIR / "keys.json").write_text(
+        json.dumps(keys, indent=2), encoding="utf-8")
+    return {"base_url": base, "model": model}
+
+
 def mask(value: str) -> str:
     v = (value or "").strip()
     if not v:

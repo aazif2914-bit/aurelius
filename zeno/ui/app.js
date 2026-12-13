@@ -226,12 +226,31 @@ async function loadKeys() {
   $('keys').replaceChildren(node('p','muted','Loading providers…'));
   try {
     const result=await api('/api/keys');$('keys').replaceChildren();
+    const custom=result.custom||{};
     for(const [provider,masked] of Object.entries(result.status||{})) {
       const row=node('form','provider-row'),symbol=node('span','provider-symbol',(providerNames[provider]||provider).slice(0,1)),info=node('div'),wrap=node('div','provider-input-wrap'),controls=node('div','provider-input'),input=node('input'),label=node('label','',providerNames[provider]||provider),error=node('p','provider-error');
-      const hasKey=!!masked&&!String(masked).includes('missing');input.type='password';input.id='key-'+provider;input.name=provider;input.autocomplete='off';input.spellcheck=false;input.placeholder=hasKey?'Replace saved key…':'Paste API key…';label.htmlFor=input.id;error.id=input.id+'-error';error.setAttribute('role','alert');input.setAttribute('aria-describedby',error.id);
-      info.append(label,node('p','provider-status',hasKey?`Saved · ${masked} · Not tested`:'No API key saved'));
-      const save=node('button','secondary','Save key');save.type='submit';controls.append(input,save);wrap.append(controls,error);row.append(symbol,info,wrap);
-      row.addEventListener('submit',async e=>{e.preventDefault();if(!input.value.trim()){error.textContent='Paste a key to save it.';input.focus();return;}error.textContent='';input.readOnly=true;try{await busy(save,'Saving…',async()=>{await api('/api/keys',{provider,key:input.value.trim()});input.value='';});info.lastChild.textContent='Saved on this machine · Not tested';input.placeholder='Replace saved key…';notify(`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
+      let hasKey=!!masked&&!String(masked).includes('missing');input.type='password';input.id='key-'+provider;input.name=provider;input.autocomplete='off';input.spellcheck=false;input.placeholder=hasKey?'Replace saved key…':'Paste API key…';label.htmlFor=input.id;error.id=input.id+'-error';error.setAttribute('role','alert');input.setAttribute('aria-describedby',error.id);
+      const statusText=provider==='custom'
+        ? (hasKey||custom.base_url?`Saved · ${masked} · ${custom.base_url||'no base URL yet'}${custom.model?' · '+custom.model:''} · Not tested`:'No API key saved · add base URL, model and key below')
+        : (hasKey?`Saved · ${masked} · Not tested`:'No API key saved');
+      info.append(label,node('p','provider-status',statusText));
+      const save=node('button','secondary',provider==='custom'?'Save endpoint':'Save key');save.type='submit';controls.append(input,save);wrap.append(controls);
+      let urlInput=null,modelInput=null;
+      if(provider==='custom'){
+        const extra=node('div','provider-input provider-extra');
+        urlInput=node('input');urlInput.type='url';urlInput.id='custom-base-url';urlInput.name='custom_base_url';urlInput.autocomplete='off';urlInput.spellcheck=false;urlInput.placeholder='https://api.example.com/v1';urlInput.value=custom.base_url||'';urlInput.setAttribute('aria-label','Custom base URL');
+        modelInput=node('input');modelInput.id='custom-model';modelInput.name='custom_model';modelInput.autocomplete='off';modelInput.spellcheck=false;modelInput.placeholder='Model name, e.g. gpt-4o-mini';modelInput.value=custom.model||'';modelInput.setAttribute('aria-label','Custom model name');
+        extra.append(urlInput,modelInput);wrap.append(extra);
+      }
+      wrap.append(error);row.append(symbol,info,wrap);
+      row.addEventListener('submit',async e=>{e.preventDefault();error.textContent='';
+        const body={provider,key:input.value.trim()};
+        if(provider==='custom'){
+          body.base_url=urlInput.value.trim();body.model=modelInput.value.trim();
+          if(!body.base_url){error.textContent='Add the custom base URL first — e.g. https://api.example.com/v1';urlInput.focus();return;}
+          if(!input.value.trim()&&!hasKey){error.textContent='Paste a key, then Save endpoint.';input.focus();return;}
+        }else if(!input.value.trim()){error.textContent='Paste a key to save it.';input.focus();return;}
+        input.readOnly=true;try{await busy(save,'Saving…',async()=>{const saved=await api('/api/keys',body);if(provider==='custom'){hasKey=true;input.value='';info.lastChild.textContent=`Saved · ${saved.status?.custom||masked} · ${body.base_url}${body.model?' · '+body.model:''} · Not tested`;}else{input.value='';info.lastChild.textContent='Saved on this machine · Not tested';}});notify(provider==='custom'?'Custom endpoint saved. Use “Test saved keys” to connect.':`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
       $('keys').append(row);
     }
   }catch(error){errorIn($('keys'),error,loadKeys);}
