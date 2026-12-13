@@ -9,8 +9,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
-import numpy as np
-
 from zeno import ears
 from zeno.dashboard import serve_async
 from zeno.memory import Memory
@@ -42,7 +40,10 @@ class StreamingWakeTests(unittest.TestCase):
     def tearDown(self):
         ears.stop_wake_service()
 
+    @unittest.skipUnless(__import__("importlib.util", fromlist=["find_spec"]).find_spec("numpy"),
+                         "numpy not installed (optional streaming dependency)")
     def test_streaming_vad_segment_reaches_brain_on_wake_word(self):
+        import numpy as np
         with patch.dict(sys.modules, {"sounddevice": self.fake_sd}), \
              patch.object(ears, "_streaming_available", return_value=True), \
              patch.object(ears, "transcribe_file",
