@@ -56,6 +56,11 @@ labels use readable body sizes.
   with the scheduler thread inside the app. No separate browser tab or
   user-facing URL. `--browser`, the `dashboard` command, and automatic
   fallback when the desktop runtime is missing keep the browser form.
+- Agent Army view: six department panels (Trading Desk, Content Studio,
+  Business Ops, Software Dev, Research & Intel, Growth Engine) plus a
+  Central Intelligence staff row (Memory, Critic, Evolver, Guardian).
+  Status comes from real audit rows (`/api/agents`); idle agents say so.
+  Trader figures are paper-simulation only and labelled as such.
 - URL fragments identify each view; back/forward and direct links work.
 - Enter runs a directive; Shift+Enter adds a line. Ctrl/Cmd+K focuses the
   command bar. The home surface is an operations log, not a chat transcript:

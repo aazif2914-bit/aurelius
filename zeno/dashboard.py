@@ -118,6 +118,9 @@ def make_handler(brain):
                 from .voice import available_engines, current_profile, load_profiles
                 return self._json({"profiles": list(load_profiles()), "current": current_profile(),
                                    "engines": ", ".join(f"{k}={'ready' if v else 'off'}" for k, v in available_engines().items())})
+            if u.path == "/api/agents":
+                from .orchestrator import agent_status
+                return self._json(agent_status(m))
             if u.path == "/api/mic/status":
                 from .ears import audio_capabilities, hotkey_status
                 caps = audio_capabilities()

@@ -30,3 +30,19 @@ body{background:var(--paper);font-size:14px}::selection{background:#805b36;color
 @media(max-width:420px){.mic-status #mic-status-text{max-width:150px}.log-heading span{display:none}.command-actions{gap:5px}.tool-button,.command-bar .send-button{min-width:44px}}
 @media(max-width:760px){.welcome .eyebrow{max-width:none}}
 @media(max-width:420px){.welcome .eyebrow{font-size:11px;line-height:1.7}.welcome .hero-copy>p{font-size:12px}}
+/* Agent Army: six department panels around real per-agent run status. */
+.dept-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.dept-card{border:1px solid #2b3d4b;background:#0d1620;border-radius:4px;padding:16px;min-width:0}
+.dept-head{display:flex;gap:10px;align-items:center;border-bottom:1px solid #243441;padding-bottom:10px;margin-bottom:6px}
+.dept-num{font:11px var(--mono);color:#141a20;background:#d9ad76;border-radius:2px;padding:3px 7px;flex:none}
+.dept-head h3{font:500 14px var(--serif);letter-spacing:.3px;color:#dbe7ef}
+.dept-tagline{font-size:11px;color:#8fa4b4;margin:8px 0 4px}
+.agent-row{display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-bottom:1px solid #1e2c38;min-width:0}
+.agent-row:last-child{border-bottom:0}
+.agent-row .item-body h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+.agent-row p{font-size:11px;line-height:1.65}
+.agent-status{font:11px var(--mono);padding:2px 7px;border-radius:2px;border:1px solid #3c5263;color:#9db4c4}
+.agent-status.active{border-color:#5d7f8a;color:#a8d2dc}
+.agent-status.queued{border-color:#8a6f3f;color:#ecc98f}
+.agent-status.attention{border-color:#9a5a44;color:#f2b090}
+@media(max-width:760px){.dept-grid{grid-template-columns:1fr}.dept-card{padding:14px}.agent-row p{font-size:12px}}

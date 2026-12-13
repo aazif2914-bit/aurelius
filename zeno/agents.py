@@ -1,0 +1,88 @@
+"""Agent Army registry: twelve specialist roles in six departments.
+
+Original role definitions for ZENO. Each agent names the existing Brain
+commands it may use; the orchestrator (orchestrator.py) assigns tasks to
+agents and records every run in the audit log, which is what the dashboard
+Agent Army view displays. Nothing here invents activity: an agent with no
+audit rows simply shows as idle.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Department:
+    id: str
+    number: str
+    name: str
+    tagline: str
+
+
+@dataclass(frozen=True)
+class Agent:
+    id: str
+    name: str
+    department: str
+    mission: str
+    commands: tuple[str, ...] = ()
+    # auto: read/draft work may run immediately.
+    # approval_*: side-effecting work is queued for the Boss (see orchestrator).
+    approval: str = "auto"
+
+
+DEPARTMENTS: tuple[Department, ...] = (
+    Department("trading", "01", "Trading Desk", "Market research and strategy testing (paper simulation)"),
+    Department("content", "02", "Content Studio", "Scripts, video and publishing"),
+    Department("ops", "03", "Business Ops", "Workflows, orders and daily operations"),
+    Department("software", "04", "Software Dev", "Plan, build, test and deploy tools"),
+    Department("research", "05", "Research & Intel", "Markets, trends and new opportunities"),
+    Department("growth", "06", "Growth Engine", "Audience, clients and campaigns"),
+    Department("central", "Z", "Central Intelligence", "Memory, review, improvement and guardrails"),
+)
+
+AGENTS: tuple[Agent, ...] = (
+    Agent("trader", "Trader", "trading",
+          "Reviews the paper portfolio and tests strategies in simulation. Never trades real money.",
+          ("paper portfolio",), approval="simulation_only"),
+    Agent("creator", "Creator", "content",
+          "Creates promo reels, draft site pages and listing drafts. Publishing is approval-gated.",
+          ("promo reel", "site forge", "draft listing"), approval="approval_to_publish"),
+    Agent("operator", "Operator", "ops",
+          "Runs the daily briefing, store pulse, order desk and scheduler watchers.",
+          ("briefing", "store status", "orders")),
+    Agent("sales", "Sales", "growth",
+          "Reads the supplier vault and order desk and drafts outreach. Sending is approval-gated.",
+          ("supplier list", "orders"), approval="approval_to_send"),
+    Agent("architect", "Architect", "software",
+          "Designs systems, plans projects and summarises codebases before anything is built.",
+          ("code summary .",)),
+    Agent("builder", "Builder", "software",
+          "Writes and tests code through OpenCode delegation. Dev tasks are approval-gated.",
+          ("git check .",), approval="approval_to_build"),
+    Agent("researcher", "Researcher", "research",
+          "Finds competitor prices, market facts and opportunities with sourced evidence.",
+          ("scout", "competitor", "intel")),
+    Agent("marketer", "Marketer", "growth",
+          "Plans campaigns and ad budgets from your store data and revenue history.",
+          ("ad plan", "intel")),
+    Agent("memory", "Memory", "central",
+          "Recalls sourced facts and keeps objective outcomes in long-term memory.",
+          ("memory about",)),
+    Agent("critic", "Critic", "central",
+          "Reviews outputs, verifies numbers against sources and scores each objective.",
+          ("store doctor",)),
+    Agent("evolver", "Evolver", "central",
+          "Turns critic findings into improvement proposals. Proposes only — never deploys itself.",
+          (), approval="proposal_only"),
+    Agent("guardian", "Guardian", "central",
+          "Enforces approvals, permission rules and safety limits on every objective.",
+          ("approvals",), approval="policy"),
+)
+
+AGENT_BY_ID = {a.id: a for a in AGENTS}
+DEPARTMENT_BY_ID = {d.id: d for d in DEPARTMENTS}
+
+
+def agents_by_department(department_id: str) -> list[Agent]:
+    return [a for a in AGENTS if a.department == department_id]

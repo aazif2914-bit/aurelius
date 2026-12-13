@@ -17,7 +17,8 @@ const ICONS = {
   clock:'M12 7v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
   check:'m5 12 4 4L19 6', sliders:'M4 7h16M4 17h16M8 4v6M16 14v6', close:'m6 6 12 12M6 18 18 6',
   play:'m9 5 11 7-11 7Z', file:'M6 2h8l5 5v15H5V2ZM14 2v6h5M8 13h8M8 17h6',
-  mic:'M12 2a3 3 0 0 1 3 3v6a3 3 0 1 1-6 0V5a3 3 0 0 1 3-3ZM5 11a7 7 0 0 0 14 0M12 18v3M9 21h6'
+  mic:'M12 2a3 3 0 0 1 3 3v6a3 3 0 1 1-6 0V5a3 3 0 0 1 3-3ZM5 11a7 7 0 0 0 14 0M12 18v3M9 21h6',
+  cpu:'M6 6h12v12H6ZM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -70,9 +71,9 @@ async function busy(button, label, fn) {
   const saved=Array.from(button.childNodes);button.disabled=true;button.setAttribute('aria-busy','true');button.textContent=label;
   try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
 }
-const titles={home:'Operations',approvals:'Approvals',memory:'Memory',automation:'Automations',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
+const titles={home:'Operations',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Agent Army',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,connections:loadKeys,voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,connections:loadKeys,voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {$('sidebar').classList.remove('open');$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').setAttribute('aria-label','Open navigation');}
 function route() {
   const [view, params='']=location.hash.slice(1).split('?');activeView=titles[view]?view:'home';
@@ -239,6 +240,43 @@ async function loadVoice() {
     loadMicStatus();
   }catch(error){errorIn($('voices'),error,loadVoice);}
 }
+async function loadArmy() {
+  try {
+    const data = await api('/api/agents');
+    const wrap = $('army-departments'); wrap.replaceChildren();
+    for (const dept of data.departments || []) {
+      const card = node('article', 'dept-card');
+      const head = node('div', 'dept-head');
+      head.append(node('span', 'dept-num', dept.number), node('h3', '', dept.name));
+      card.append(head);
+      if (dept.tagline) card.append(node('p', 'dept-tagline', dept.tagline));
+      for (const agent of dept.agents || []) {
+        const row = node('div', 'agent-row'), body = node('div', 'item-body');
+        const title = node('h3', '');
+        title.append(document.createTextNode(agent.name),
+                     node('span', 'agent-status ' + agent.status,
+                          agent.status === 'idle' ? 'Ready' : agent.status[0].toUpperCase() + agent.status.slice(1)));
+        body.append(title, node('p', '', agent.mission),
+                    node('div', 'item-meta', (agent.runs || agent.queued || agent.failed)
+                      ? `${agent.runs} run(s) · ${agent.queued} queued · ${agent.failed} failed · last ${when(agent.last_run)}`
+                      : 'No runs yet'));
+        row.append(body, action('Assign', () => compose('objective ')));
+        card.append(row);
+      }
+      wrap.append(card);
+    }
+    const recent = data.recent_objectives || [], box = $('army-objectives');
+    box.replaceChildren();
+    if (recent.length) {
+      for (const o of recent) {
+        const row = node('div', 'item-row'), body = node('div', 'item-body');
+        body.append(node('h3', '', o.objective), node('div', 'item-meta', when(o.at)));
+        row.append(body); box.append(row);
+      }
+    } else empty(box, 'No objectives yet', 'Type objective <goal> in the command bar to put the army to work.', 'cpu');
+  } catch (error) { errorIn($('army-departments'), error, loadArmy); }
+}
+$('refresh-army').addEventListener('click', e => busy(e.currentTarget, 'Refreshing…', loadArmy));
 async function loadPrivacy() {
   const results=await Promise.allSettled([api('/api/privacy'),api('/api/audit')]);
   if(results[0].status==='fulfilled') {

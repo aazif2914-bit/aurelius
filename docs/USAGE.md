@@ -198,6 +198,15 @@ Configure WooCommerce in `config/config.json`:
   inbox with working Approve/Deny execution, Connections, Voice Studio with
   previews, Automation/autostart, Audit & Privacy with purge, Ask with
   quick-command chips; 10-second star notice bar). Localhost only.
+- **Agent Army:** `objective <goal>` gives one goal to twelve specialist
+  agents across six departments — Trading Desk (paper-trading simulator
+  only), Content Studio, Business Ops, Software Dev, Research & Intel and
+  Growth Engine — plus central Memory, Critic, Evolver and Guardian staff.
+  Tasks run through the normal Brain commands; publish/send/deploy steps
+  wait in Approvals, the Critic verifies numbers and scores the run, and
+  the Evolver stores improvement proposals for your review. `plan <goal>`
+  dry-runs the assignment, `agents` lists real per-agent run status, and
+  the dashboard Agent Army view shows all departments with live status.
 - **Service mode:** `python main.py service` runs the browser dashboard +
   scheduler daemon headless, with no window.
 - **Autostart at login:** `autostart on` / `autostart off` /

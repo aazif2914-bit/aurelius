@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Agent Army: twelve specialist agents in six departments (Trading Desk,
+  Content Studio, Business Ops, Software Dev, Research & Intel, Growth
+  Engine) plus central Memory/Critic/Evolver/Guardian staff. One
+  `objective <goal>` directive plans, assigns, executes and reviews work
+  through existing Brain commands; publish/send/deploy steps queue for
+  approval, Trader stays paper-simulation only, and Evolver proposals are
+  stored for review rather than auto-deployed. New Agent Army dashboard
+  view shows real per-agent status from the audit log.
 - Default launch is now a desktop app: double-clicking `Zeno.bat` (or running
   `python main.py`) opens one native ZENO window with the scheduler inside —
   no separate Chrome tab or localhost URL to manage. The browser dashboard

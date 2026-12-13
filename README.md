@@ -102,6 +102,9 @@ learn youtube <channel-or-video-url> # ingest + extract facts
 watch youtube <channel-url>          # approval-gated account watcher
 watch instagram <handle>             # approval-gated, capped
 approvals                            # review important actions
+objective <goal>                     # Agent Army: plan -> assign 12 agents -> execute -> review
+plan <goal>                          # dry-run plan for an objective
+agents                               # the 12 agents in 6 departments, with real run status
 briefing                             # company morning briefing
 profit 40 99 12                      # cost, price, fees -> margin math
 store status                         # WooCommerce pulse

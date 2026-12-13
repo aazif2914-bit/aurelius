@@ -47,16 +47,16 @@ def main():
                 assert results["layout_shift"] <= .1
                 for width,height in [(1440,1000),(1366,768),(1024,768),(768,1024),(390,844),(320,740)]:
                     page.set_viewport_size({"width":width,"height":height})
-                    for view in ["home","approvals","memory","automation","connections","voice","privacy"]:
+                    for view in ["home","approvals","memory","automation","army","connections","voice","privacy"]:
                         page.goto(base+"/#"+view)
                         page.locator("#view-"+view).wait_for(state="visible")
                         # Wait for view data, rather than arbitrary screenshot sleeps.
-                        selector={"home":"#brief .brief-item","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
+                        selector={"home":"#brief .brief-item","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
                         page.locator(selector).first.wait_for()
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overflow: {width}/{view}"
                         assert page.locator("h1:visible").count()==1
                         if width in [1440,390]:page.screenshot(path=str(OUT/f"{view}-{width}.png"),full_page=True)
-                    results["viewports"].append({"width":width,"height":height,"views":7,"overflow":False})
+                    results["viewports"].append({"width":width,"height":height,"views":8,"overflow":False})
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#menu-toggle").click()
                 page.locator('a[data-view="memory"]').click()
@@ -144,6 +144,12 @@ window.SpeechRecognition = class {
                 page.locator("#wake-toggle").click()
                 assert page.locator("#wake-toggle").get_attribute("aria-pressed")=="false"
                 results["interactions"].append("Fake speech device: push-to-talk and Hey Zeno wake word both run real Brain directives")
+                page.goto(base+"/?army-check#army")
+                page.locator("#army-departments .dept-card").first.wait_for()
+                assert page.locator("#army-departments .dept-card").count()==7
+                page.locator("#army-departments .agent-row button").first.click()
+                assert page.locator("#q").input_value()=="objective "
+                results["interactions"].append("Agent Army renders six departments plus central staff; Assign focuses an objective directive")
                 page.route("**/api/status",lambda route:route.abort())
                 page.goto(base+"/#home")
                 page.wait_for_function("() => document.getElementById('sidebar-status').textContent.includes('Service unavailable')")

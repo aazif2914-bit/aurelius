@@ -43,6 +43,9 @@ HELP = """Commands:
   run watchers             run due watchers now
   approvals                pending important actions
   approve <id> / deny <id> decide
+  objective <goal>         Agent Army: plan -> assign to 12 agents -> execute -> review
+  plan <goal>              dry-run plan for an objective (nothing executes)
+  agents                   list the 12 agents and their real run status
   briefing                 company morning briefing
   profit <cost> <price> [fees] [shipping]
   store status             WooCommerce pulse
@@ -122,6 +125,17 @@ class Brain:
             return "Standing by, Boss."
         if low == "help":
             return HELP
+        if low in ("agents", "agent army", "army", "departments"):
+            from .orchestrator import agents_status_text
+            return agents_status_text(m)
+        if low.startswith("objective ") or low.startswith("plan "):
+            parts = t.split(None, 1)
+            goal = parts[1].strip() if len(parts) > 1 else ""
+            if not goal:
+                return ("Give me a goal, Boss — e.g. `objective research competitors "
+                        "and draft a listing for Widget`.")
+            from .orchestrator import run_objective
+            return run_objective(self, goal, execute=low.startswith("objective"))
         if low.startswith("remember:") or low.startswith("remember "):
             fact = t.split(":", 1)[1].strip() if ":" in t else t[9:].strip()
             rid = m.remember(fact, source="boss")
