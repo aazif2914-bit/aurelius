@@ -81,6 +81,7 @@ function route() {
   document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+activeView);
   document.querySelectorAll('[data-view]').forEach(el=>{if(el.dataset.view===activeView)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
   $('view-title').textContent=titles[activeView];document.title=`Zeno · ${titles[activeView]}`;closeMenu();
+  if (typeof stopSpectrum === 'function') stopSpectrum();
   if(activeView==='memory') $('memory-query').value=new URLSearchParams(params).get('q')||'';
   if(viewLoaders[activeView]) viewLoaders[activeView]();
 }
@@ -298,10 +299,25 @@ async function loadArmy() {
     if (recent.length) {
       for (const o of recent) {
         const row = node('div', 'item-row'), body = node('div', 'item-body');
-        const done = (o.tasks || []).filter(t => t.status === 'done').length;
-        const total = (o.tasks || []).length;
+        const tasks = o.tasks || [];
+        const done = tasks.filter(t => t.status === 'done').length;
         body.append(node('h3', '', o.objective),
-                    node('div', 'item-meta', `${o.status || 'done'} · ${total ? `${done}/${total} tasks` : 'recorded'} · ${when(o.at)}`));
+                    node('div', 'item-meta', `${o.status || 'done'} · ${tasks.length ? `${done}/${tasks.length} tasks` : 'recorded'} · ${when(o.at)}`));
+        if (tasks.length) {
+          const trace = node('details', 'agent-trace');
+          const summary = node('summary', '', `Execution trace (${done}/${tasks.length})`);
+          trace.append(summary);
+          for (const t of tasks) {
+            const secs = (t.updated_at && t.created_at) ? Math.max(0, Math.round(t.updated_at - t.created_at)) : null;
+            const line = node('div', 'trace-row');
+            line.append(node('span', 'trace-status ' + t.status, t.status),
+                        node('span', 'trace-title', `${t.agent_id}: ${t.title}`),
+                        node('span', 'trace-chip', secs != null ? secs + 's' : ''));
+            if (t.output) line.append(node('p', 'trace-output', t.output));
+            trace.append(line);
+          }
+          body.append(trace);
+        }
         row.append(body); box.append(row);
       }
     } else empty(box, 'No objectives yet', 'Type objective <goal> in the command bar to put the army to work.', 'cpu');
@@ -445,6 +461,42 @@ async function loadMicLevel(){
     if (status.error) text.textContent = 'Microphone stream error: ' + status.error;
   } catch (error) { text.textContent = 'Microphone level unavailable — check the local service.'; }
 }
+let spectrumStream = null, spectrumCtx = null, spectrumRAF = 0;
+function stopSpectrum() {
+  cancelAnimationFrame(spectrumRAF);
+  if (spectrumStream) spectrumStream.getTracks().forEach(track => track.stop());
+  spectrumStream = null; spectrumCtx = null;
+  const button = $('spectrum-toggle');
+  if (button) button.textContent = 'Show live spectrum';
+}
+$('spectrum-toggle').addEventListener('click', async e => {
+  if (spectrumStream) { stopSpectrum(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    spectrumStream = stream;
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    spectrumCtx = ctx;
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 64;
+    source.connect(analyser);
+    const canvas = $('spectrum'), g = canvas.getContext('2d');
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    const draw = () => {
+      analyser.getByteFrequencyData(data);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.fillStyle = '#d9ad76';
+      for (let i = 0; i < 9; i++) {
+        const v = data[Math.floor(i * data.length / 9)] / 255;
+        const h = Math.max(2, v * canvas.height);
+        g.fillRect(i * 29 + 2, canvas.height - h, 22, h);
+      }
+      spectrumRAF = requestAnimationFrame(draw);
+    };
+    draw();
+    e.currentTarget.textContent = 'Hide live spectrum';
+  } catch (error) { setError('mic-panel-error', 'Microphone spectrum unavailable: ' + error.message); }
+});
 $('wake-service-toggle').addEventListener('click', async e => {
   setError('mic-panel-error');
   try {

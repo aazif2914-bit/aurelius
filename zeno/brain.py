@@ -944,6 +944,238 @@ class Brain:
             r = deploy_staging(target)
             return f"Staging deploy done, Boss: {r.get('detail')}" if r.get("ok") else f"Boss: {r.get('detail')}"
 
+        # ── Agent gaps pass: circuit, skills, heal, office, music, home ────
+        if low.startswith("circuit "):
+            from .circuit import advise
+            r = advise(t[len("circuit "):].strip())
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')} Known: {', '.join(r.get('known_components') or [])}."
+            lines = [f"Circuit: {r['board']} — {r['board_note']}"]
+            for w in r["wiring"]:
+                lines.append(f"• {w['component']}: {w['from']} -> {w['to']}" + (f" ({w['note']})" if w["note"] else ""))
+            lines += [f"⚠ {x}" for x in r["warnings"]]
+            lines.append("\nStarter sketch:\n" + r["sketch"])
+            return "\n".join(lines)
+        if low.startswith("forge skill "):
+            from .config import autonomy_allows
+            rest = t[len("forge skill "):].strip()
+            name, sep, desc = rest.partition("|")
+            if not sep:
+                return "Usage: forge skill <name> | <what it should do>"
+            if not autonomy_allows("build"):
+                ok_now, aid = m.request_action(
+                    "dev_task", f"forge skill {name.strip()}",
+                    json.dumps({"prompt": f"Create a ZENO runtime skill module data/skills/{name.strip()}.py "
+                                          f"defining run(query: str) -> str that does: {desc.strip()}",
+                                "cwd": "."}))
+                return (f"Skill forge queued as approval #{aid}, Boss — `approve {aid}` to build it."
+                        if not ok_now else "Done.")
+            from .skills import forge_skill
+            r = forge_skill(name.strip(), desc.strip())
+            return (f"Skill forged and sandbox-tested, Boss: {r['skill']} ({r['path']}). "
+                    f"Run it with `skill run {r['skill']} | <query>`."
+                    if r.get("ok") else f"Skill forge failed, Boss: {r.get('detail')}")
+        if low == "skills":
+            from .skills import list_skills
+            rows = list_skills()
+            return ("\n".join(f"• {s['name']}: {s.get('description', '')}" for s in rows)
+                    if rows else "No forged skills yet, Boss — `forge skill <name> | <purpose>`.")
+        if low.startswith("skill run "):
+            from .skills import run_skill
+            name, sep, query = t[len("skill run "):].partition("|")
+            r = run_skill(name.strip(), query.strip() if sep else "")
+            return r["output"] if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low == "heal status":
+            from .heal import heal_status_text
+            return heal_status_text(m)
+        if low == "self heal":
+            from .heal import propose_repairs
+            return propose_repairs(self)
+        if low.startswith("converse"):
+            from .ears import converse_loop
+            bits = low.split()
+            turns = int(bits[1]) if len(bits) > 1 and bits[1].isdigit() else 10
+            r = converse_loop(self, max_turns=turns)
+            return f"Conversation done, Boss: {r['turns']} turn(s)."
+        if low.startswith("office doc ") or low.startswith("office pdf "):
+            from .office import make_docx, make_pdf
+            kind = "doc" if low.startswith("office doc ") else "pdf"
+            rest = t[len(f"office {kind} "):].strip()
+            title, sep, body = rest.partition("|")
+            lines = [ln.strip() for ln in body.replace(";", "\n").split("\n") if ln.strip()] if sep else []
+            r = make_docx(title.strip(), lines) if kind == "doc" else make_pdf(title.strip(), lines)
+            return f"Office document ready, Boss: {r['path']}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("office sheet "):
+            from .office import make_xlsx, parse_csv_rows
+            rest = t[len("office sheet "):].strip()
+            title, sep, body = rest.partition("|")
+            if not sep:
+                return "Usage: office sheet <title> | <cell|cell;cell|cell>"
+            r = make_xlsx(title.strip(), parse_csv_rows(body))
+            return f"Spreadsheet ready, Boss: {r['path']}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("office slides "):
+            from .office import make_pptx
+            rest = t[len("office slides "):].strip()
+            title, sep, body = rest.partition("|")
+            bullets = [b.strip() for b in (body or "").split(";") if b.strip()]
+            r = make_pptx(title.strip(), bullets)
+            return f"Slides ready, Boss: {r['path']}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low == "spotify status" or low.startswith("spotify search ") or low.startswith("spotify play "):
+            from .spotify import play_uri, search_tracks, spotify_status
+            if low == "spotify status":
+                st = spotify_status()
+                return f"Spotify, Boss: {st['detail']}."
+            q = t.split(" ", 2)[2].strip() if len(t.split(" ", 2)) > 2 else ""
+            found = search_tracks(q)
+            if not found.get("ok"):
+                return f"Boss: {found.get('detail')}"
+            if low.startswith("spotify play "):
+                if not found["tracks"]:
+                    return "Spotify found nothing to play, Boss."
+                uri = found["tracks"][0]["uri"]
+                r = play_uri(uri)
+                return (f"Playing on Spotify, Boss: {found['tracks'][0]['name']}."
+                        if r.get("ok") else f"Boss: {r.get('detail')}")
+            return "\n".join(f"• {x['name']} — {x['artist']}" for x in found["tracks"]) \
+                or "Spotify found nothing, Boss."
+        if low == "home list" or low.startswith("home on ") or low.startswith("home off ") or low == "home status":
+            from .smarthome import call_service, home_status, list_entities
+            if low == "home status":
+                st = home_status()
+                return f"Smart home, Boss: {st['detail']}."
+            if low == "home list":
+                r = list_entities()
+                if not r.get("ok"):
+                    return f"Boss: {r.get('detail')}"
+                return "\n".join(f"• {e['entity_id']} = {e['state']}" for e in r["entities"]) \
+                    or "No controllable entities found, Boss."
+            action = "on" if low.startswith("home on ") else "off"
+            entity = t.split(" ", 2)[2].strip() if len(t.split(" ", 2)) > 2 else ""
+            r = call_service(entity, action)
+            return f"Smart home: {entity} turn_{action} done, Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("route "):
+            from .geo import route
+            rest = t[len("route "):].strip()
+            src, sep, dst = rest.partition(" to ")
+            if not sep:
+                return "Usage: route <from> to <to>"
+            r = route(src.strip(), dst.strip())
+            if not r.get("ok"):
+                return f"Boss: {r.get('detail')}"
+            return (f"Route, Boss: {r['from']['name']} → {r['to']['name']}: "
+                    f"{r['straight_km']} km straight-line (~{r['est_road_km']} km by road estimate). {r['note']}")
+        if low.startswith("calendar add "):
+            from .workstation import add_event, parse_duration
+            rest = t[len("calendar add "):].strip()
+            title, sep, when = rest.partition("|")
+            secs = parse_duration(when.strip()) if sep else None
+            if secs is None:
+                return "Usage: calendar add <title> | <in 2h|tomorrow|in 30m>"
+            add_event(title.strip(), secs)
+            return f"Calendar event set, Boss: {title.strip()}."
+        if low == "calendar":
+            from .workstation import list_events
+            import time as _time
+            rows = list_events()
+            if not rows:
+                return "Calendar clear, Boss. Add one with `calendar add <title> | <when>`."
+            return "\n".join(
+                f"• {e['title']} — {_time.strftime('%d %b %H:%M', _time.localtime(e['due_at']))}"
+                for e in rows)
+        if low == "clipboard sentry":
+            from .workstation import clipboard_get, clipboard_report
+            report = clipboard_report(clipboard_get())
+            return f"Clipboard sentry, Boss: {report['summary']}."
+        if low.startswith("freeze ") or low.startswith("thaw "):
+            from .workstation import freeze_process, thaw_process
+            verb = "freeze" if low.startswith("freeze ") else "thaw"
+            target = t[len(verb) + 1:].strip()
+            if not target:
+                return f"Usage: {verb} <process name or pid>"
+            if verb == "freeze":
+                ok_now, aid = m.request_action(
+                    "system_command", f"freeze process: {target}",
+                    json.dumps({"freeze": target}))
+                if not ok_now:
+                    return f"Approval #{aid} required — `approve {aid}` to freeze {target}."
+                r = freeze_process(target)
+            else:
+                r = thaw_process(target)
+            return f"Process {verb} {'done' if r.get('ok') else 'failed'}, Boss: {r.get('detail')}"
+        if low.startswith("brightness "):
+            from .workstation import set_brightness
+            bits = low.split()
+            if len(bits) < 2 or not bits[1].isdigit():
+                return "Usage: brightness <0-100>"
+            r = set_brightness(int(bits[1]))
+            return f"Brightness {r.get('level')}, Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("wifi "):
+            from .workstation import wifi_set
+            arg = low.split(None, 1)[1].strip()
+            if arg not in ("on", "off"):
+                return "Usage: wifi on|off"
+            r = wifi_set(arg == "on")
+            return f"Wi-Fi {arg}, Boss: {r.get('detail')}" if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("theme "):
+            from .workstation import set_theme
+            arg = low.split(None, 1)[1].strip()
+            if arg not in ("dark", "light"):
+                return "Usage: theme dark|light"
+            r = set_theme(arg == "dark")
+            return r.get("detail", "done") + ", Boss." if r.get("ok") else f"Boss: {r.get('detail')}"
+        if low.startswith("mcp "):
+            from .mcp_client import configured_servers, with_server
+            rest = t[4:].strip()
+            if rest == "servers" or not rest:
+                rows = configured_servers()
+                return ("\n".join(f"• {s['name']}: {s['command']} {' '.join(s['args'])}" for s in rows)
+                        if rows else "No MCP servers configured — add mcp_servers to config/config.json.")
+            if rest.startswith("tools "):
+                server = rest[len("tools "):].strip()
+                r = with_server(server, lambda c: c.list_tools())
+                if not r.get("ok"):
+                    return f"Boss: {r.get('detail')}"
+                return "\n".join(f"• {tool.get('name')}: {tool.get('description', '')[:80]}"
+                                 for tool in r["result"]) or "No tools listed, Boss."
+            if rest.startswith("call "):
+                body = rest[len("call "):].strip()
+                server, sep, tool = body.partition(" ")
+                tool, sep2, argtxt = tool.partition("|")
+                args = {}
+                if sep2:
+                    try:
+                        args = json.loads(argtxt.strip() or "{}")
+                    except ValueError:
+                        return "Boss: tool arguments must be JSON after |."
+                r = with_server(server.strip(), lambda c: c.call_tool(tool.strip(), args))
+                if not r.get("ok"):
+                    return f"Boss: {r.get('detail')}"
+                return f"MCP {server.strip()}.{tool.strip()}, Boss:\n{json.dumps(r['result'], indent=2)[:1800]}"
+            return "Usage: mcp servers | mcp tools <server> | mcp call <server> <tool> | <json args>"
+        if low == "discord status":
+            from .discord_bot import discord_status
+            st = discord_status()
+            return f"Discord, Boss: installed={st['installed']} configured={st['configured']} — {st['detail']}."
+        if low == "discord on":
+            from .discord_bot import start_bot
+            r = start_bot(self)
+            return r["detail"] if r.get("ok") else f"Boss: {r['detail']}"
+        if low == "update check":
+            from .updater import check_latest
+            r = check_latest()
+            return (f"Latest ZENO on GitHub, Boss: {r['sha']} — {r['message']} ({r['date']})."
+                    if r.get("ok") else f"Boss: {r.get('detail')}")
+        if low == "update apply":
+            from .updater import apply_update
+            ok_now, aid = m.request_action("deploy", "update ZENO (git pull --ff-only)")
+            if not ok_now:
+                auto = self._exec_if_auto("deploy", aid)
+                if auto is not None:
+                    return auto
+                return f"Approval #{aid} required — `approve {aid}` to update."
+            r = apply_update()
+            return f"Update done, Boss: {r.get('detail')}" if r.get("ok") else f"Boss: {r.get('detail')}"
+
         # ── Phase G: network guard + vault ─────────────────────────────────
         if low == "net scan":
             ok_now, aid = m.request_action("network_scan", "scan local network (ping sweep + ARP)",
@@ -1407,10 +1639,16 @@ class Brain:
                              + ", ".join(d["ip"] for d in cmp["new_devices"]))
             return "\n".join(lines)
         if kind == "system_command":
-            from .workstation import kill_process, run_shell
+            from .workstation import freeze_process, kill_process, run_shell, thaw_process
             if data.get("kill"):
                 r = kill_process(data["kill"])
                 return f"Kill: {r['detail']}" if r["ok"] else f"Kill failed: {r['detail']}"
+            if data.get("freeze"):
+                r = freeze_process(str(data["freeze"]))
+                return f"Process frozen, Boss: {r.get('detail')}" if r.get("ok") else f"Freeze failed: {r.get('detail')}"
+            if data.get("thaw"):
+                r = thaw_process(str(data["thaw"]))
+                return f"Process resumed, Boss: {r.get('detail')}" if r.get("ok") else f"Resume failed: {r.get('detail')}"
             r = run_shell(data.get("shell", ""))
             return (f"Shell rc={r['rc']}:\n{r['stdout'][:1500]}" if r["stdout"]
                     else f"Shell rc={r['rc']}: {r['stderr'][:500]}")

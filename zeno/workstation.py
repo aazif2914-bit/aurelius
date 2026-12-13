@@ -451,3 +451,176 @@ def run_shell(command: str, timeout: int = 120) -> dict:
         return {"ok": False, "rc": -1, "stdout": "", "stderr": "timed out"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "rc": -1, "stdout": "", "stderr": str(e)[:300]}
+
+
+# ── process freeze/thaw, display, network, theme (Windows-first) ─────────────
+
+def _find_pid(name_or_pid: str) -> int | None:
+    target = str(name_or_pid or "").strip()
+    if target.isdigit():
+        return int(target)
+    for p in list_processes(limit=200):
+        if target.lower() in (p.get("name") or "").lower():
+            return int(p["pid"])
+    return None
+
+
+def _suspend_pid(pid: int) -> bool:
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(0x0800, False, pid)  # PROCESS_SUSPEND_RESUME
+    if not handle:
+        return False
+    try:
+        return bool(ctypes.windll.ntdll.NtSuspendProcess(handle) == 0)  # type: ignore[attr-defined]
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _resume_pid(pid: int) -> bool:
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    handle = kernel32.OpenProcess(0x0800, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(ctypes.windll.ntdll.NtResumeProcess(handle) == 0)  # type: ignore[attr-defined]
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def freeze_process(name_or_pid: str) -> dict:
+    """Suspend (freeze) a process without killing it. Windows only."""
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "process freeze is Windows-only"}
+    pid = _find_pid(name_or_pid)
+    if pid is None:
+        return {"ok": False, "detail": f"process not found: {name_or_pid}"}
+    try:
+        ok = _suspend_pid(pid)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+    return {"ok": ok, "pid": pid, "detail": "frozen" if ok else "freeze failed (permissions?)"}
+
+
+def thaw_process(name_or_pid: str) -> dict:
+    """Resume a frozen process. Windows only."""
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "process thaw is Windows-only"}
+    pid = _find_pid(name_or_pid)
+    if pid is None:
+        return {"ok": False, "detail": f"process not found: {name_or_pid}"}
+    try:
+        ok = _resume_pid(pid)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:200]}
+    return {"ok": ok, "pid": pid, "detail": "resumed" if ok else "resume failed"}
+
+
+def set_brightness(level: int) -> dict:
+    """Set monitor brightness 0-100 via WMI (Windows, may need admin)."""
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "brightness control is Windows-only"}
+    level = max(0, min(100, int(level)))
+    ps = (f"(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods)"
+          f".WmiSetBrightness(1,{level})")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       capture_output=True, text=True, timeout=30)
+    ok = r.returncode == 0
+    return {"ok": ok, "level": level,
+            "detail": "brightness set" if ok else ((r.stderr or r.stdout or "failed").strip()[:250])}
+
+
+def wifi_set(on: bool) -> dict:
+    """Disconnect/connect Wi-Fi via netsh (Windows)."""
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "Wi-Fi control is Windows-only"}
+    cmd = ["netsh", "wlan", "disconnect"] if not on else ["netsh", "wlan", "connect", "name=*"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    return {"ok": r.returncode == 0, "on": bool(on),
+            "detail": ((r.stdout or "") + (r.stderr or "")).strip()[:250]}
+
+
+def set_theme(dark: bool) -> dict:
+    """Toggle Windows light/dark app theme for the current user."""
+    if sys.platform != "win32":
+        return {"ok": False, "detail": "theme control is Windows-only"}
+    try:
+        import winreg
+
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                               r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        winreg.SetValueEx(key, "AppsUseLightTheme", 0, winreg.REG_DWORD, 0 if dark else 1)
+        winreg.SetValueEx(key, "SystemUsesLightTheme", 0, winreg.REG_DWORD, 0 if dark else 1)
+        winreg.CloseKey(key)
+        import ctypes
+
+        ctypes.windll.user32.SendMessageTimeoutW(  # type: ignore[attr-defined]
+            0xFFFF, 0x001A, 0, "ImmersiveColorSet", 0x0002, 5000, None)
+        return {"ok": True, "detail": "dark theme on" if dark else "light theme on"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)[:250]}
+
+
+# ── clipboard sentry (local heuristics; secrets are flagged, never echoed) ───
+
+def clipboard_report(text: str) -> dict:
+    t = text or ""
+    urls = re.findall(r"https?://\S+", t)
+    emails = re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", t)
+    is_json = False
+    try:
+        json.loads(t)
+        is_json = True
+    except Exception:
+        pass
+    code_like = bool(re.search(r"(^|\n)\s*(def |class |import |function |const |let |var |#include)", t)) \
+        or t.count("{") > 3 or "=>" in t
+    secret_like = bool(re.search(r"(sk-[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{12,}|(api[_-]?key|password|secret)\s*[:=]\s*\S+)", t, re.I))
+    return {
+        "chars": len(t), "lines": t.count("\n") + (1 if t else 0),
+        "words": len(t.split()), "urls": urls[:5], "emails": emails[:5],
+        "is_json": is_json, "code_like": code_like, "secret_like": secret_like,
+        "summary": (f"{t.count(chr(10)) + 1} line(s), {len(t.split())} word(s)"
+                    + (", JSON" if is_json else "") + (", code-like" if code_like else "")
+                    + (f", {len(urls)} URL(s)" if urls else "")
+                    + (" · WARNING: looks like it contains a secret — do not paste it into chat/tools" if secret_like else "")),
+    }
+
+
+# ── calendar (local JSON events) ─────────────────────────────────────────────
+
+CALENDAR_FILE = DATA_DIR / "calendar.json"
+
+
+def _load_calendar() -> list[dict]:
+    try:
+        return json.loads(CALENDAR_FILE.read_text(encoding="utf-8")) if CALENDAR_FILE.exists() else []
+    except (OSError, ValueError):
+        return []
+
+
+def _save_calendar(events: list[dict]) -> None:
+    CALENDAR_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CALENDAR_FILE.write_text(json.dumps(events, indent=2), encoding="utf-8")
+
+
+def add_event(title: str, due_in_seconds: float) -> dict:
+    title = (title or "").strip()
+    if not title:
+        return {"ok": False, "detail": "event title required"}
+    events = _load_calendar()
+    ev = {"title": title, "due_at": time.time() + float(due_in_seconds)}
+    events.append(ev)
+    _save_calendar(events)
+    return {"ok": True, "event": ev}
+
+
+def list_events(upcoming_only: bool = True, limit: int = 20) -> list[dict]:
+    now = time.time()
+    events = sorted(_load_calendar(), key=lambda e: e.get("due_at", 0))
+    if upcoming_only:
+        events = [e for e in events if e.get("due_at", 0) >= now]
+    return events[:limit]

@@ -400,6 +400,39 @@ def wake_service_status() -> dict:
             "mode": _stream_state.get("mode") or "off"}
 
 
+def converse_loop(brain, max_turns: int = 10, listen_fn=None, speak_fn=None) -> dict:
+    """Hands-free conversation: listen -> Brain -> speak, until silence/exit.
+
+    Terminal-first (the dashboard mic button is the one-shot equivalent).
+    While Zeno speaks, listening is paused because speak() blocks, which
+    gives simple echo protection without a full-duplex audio pipeline.
+    """
+    listen = listen_fn or listen_once
+    turns = 0
+    heard_any = False
+    while turns < max(1, int(max_turns)):
+        res = listen(timeout_s=10)
+        text = (res.get("text") or "").strip() if res.get("ok") else ""
+        if not text:
+            break
+        heard_any = True
+        if text.lower() in ("exit", "quit", "stop", "goodbye"):
+            break
+        reply = brain.handle(text)
+        turns += 1
+        if getattr(brain, "voice_on", False):
+            try:
+                if speak_fn is not None:
+                    speak_fn(" ".join(reply.split())[:400])
+                else:
+                    from .voice import speak as _speak
+
+                    _speak(" ".join(reply.split())[:400], getattr(brain, "voice_profile", None))
+            except Exception:
+                pass
+    return {"ok": True, "turns": turns, "heard": heard_any}
+
+
 def scribe_meeting(memory, wav_path: str) -> dict:
     """Transcribe a meeting recording into memory + a saved transcript."""
     res = transcribe_file(wav_path)

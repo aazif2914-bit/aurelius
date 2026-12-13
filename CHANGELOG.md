@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ## [Unreleased]
 
 ### Changed
+- Gap features from reference inspection (original implementations):
+  Skill Crucible (forge sandbox-tested runtime skills), self-heal analysis
+  and repair queueing, circuit advisor with pinouts/sketches, Office
+  doc/xlsx/pptx/pdf generation, Spotify search/playback, Home Assistant
+  smart-home control, geocoded routes, process freeze/thaw, brightness/
+  Wi-Fi/theme controls, clipboard sentry, calendar events, voice
+  conversation loop, minimal MCP stdio client, Discord bot, update checks,
+  live spectrum visualizer, and expandable execution traces in the Army view.
 - Wake word fixed Brahma-style: the background wake service now streams the
   microphone continuously with RMS voice-activity segmentation (sounddevice)
   and transcribes segments offline-first, instead of respawned 5-second

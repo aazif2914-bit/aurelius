@@ -104,7 +104,12 @@ COMMAND_AGENT_PREFIXES: tuple[tuple[str, str], ...] = (
     ("scout", "researcher"), ("competitor", "researcher"), ("intel", "researcher"),
     ("memory about", "memory"), ("remember", "memory"), ("privacy", "memory"), ("purge", "memory"),
     ("approvals", "guardian"), ("approve", "guardian"), ("deny", "guardian"),
-    ("autonomy", "guardian"), ("proactive", "critic"),
+    ("autonomy", "guardian"), ("proactive", "critic"), ("clipboard sentry", "critic"),
+    ("circuit", "builder"), ("forge skill", "builder"), ("skill run", "builder"), ("skills", "builder"),
+    ("mcp", "builder"), ("update", "guardian"), ("self heal", "critic"), ("heal status", "critic"),
+    ("office", "creator"), ("spotify", "creator"),
+    ("home", "operator"), ("calendar", "operator"), ("discord", "operator"),
+    ("route", "researcher"),
 )
 
 

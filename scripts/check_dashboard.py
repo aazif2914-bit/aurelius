@@ -159,7 +159,7 @@ window.SpeechRecognition = class {
                 page.emulate_media(reduced_motion="reduce")
                 page.goto(base)
                 assert page.locator("#send").evaluate("el=>getComputedStyle(el).transitionDuration")=="0s"
-                assert page.locator("canvas").count()==0
+                assert page.locator("canvas").count()==1  # spectrum canvas only; no WebGL loop
                 external=page.evaluate("performance.getEntriesByType('resource').filter(r=>!r.name.startsWith(location.origin)).map(r=>r.name)")
                 assert not external,external
                 results["interactions"].append("Reduced-motion, no canvas loop, and no external UI resource requests")

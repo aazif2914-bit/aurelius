@@ -1,0 +1,68 @@
+"""Smart home via Home Assistant REST (lights, switches, climate, media).
+
+Config: `smarthome` block in config/config.json
+({"base_url": "http://homeassistant.local:8123", "token": "..."}) or
+HOMEASSISTANT_URL / HOMEASSISTANT_TOKEN env vars. Without config, every
+function returns an honest not-configured detail.
+"""
+from __future__ import annotations
+
+import os
+
+import requests
+
+from .config import load_settings
+
+_DEVICE_DOMAINS = ("light", "switch", "climate", "fan", "media_player", "cover", "lock")
+
+
+def _cfg() -> dict:
+    cfg = load_settings().get("smarthome") or {}
+    return {
+        "base_url": (cfg.get("base_url") or os.environ.get("HOMEASSISTANT_URL") or "").rstrip("/"),
+        "token": cfg.get("token") or os.environ.get("HOMEASSISTANT_TOKEN") or "",
+    }
+
+
+def _headers(cfg: dict) -> dict:
+    return {"Authorization": f"Bearer {cfg['token']}", "Content-Type": "application/json"}
+
+
+def home_status() -> dict:
+    cfg = _cfg()
+    return {"configured": bool(cfg["base_url"] and cfg["token"]),
+            "base_url": cfg["base_url"] or None,
+            "detail": "Home Assistant connected configuration present" if cfg["base_url"] and cfg["token"]
+                      else "not configured — set smarthome.base_url/token in config/config.json"}
+
+
+def list_entities() -> dict:
+    cfg = _cfg()
+    if not (cfg["base_url"] and cfg["token"]):
+        return {"ok": False, "detail": home_status()["detail"]}
+    r = requests.get(f"{cfg['base_url']}/api/states", headers=_headers(cfg), timeout=30)
+    if r.status_code >= 400:
+        return {"ok": False, "detail": f"Home Assistant HTTP {r.status_code}: {r.text[:200]}"}
+    entities = []
+    for s in r.json() or []:
+        eid = s.get("entity_id") or ""
+        if eid.split(".")[0] in _DEVICE_DOMAINS:
+            entities.append({"entity_id": eid, "state": s.get("state"),
+                             "name": (s.get("attributes") or {}).get("friendly_name", eid)})
+    return {"ok": True, "entities": entities[:50]}
+
+
+def call_service(entity_id: str, action: str) -> dict:
+    cfg = _cfg()
+    if not (cfg["base_url"] and cfg["token"]):
+        return {"ok": False, "detail": home_status()["detail"]}
+    eid = (entity_id or "").strip()
+    domain = eid.split(".")[0] if "." in eid else ""
+    service = (action or "").lower()
+    if domain not in _DEVICE_DOMAINS or service not in ("on", "off", "toggle"):
+        return {"ok": False, "detail": "usage: home on|off <light.living_room> (entity id with domain)"}
+    r = requests.post(f"{cfg['base_url']}/api/services/{domain}/turn_{service}",
+                      json={"entity_id": eid}, headers=_headers(cfg), timeout=30)
+    if r.status_code >= 400:
+        return {"ok": False, "detail": f"Home Assistant HTTP {r.status_code}: {r.text[:200]}"}
+    return {"ok": True, "entity_id": eid, "service": f"turn_{service}"}

@@ -118,6 +118,21 @@ quote <sym> / backtest <sym>         # live market data + simulation backtest
 trade buy|sell <sym> <qty>           # broker order when configured, else paper fallback
 leads / lead add / ad insights       # CRM pipeline + real Meta Ads insights
 deploy staging                       # push HEAD to the staging branch
+circuit <components>                 # pinouts + starter Arduino sketch
+forge skill <name> | <purpose>       # Crucible: generate -> sandbox-test -> register a skill
+skills / skill run <name> | <query>  # list/run forged skills
+self heal / heal status              # failure analysis + repair dev tasks
+converse [turns]                     # hands-free voice conversation loop (terminal)
+office doc|sheet|slides|pdf …        # Word/Excel/PowerPoint/PDF generation
+spotify search|play <query>          # Spotify catalog + playback (needs token)
+home list|on|off                     # Home Assistant devices
+route <from> to <to>                 # geocoded route distance
+calendar add <title> | <when>        # local calendar events
+clipboard sentry                     # analyse clipboard (flags secrets)
+freeze/thaw, brightness, wifi, theme # deeper Windows controls
+mcp servers|tools|call               # MCP stdio servers from config
+discord on                           # Discord bot via the Brain (optional dep)
+update check                         # latest GitHub commit check
 briefing                             # company morning briefing
 profit 40 99 12                      # cost, price, fees -> margin math
 store status                         # WooCommerce pulse

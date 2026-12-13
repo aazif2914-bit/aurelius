@@ -225,6 +225,23 @@ Configure WooCommerce in `config/config.json`:
   `ads.account_id` are configured.
 - **Deploy:** `deploy staging [path]` pushes HEAD to origin's staging
   branch (policy-gated like other deploys).
+- **Gap-feature commands:** `circuit <components>` (pinouts, warnings and a
+  starter Arduino sketch for Uno/ESP32/Pro Mini + DHT11/HC-SR04/SG90/LED/PIR);
+  `forge skill <name> | <purpose>` generates a runtime skill into
+  `data/skills/`, sandbox-tests it in a subprocess, and registers it only
+  on pass (`skills`, `skill run <name> | <query>`); `self heal` /
+  `heal status` analyse repeated audit failures and queue repair dev
+  tasks; `office doc|sheet|slides|pdf <title> | <body>` writes documents
+  to `data/office/` (optional python-docx/openpyxl/python-pptx/reportlab);
+  `converse [turns]` runs a hands-free listen→reply→speak loop in the
+  terminal; `spotify search|play` (playback needs a user token);
+  `home list|on|off <entity>` via Home Assistant REST; `route <from> to
+  <to>` geocoded great-circle distance; `calendar add/list`, `clipboard
+  sentry`, `freeze|thaw <process>`, `brightness <0-100>`, `wifi on|off`,
+  `theme dark|light`; `mcp servers|tools|call` stdio MCP client
+  (`mcp_servers` in config.json); `discord on` (optional discord.py +
+  token); `update check|apply`. Voice Studio adds a live spectrum
+  visualizer, and the Army view shows expandable per-task execution traces.
 - **Service mode:** `python main.py service` runs the browser dashboard +
   scheduler daemon headless, with no window.
 - **Autostart at login:** `autostart on` / `autostart off` /
