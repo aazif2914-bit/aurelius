@@ -343,12 +343,23 @@ def _faster_whisper_transcribe(path: Path) -> dict:
     try:
         from .config import companion_settings
 
-        name = str(companion_settings().get("asr_model") or "tiny.en")
+        name = str(companion_settings().get("asr_model") or "base.en")
         model = _whisper_model(name)
-        segments, info = model.transcribe(
-            str(path), vad_filter=True, beam_size=1,
+        # Beam 5 + a Zeno-biased prompt/hotwords noticeably improves wake-word
+        # and name accuracy over beam 1 (benchmarked on this class of laptop);
+        # fall back gracefully on faster-whisper builds without hotwords.
+        kwargs = dict(
+            vad_filter=True, beam_size=5,
+            initial_prompt="Hey Zeno. Voice commands and questions for an "
+                           "assistant named Zeno, who addresses the user as Boss.",
+            hotwords="Hey Zeno",
             condition_on_previous_text=False,
         )
+        try:
+            segments, info = model.transcribe(str(path), **kwargs)
+        except TypeError:
+            kwargs.pop("hotwords", None)
+            segments, info = model.transcribe(str(path), **kwargs)
         text = _clean_asr(" ".join(s.text.strip() for s in segments))
         return {"ok": bool(text), "text": text,
                 "engine": f"faster-whisper-{name}",
@@ -414,7 +425,7 @@ _stream_state: dict = {"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
 _STREAM_RATE = 16000
 _STREAM_BLOCK = 1024            # ~64 ms per audio callback
 _LEVEL_THRESHOLD = 0.012        # normalised RMS above this counts as speech
-_SILENCE_CHUNKS = 12            # ~0.75 s of silence ends an utterance
+_SILENCE_CHUNKS = 20            # ~1.3 s of silence ends an utterance (mid-sentence pauses survive)
 _PREROLL_CHUNKS = 8             # keep ~0.5 s before speech so "Hey" is not clipped
 
 
@@ -428,9 +439,9 @@ def _asr_engine() -> str:
     import importlib.util
     try:
         from .config import companion_settings
-        model = companion_settings().get("asr_model") or "tiny.en"
+        model = companion_settings().get("asr_model") or "base.en"
     except Exception:
-        model = "tiny.en"
+        model = "base.en"
     if importlib.util.find_spec("faster_whisper") is not None:
         return f"faster-whisper-{model}"
     if VOSK_MODEL_DIR.exists():
@@ -652,6 +663,8 @@ def _sapi_loop(brain, stop) -> None:
             _stream_state["last_text"] = text[:200]
             _stream_state["segments"] += 1
             _handle_utterance(brain, text)
+        else:
+            stop.wait(0.25)  # non-SAPI listen_once can return instantly; avoid a hot spin
 
 
 def _stream_thread(brain, stop) -> None:

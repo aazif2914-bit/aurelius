@@ -71,9 +71,24 @@ class TestGrounding(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(problems)
 
-    def test_compose_abstains_without_sources_for_facts(self):
+    def test_compose_allows_general_answer_without_sources(self):
         out = grounding.compose_grounded_reply("The capital is Paris with 2 million people.", [])
+        self.assertEqual(out, "The capital is Paris with 2 million people.")
+
+    def test_compose_abstains_when_sources_cover_nothing(self):
+        sources = [{"text": "The supplier is Acme GmbH.", "source": "boss"}]
+        out = grounding.compose_grounded_reply(
+            "I don't have a source for that, Boss.", sources)
         self.assertEqual(out, grounding.ABSTAIN)
+
+    def test_compose_warns_only_for_cited_unverified_numbers(self):
+        sources = [{"text": "The supplier is Acme GmbH.", "source": "boss"}]
+        cited = grounding.compose_grounded_reply(
+            "Revenue was 999999 [S1].", sources)
+        self.assertIn("aren't in my sources", cited)
+        general = grounding.compose_grounded_reply(
+            "Paris has about 2 million people.", sources)
+        self.assertEqual(general, "Paris has about 2 million people.")
 
     def test_compose_allows_greeting_without_sources(self):
         out = grounding.compose_grounded_reply("Standing by, Boss. What's our next move?", [])

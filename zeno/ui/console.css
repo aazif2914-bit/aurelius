@@ -82,7 +82,6 @@ body[data-state=attention] .core-study img{filter:drop-shadow(0 0 22px rgba(217,
 .conversation .message.assistant{margin-right:auto;width:fit-content;max-width:88%;background:#101a23;border:1px solid #243441;border-radius:14px 14px 14px 4px;padding:12px 16px}
 .message-pre{background:transparent;border:0;padding:8px 0 0;min-height:0;margin-top:6px}
 .composer.command-bar{position:sticky;bottom:12px;z-index:35;box-shadow:0 14px 34px rgba(0,0,0,.38)}
-#cmd-wave{width:120px;height:28px;flex:none}
 .quick-actions{grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;border:0}
 .quick-actions button{border:1px solid #2b3d4b;border-radius:8px;background:#0d1620;padding:18px;min-height:110px}
 .quick-actions button+button{padding-left:18px}
@@ -96,7 +95,7 @@ body[data-state=attention] .core-study img{filter:drop-shadow(0 0 22px rgba(217,
 .sidebar-objective:hover{border-color:#355062;color:#e6eef4}
 .sidebar-objective-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .sidebar-objective-status{font:11px var(--mono);color:#d9ad76;flex:none}
-@media(max-width:760px){.conversation .message.user{max-width:92%}.conversation .message.assistant{max-width:96%}#cmd-wave{display:none}.core-study{width:min(300px,88%)}.welcome{padding:18px 0 12px}}
+@media(max-width:760px){.conversation .message.user{max-width:92%}.conversation .message.assistant{max-width:96%}.core-study{width:min(300px,88%)}.welcome{padding:18px 0 12px}}
 /* Brahma-style shell: segments, state badge, waveform, collapsibles, palette. */
 .top-segments{display:flex;gap:4px}
 .top-segments button{background:transparent;border:1px solid transparent;color:#9db4c4;font-size:11px;min-height:36px;padding:6px 12px;border-radius:6px;white-space:nowrap}

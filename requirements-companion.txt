@@ -1,7 +1,7 @@
 # Companion ears: offline speech-to-text + microphone streaming (optional).
 # ZENO runs without these; companion mode falls back to Windows SAPI listening.
 #   pip install -r requirements-companion.txt
-faster-whisper>=1.2          # offline Whisper (tiny.en downloads ~75 MB on first use)
+faster-whisper>=1.2          # offline Whisper (base.en downloads ~140 MB on first use)
 av>=11,<16                   # faster-whisper decoder; 16+ removes metadata_errors
 sounddevice>=0.4.6           # continuous microphone stream
 numpy>=1.24                  # VAD level math (pulled by sounddevice)

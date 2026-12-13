@@ -92,7 +92,7 @@ labels use readable body sizes.
   default**: the app starts background ears at launch, streams the system
   microphone continuously with RMS voice-activity segmentation (sounddevice)
   plus a short pre-roll, and transcribes offline with faster-whisper
-  (`tiny.en`, cached model; Vosk/SAPI fallback). “Hey Zeno” — including
+  (`base.en` beam-5, cached model; Vosk/SAPI fallback). “Hey Zeno” — including
   common mishears — opens a 12-second hands-free window; directives run
   through the Brain and replies are spoken with the selected voice. Voice
   Studio exposes always-listening / spoken-replies switches, the follow-up

@@ -16,6 +16,7 @@ def main():
     from playwright.sync_api import sync_playwright
     from zeno.brain import Brain
     from zeno.browser_profile import chrome_executable
+    from zeno import ears as zeno_ears
     from zeno.dashboard import serve_async
     from zeno.memory import Memory
 
@@ -129,24 +130,24 @@ def main():
                 page.locator("#privacy-result").filter(has_text="Deleted").wait_for()
                 assert memory.fact_count()==1
                 results["interactions"].append("Source deletion confirmation cancels safely and deletes selected source on acceptance")
-                page.add_init_script("""
-window.SpeechRecognition = class {
-  constructor(){this.continuous=false;this.interimResults=true;this.lang='en-US';}
-  start(){setTimeout(()=>{const phrase=this.continuous?'hey zeno briefing':'briefing';const result=[{transcript:phrase}];result.isFinal=true;if(this.onresult)this.onresult({resultIndex:0,results:[result]});if(!this.continuous&&this.onend)this.onend();},40);}
-  stop(){if(this.onend)this.onend();}
-};
-""")
-                page.goto(base+"/?speech-check#home")
+                page.goto(base+"/?mic-check#home")
+                cfg_path = ROOT / "config" / "config.json"
+                cfg_before = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else None
                 page.locator("#mic-button").wait_for()
-                page.locator("#mic-button").click()
-                page.locator(".message.assistant").filter(has_text="Morning briefing").wait_for(timeout=30000)
                 assert page.locator("#mic-button").get_attribute("aria-pressed")=="false"
-                page.locator("#wake-toggle").click()
-                page.wait_for_function("() => document.querySelectorAll('.message.assistant').length >= 2")
-                assert page.locator("#wake-toggle").get_attribute("aria-pressed")=="true"
-                page.locator("#wake-toggle").click()
-                assert page.locator("#wake-toggle").get_attribute("aria-pressed")=="false"
-                results["interactions"].append("Fake speech device: push-to-talk and Hey Zeno wake word both run real Brain directives")
+                assert page.locator("#wake-toggle").count()==0
+                page.locator("#mic-button").click()
+                page.wait_for_function("() => document.getElementById('mic-button').getAttribute('aria-pressed')==='true'", timeout=15000)
+                brain.voice_on=False
+                zeno_ears._handle_utterance(brain, "hey zeno briefing")
+                page.locator(".message.assistant").filter(has_text="Morning briefing").wait_for(timeout=30000)
+                page.locator("#mic-button").click()
+                page.wait_for_function("() => document.getElementById('mic-button').getAttribute('aria-pressed')==='false'", timeout=15000)
+                if cfg_before is None:
+                    cfg_path.unlink(missing_ok=True)
+                else:
+                    cfg_path.write_text(cfg_before, encoding="utf-8")
+                results["interactions"].append("Microphone toggle (only mic + send in chatbox) starts companion ears; heard Hey Zeno turn runs real Brain directive and appears in Operations log; toggling off stops listening")
                 page.goto(base+"/?army-check#army")
                 page.locator("#army-departments .dept-card").first.wait_for()
                 assert page.locator("#army-departments .dept-card").count()==7
@@ -174,7 +175,7 @@ window.SpeechRecognition = class {
                 page.emulate_media(reduced_motion="reduce")
                 page.goto(base)
                 assert page.locator("#send").evaluate("el=>getComputedStyle(el).transitionDuration")=="0s"
-                assert page.locator("canvas").count()==3  # top + command waveform + spectrum; no WebGL loop
+                assert page.locator("canvas").count()==2  # top waveform + spectrum only; no WebGL loop
                 external=page.evaluate("performance.getEntriesByType('resource').filter(r=>!r.name.startsWith(location.origin)).map(r=>r.name)")
                 assert not external,external
                 results["interactions"].append("Reduced-motion, no canvas loop, and no external UI resource requests")

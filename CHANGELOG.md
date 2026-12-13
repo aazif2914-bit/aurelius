@@ -8,7 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 ### Added
 - **Companion mode**: the desktop app now starts background ears at launch
   (always listening by default), transcribes mic segments offline with
-  faster-whisper `tiny.en` (~1–2 s per utterance), wakes on “Hey Zeno”
+  faster-whisper `base.en`, beam 5 (~3 s per utterance on this laptop), wakes on “Hey Zeno”
   including common Whisper mishears (“Zano”, “Zino”, “Zenoh”), keeps a
   12-second hands-free follow-up window, and speaks replies aloud. New
   Voice Studio switches for always listening / spoken replies and the
@@ -22,6 +22,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
   Whisper when the companion pack is installed (Windows SAPI fallback);
   greetings like “hey” get a friendly reply instead of a grounded abstain,
   and typed “Hey Zeno, …” commands have the wake phrase stripped.
+- **General questions now get answered**: the brain no longer abstains on
+  every unsourced question (“I don't have a source…”). Boss's own facts stay
+  strictly grounded/cited, general knowledge is answered directly, and the
+  persona prompt distinguishes the two. Hearing upgraded to Whisper
+  `base.en` beam-5 with a Zeno-biased prompt/hotwords and a longer
+  end-of-utterance silence (1.3 s) so sentences are not split at pauses.
+  The command bar is now exactly two buttons — microphone toggle (always
+  listening / off) and Send.
 - **OpenCode desktop model selector**: Settings Hub → Brain model lists the
   live `provider/model` catalogue from the running desktop app, saves the
   choice (config `default_model`), and offers a Test model probe. The router

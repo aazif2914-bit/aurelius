@@ -101,9 +101,9 @@ document.querySelectorAll('[data-command]').forEach(el=>el.addEventListener('cli
 $('all-commands').addEventListener('click',()=>compose('help'));
 $('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
 if(/Mac|iPhone|iPad/.test(navigator.platform)) document.querySelector('.command-shortcut kbd').textContent='⌘ K';
-let appConnected=false, pendingApprovals=0, serverWakeActive=false;
+let appConnected=false, pendingApprovals=0, serverWakeActive=false, backendListening=false;
 function refreshAppState(){
-  const listening = (typeof pushRec !== 'undefined' && pushRec) || (typeof wakeEnabled !== 'undefined' && wakeEnabled) || (typeof wakeRec !== 'undefined' && wakeRec) || serverWakeActive;
+  const listening = serverWakeActive || backendListening;
   const state = !appConnected ? 'offline' : listening ? 'listening' : chatBusy ? 'thinking' : pendingApprovals > 0 ? 'attention' : 'online';
   document.body.dataset.state = state;
   const label = {offline:'OFFLINE',listening:'LISTENING',thinking:'THINKING',attention:'ATTENTION',online:'ONLINE'}[state];
@@ -394,99 +394,48 @@ async function runCommand(rawText){
 $('command-form').addEventListener('submit',e=>{e.preventDefault();runCommand($('q').value);});
 $('q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('command-form').requestSubmit();}});
 
-/* Microphone input: browser speech first, local system microphone as the
-   fallback, plus an opt-in always-on wake word while this tab stays open. */
-const SpeechCtor=window.SpeechRecognition||window.webkitSpeechRecognition||null;
-let pushRec=null,pushFinal='',pushFallbackUsed=false;
-let wakeRec=null,wakeEnabled=false,wakeArmed=false,wakeTimer=null;
+/* Microphone: ONE toggle in the command bar, next to Send.
+   ON  = companion ears always listening (say "Hey Zeno", Zeno replies out loud).
+   OFF = microphone off; type directives and press Send.
+   The Voice Studio "Test system mic" button still does a one-shot listen. */
 function setMicStatus(text,mode='ready'){
   refreshAppState();
   $('mic-status-text').textContent=text;
   $('mic-dot').className='status-dot '+((mode==='ready'||mode==='wake')?'online':mode==='error'?'offline':'');
   $('mic-status').classList.toggle('listening',mode==='listening'||mode==='wake');
-  $('mic-button').setAttribute('aria-pressed',String(!!pushRec||mode==='listening'&&!wakeEnabled&&!serverWakeActive));
-  $('wake-toggle').setAttribute('aria-pressed',String(wakeEnabled||serverWakeActive));
-}
-function transcriptFromEvent(event){
-  let interim='',final='';
-  for(let i=event.resultIndex||0;i<event.results.length;i++){const r=event.results[i];const t=(r[0]&&r[0].transcript)||'';if(r.isFinal)final+=t;else interim+=t;}
-  return {interim:interim.trim(),final:final.trim()};
-}
-function stopWake(){
-  wakeEnabled=false;wakeArmed=false;clearTimeout(wakeTimer);
-  if(wakeRec){const rec=wakeRec;wakeRec=null;rec.onend=null;try{rec.stop();}catch(e){}}
-  $('wake-toggle').setAttribute('aria-pressed','false');
+  $('mic-button').setAttribute('aria-pressed',String(serverWakeActive||mode==='listening'));
 }
 async function backendListen(){
   if(chatBusy){notify('A directive is already running.');return;}
-  stopWake();pushRec=null;setMicStatus('Listening through the system microphone…','listening');
-  $('mic-button').disabled=true;$('mic-button').setAttribute('aria-pressed','true');
+  backendListening=true;setMicStatus('Listening through the system microphone…','listening');
+  $('mic-button').disabled=true;
   try{
-    const result=await api('/api/listen',{timeout_s:10,execute:true},45000);
+    const result=await api('/api/listen',{timeout_s:10,execute:true},60000);
     appendExchange(result.text,result.reply||'Directive received.');
-    setMicStatus('Microphone ready','ready');loadStatus();loadActivity();
+    loadStatus();loadActivity();
   }catch(error){setError('command-error',error.message);setMicStatus('Microphone unavailable','error');}
-  finally{$('mic-button').disabled=false;$('mic-button').setAttribute('aria-pressed','false');}
+  finally{backendListening=false;$('mic-button').disabled=false;loadCompanion();}
 }
-function startPushToTalk(){
-  if(pushRec){try{pushRec.stop();}catch(e){}return;}
-  if(chatBusy){notify('A directive is already running.');return;}
-  stopWake();
-  if(!SpeechCtor){backendListen();return;}
-  pushFallbackUsed=false;pushFinal='';
-  const rec=new SpeechCtor();pushRec=rec;
-  rec.continuous=false;rec.interimResults=true;rec.lang=navigator.language||'en-US';
-  rec.onresult=event=>{const t=transcriptFromEvent(event);if(t.final)pushFinal=t.final;const shown=t.final||t.interim;if(shown)$('q').value=shown;};
-  rec.onerror=event=>{if(event.error==='aborted'||pushFallbackUsed)return;pushFallbackUsed=true;pushRec=null;setMicStatus('Browser speech unavailable. Trying the system microphone…','listening');backendListen();};
-  rec.onend=()=>{const wasCurrent=pushRec===rec;pushRec=null;$('mic-button').setAttribute('aria-pressed','false');if(!wasCurrent||pushFallbackUsed)return;const text=pushFinal||$('q').value.trim();setMicStatus('Microphone ready','ready');if(text)runCommand(text);};
-  $('mic-button').setAttribute('aria-pressed','true');setMicStatus('Listening… speak your directive','listening');
-  try{rec.start();}catch(e){pushRec=null;backendListen();}
-}
-function startWakeRec(){
-  if(!wakeEnabled||wakeRec)return;
-  const rec=new SpeechCtor();wakeRec=rec;
-  rec.continuous=true;rec.interimResults=true;rec.lang=navigator.language||'en-US';
-  rec.onresult=event=>{const t=transcriptFromEvent(event);if(!t.final)return;
-    const match=t.final.match(/(?:^|\s)(?:hey\s+)?zeno\b[\s,:]*(.*)$/i);
-    if(!wakeArmed&&match){const rest=(match[1]||'').trim();if(rest){wakeArmed=false;runCommand(rest);}else{wakeArmed=true;setMicStatus('Zeno awake · Speak your directive','wake');}return;}
-    if(wakeArmed){wakeArmed=false;runCommand(t.final);}
-  };
-  rec.onerror=event=>{if(event.error==='not-allowed'||event.error==='service-not-allowed'){stopWake();setMicStatus('Microphone permission denied','error');setError('command-error','Allow microphone access in the browser, then enable the wake word again.');}};
-  rec.onend=()=>{if(wakeRec===rec)wakeRec=null;if(wakeEnabled){setMicStatus('Wake word on · Say “Hey Zeno”','wake');clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{if(wakeEnabled&&!document.hidden)startWakeRec();},1200);}};
-  try{rec.start();}catch(e){wakeRec=null;clearTimeout(wakeTimer);wakeTimer=setTimeout(startWakeRec,1500);}
-}
-async function toggleWake(){
-  if(serverWakeActive){
-    try{await api('/api/wake/stop',{});serverWakeActive=false;notify('Companion listening paused.');}
-    catch(error){setError('command-error',error.message);return;}
-    setMicStatus('Companion paused','ready');loadCompanion();return;
-  }
-  if(wakeEnabled){stopWake();setMicStatus('Microphone ready','ready');return;}
-  if(pushRec){try{pushRec.stop();}catch(e){}pushRec=null;}
-  if(SpeechCtor){
-    wakeEnabled=true;wakeArmed=false;$('wake-toggle').setAttribute('aria-pressed','true');
-    setMicStatus('Wake word on · Say “Hey Zeno”','wake');startWakeRec();return;
-  }
+async function toggleMic(){
+  setError('command-error');
+  const next=!serverWakeActive;
   try{
-    await api('/api/wake/start',{});
-    serverWakeActive=true;setMicStatus('Companion listening · say “Hey Zeno”','wake');
-    notify('Background companion ears started.');
-    loadCompanion();
-  }catch(error){setMicStatus('Companion could not start','error');setError('command-error',error.message);}
+    await busy($('mic-button'),'Working…',()=>api('/api/companion/set',{always_listening:next}));
+    await loadCompanion();
+    if(serverWakeActive){setMicStatus('Companion listening · say “Hey Zeno”','wake');notify('Microphone ON — Zeno always listens. Say “Hey Zeno”.');}
+    else{setMicStatus('Microphone off · type your directive','ready');notify('Microphone OFF — type your directive and press Send.');}
+  }catch(error){setError('command-error',error.message);}
 }
-$('mic-button').addEventListener('click',startPushToTalk);
-$('wake-toggle').addEventListener('click',toggleWake);
-$('top-mic').addEventListener('click',()=>{const wasHome=!location.hash||location.hash==='#home';compose();setTimeout(startPushToTalk,wasHome?0:160);});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&wakeEnabled&&!wakeRec)startWakeRec();});
+$('mic-button').addEventListener('click',toggleMic);
+$('top-mic').addEventListener('click',toggleMic);
 async function loadMicStatus(){
   try{
     const status=await api('/api/mic/status');
     const parts=[];
-    if(SpeechCtor)parts.push('browser speech ready');
     parts.push(status.backend_listen?`system mic (${status.engine}) ready`:'no system mic engine');
     parts.push(status.hotkey?.active?'Ctrl+Space hotkey active':status.hotkey?.available?'Ctrl+Space hotkey available':'Ctrl+Space hotkey needs pynput');
     if($('mic-panel-status'))$('mic-panel-status').textContent=parts.join(' · ');
-    if(!wakeEnabled&&!pushRec)setMicStatus(serverWakeActive?'Companion listening · say “Hey Zeno”':(SpeechCtor||status.backend_listen)?'Microphone ready':'Text ready · No mic engine',serverWakeActive?'wake':'ready');
+    if(!backendListening)setMicStatus(serverWakeActive?'Companion listening · say “Hey Zeno”':status.backend_listen?'Microphone ready':'Text ready · No mic engine',serverWakeActive?'wake':'ready');
     const hotkeyButton=$('hotkey-start');
     if(hotkeyButton){hotkeyButton.disabled=!status.hotkey?.available||!!status.hotkey?.active;hotkeyButton.textContent=status.hotkey?.active?'Ctrl+Space hotkey active':'Enable Ctrl+Space hotkey';}
   }catch(error){if($('mic-panel-status'))$('mic-panel-status').textContent='Microphone status unavailable. Check that Zeno is connected.';}
@@ -516,7 +465,7 @@ async function loadCompanion(){
     if($('companion-heard'))$('companion-heard').textContent=heard
       ? `Last heard: “${heard}”${stream.last_reply?` · Reply: “${stream.last_reply}”`:''}`
       : 'Say “Hey Zeno” followed by a directive.';
-    $('wake-toggle').setAttribute('aria-pressed',String(serverWakeActive||wakeEnabled));
+    $('mic-button').setAttribute('aria-pressed',String(serverWakeActive));
     refreshAppState();
     const turns=stream.companion_turns||0;
     if(companionSeenTurns===null)companionSeenTurns=turns;
@@ -524,9 +473,9 @@ async function loadCompanion(){
       companionSeenTurns=turns;
       if(stream.last_command){appendExchange(stream.last_command,stream.last_reply||'Done, Boss.');loadStatus();loadActivity();}
     }
-    if(!wakeEnabled&&!pushRec){
+    if(!backendListening){
       if(serverWakeActive)setMicStatus('Companion listening · say “Hey Zeno”','wake');
-      else if($('mic-status-text').textContent.startsWith('Companion listening'))setMicStatus('Microphone ready','ready');
+      else if($('mic-status-text').textContent.startsWith('Companion listening'))setMicStatus('Microphone off · type your directive','ready');
     }
   }catch(error){if($('companion-status'))$('companion-status').textContent='Companion status unavailable. Check that Zeno is connected.';}
 }
@@ -730,7 +679,7 @@ async function pollTopWave() {
   let level = 0, active = false;
   try { const s = await api('/api/mic/level'); level = s.level || 0; active = !!s.active; } catch (e) { /* keep flat */ }
   const now = Date.now() / 180;
-  for (const id of ['top-wave', 'cmd-wave']) {
+  for (const id of ['top-wave']) {
     const canvas = $(id); if (!canvas) continue;
     const g = canvas.getContext('2d');
     g.clearRect(0, 0, canvas.width, canvas.height);

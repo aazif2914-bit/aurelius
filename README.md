@@ -85,8 +85,9 @@ Talk to it: **companion mode is on by default**. The desktop app opens the
 system microphone at launch and streams it continuously through offline
 speech-to-text; say **“Hey Zeno”** followed by a directive, and Zeno answers
 aloud. After the wake word a 12-second hands-free window stays open, so you
-can keep talking without repeating it. The mic button in the command bar is
-one-shot push-to-talk, and Voice Studio has the two companion switches
+can keep talking without repeating it. The command bar has exactly two buttons:
+the **microphone toggle** (ON = always listening, Zeno replies out loud;
+OFF = silent, just type) and **Send**. Voice Studio has the two companion switches
 (always listening / spoken replies), a follow-up-window control, live mic
 level and the last heard phrase. The background service is independent of the
 browser speech engine and keeps running while Zeno is open.
@@ -97,9 +98,9 @@ For the offline ears install the small companion pack once:
 pip install -r requirements-companion.txt
 ```
 
-It pulls `faster-whisper` and downloads the `tiny.en` model (~75 MB) on first
+It pulls `faster-whisper` and downloads the `base.en` model (~140 MB) on first
 use. Without it, companion mode falls back to the Windows SAPI recognizer,
-and push-to-talk remains available. The system-wide **Ctrl+Space** hotkey can
+and the Voice Studio system-mic test remains available. The system-wide **Ctrl+Space** hotkey can
 also be enabled from Voice Studio.
 
 **Brain model:** Settings Hub → **Brain model** lists the models exposed by

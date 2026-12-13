@@ -157,7 +157,7 @@ never turns cartoonish). No voice cloning, no actor samples.
 Companion mode starts automatically with the app: say **“Hey Zeno”**, then
 the directive; a 12-second follow-up window stays open and replies are spoken.
 Install offline ears once with `pip install -r requirements-companion.txt`
-(faster-whisper `tiny.en` downloads ~75 MB on first use). Without it the
+(faster-whisper `base.en` downloads ~140 MB on first use). Without it the
 service falls back to Windows SAPI recognition.
 
 Best quality: `pip install -r requirements-optional.txt` once (Edge +

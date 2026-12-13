@@ -75,7 +75,7 @@ def load_settings() -> dict:
     # default. followup_seconds is the hands-free window after the wake word.
     merged.setdefault("companion", {
         "always_listening": True, "voice_replies": True,
-        "followup_seconds": 12, "asr_model": "tiny.en",
+        "followup_seconds": 12, "asr_model": "base.en",
     })
     merged.setdefault("planner", "keyword")
     merged.setdefault("critic_llm", False)
@@ -122,7 +122,7 @@ def companion_settings() -> dict:
         "always_listening": bool(raw.get("always_listening", True)),
         "voice_replies": bool(raw.get("voice_replies", True)),
         "followup_seconds": max(4, min(60, int(raw.get("followup_seconds", 12) or 12))),
-        "asr_model": str(raw.get("asr_model") or "tiny.en"),
+        "asr_model": str(raw.get("asr_model") or "base.en"),
     }
 
 

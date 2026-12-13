@@ -109,6 +109,21 @@ class TestBrainVoiceCommands(unittest.TestCase):
         out = self.brain.handle("voice set nope_profile")
         self.assertIn("Unknown profile", out)
 
+    def test_chat_answers_general_questions_without_sources(self):
+        with mock.patch("zeno.brain.call_brain",
+                        return_value={"content": "Paris is the capital of France."}) as cb:
+            out = self.brain.chat("What is the capital of France?")
+        self.assertIn("Paris", out)
+        self.assertNotIn("SOURCES", cb.call_args[0][0])
+
+    def test_chat_personal_question_abstains_when_source_missing(self):
+        self.brain.memory.remember("The supplier is Acme GmbH.", source="boss")
+        with mock.patch("zeno.brain.call_brain",
+                        return_value={"content": "I don't have a source for that yet, Boss."}) as cb:
+            out = self.brain.chat("Who is my supplier and what is their phone number?")
+        self.assertIn("SOURCES", cb.call_args[0][0])
+        self.assertIn("don't have a source", out)
+
     def test_greetings_and_leading_wake_word(self):
         import zeno.config as cfg
 

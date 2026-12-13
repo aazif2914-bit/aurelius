@@ -119,13 +119,22 @@ class Brain:
                 screen_text = ""
         block = sources_block(sources)
         system = SYSTEM_PROMPT
-        if block or screen_text:
+        if use_screen:
             user_prompt = (
                 f"SOURCES:\n{block or '(none)'}\n\n"
                 f"SCREEN (vision):\n{screen_text or '(not captured)'}\n\n"
                 f"Boss: {user_text}\n\n"
                 "Answer using ONLY the sources/screen above. Cite [S#] tags. "
                 "If the answer is not in them, say you do not have a source for it."
+            )
+        elif block:
+            user_prompt = (
+                f"SOURCES (Boss's own stored facts):\n{block}\n\n"
+                f"Boss: {user_text}\n\n"
+                "If the SOURCES answer the question, answer from them and cite [S#] tags. "
+                "If they do not cover it, answer from general knowledge instead — but never "
+                "invent facts about Boss, his store, accounts or memory; for questions about "
+                "Boss's own data that are not in the SOURCES, say you do not have a source for that yet."
             )
         else:
             user_prompt = user_text

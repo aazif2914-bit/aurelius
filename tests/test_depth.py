@@ -71,7 +71,7 @@ class StreamingConverseTests(unittest.TestCase):
             silence = np.zeros((ears._STREAM_BLOCK, 1), dtype=np.int16)
             for _ in range(20):
                 cb(speech, ears._STREAM_BLOCK, None, None)
-            for _ in range(15):
+            for _ in range(25):
                 cb(silence, ears._STREAM_BLOCK, None, None)
             t.join(timeout=10)
         self.assertEqual(result.get("turns"), 1)

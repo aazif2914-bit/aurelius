@@ -47,8 +47,23 @@ def verify(answer: str, sources_text: str) -> tuple[bool, list[str]]:
     return (not problems), problems
 
 
+_ABSTAIN_PHRASES = (
+    "don't have a source", "do not have a source", "no source for that",
+    "not in the sources", "not in my sources", "isn't in the sources",
+    "is not in the sources", "sources do not contain", "sources don't contain",
+)
+
+
 def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
-    """Post-process a model answer: leak/empty/abstain discipline."""
+    """Post-process a model answer.
+
+    Discipline: persona leaks and empty replies abstain. When Boss's own
+    facts are concerned (sources present) the model is told to abstain if
+    they don't cover the question, and that abstention is normalised here.
+    Number verification only applies to cited (sourced-claim) answers.
+    General-knowledge answers pass through: a companion must answer normal
+    questions instead of refusing everything unsourced.
+    """
     text = (raw_answer or "").strip()
     if not text:
         return ABSTAIN
@@ -56,18 +71,14 @@ def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
 
     if is_persona_leak(text):
         return ABSTAIN
-    block = sources_block(sources)
     if sources:
-        ok, _ = verify(text, block + "\n" + "\n".join(
-            str(s.get("text") or "") for s in sources))
-        if not ok and _NUMBER_RE.search(text):
-            # Numbers that cannot be traced to sources must not be spoken
-            # as fact. Keep the answer but flag it for Boss.
-            return text + "\n\n(Boss — some numbers above aren't in my sources; verify before relying on them.)"
+        lower = text.lower()
+        if any(p in lower for p in _ABSTAIN_PHRASES):
+            return ABSTAIN
+        if "[S" in text:  # cited answer: its numbers must trace to sources
+            ok, _ = verify(text, sources_block(sources) + "\n" + "\n".join(
+                str(s.get("text") or "") for s in sources))
+            if not ok and _NUMBER_RE.search(text):
+                return text + "\n\n(Boss — some numbers above aren't in my sources; verify before relying on them.)"
         return text
-    # No sources at all: only conversational replies are allowed through.
-    lower = text.lower()
-    conversational = any(k in lower for k in (
-        "standing by", "at your service", "hello", "hi boss", "ready",
-        "how can i help", "what's our next move", "good morning"))
-    return text if conversational else ABSTAIN
+    return text
