@@ -87,11 +87,15 @@ class TestBrainVoiceCommands(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_voice_on_off_list(self):
-        self.assertIn("Voice on", self.brain.handle("voice on"))
-        self.assertTrue(self.brain.voice_on)
-        out = self.brain.handle("voice list")
-        self.assertIn("zeno_prime", out)
-        self.assertIn("Voice off", self.brain.handle("voice off"))
+        import zeno.config as cfg
+
+        with mock.patch.object(cfg, "CONFIG_DIR", Path(self.tmp.name)):
+            self.assertIn("Voice on", self.brain.handle("voice on"))
+            self.assertTrue(self.brain.voice_on)
+            out = self.brain.handle("voice list")
+            self.assertIn("zeno_prime", out)
+            self.assertIn("Voice off", self.brain.handle("voice off"))
+        self.assertFalse(self.brain.voice_on)
 
     def test_voice_say_uses_engine(self):
         fake = {"ok": True, "engine": "windows-sapi", "profile": "zeno_prime",

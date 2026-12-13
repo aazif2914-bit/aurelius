@@ -88,9 +88,11 @@ class DesktopShellTests(unittest.TestCase):
         brain = Mock()
         with patch.object(app_main, "Brain", return_value=brain), \
              patch.object(app_main, "Memory"), \
+             patch.object(app_main, "_start_companion") as companion, \
              patch("zeno.dashboard.serve") as serve:
             self.assertEqual(app_main.main(["dashboard"]), 0)
             serve.assert_called_once_with(brain, port=8765)
+            companion.assert_called_once_with(brain)
         with patch.object(app_main, "Brain", return_value=brain), \
              patch.object(app_main, "Memory"), \
              patch.object(app_main, "repl", return_value=7) as repl:

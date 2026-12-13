@@ -156,3 +156,27 @@ body[data-state=attention] .composer{border-color:#8a6f3f}
 @media(max-width:1180px){#top-wave{display:none}}
 @media(max-width:1024px){.breadcrumb{display:none}.top-segments button{padding:6px 8px}}
 @media(max-width:760px){.desktop-toggle,.top-segments,#top-wave,.state-badge .status-dot{display:none}.top-segments{display:none!important}.hub-grid{grid-template-columns:1fr}.audio-settings select{font-size:16px}.palette-scrim{padding-top:8vh}}
+/* Companion mode + brain-model settings (Zeno originals). */
+.model-panel{margin-top:22px;border:1px solid #304555;background:#111e29;border-radius:3px;padding:20px}
+.model-panel .section-heading{margin-top:0}
+.model-copy{max-width:74ch;line-height:1.75;font-size:12px;margin-bottom:12px}
+.model-row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;min-width:0}
+.model-row .autonomy-field{flex:1 1 320px;min-width:0}
+.model-row .autonomy-field select{width:100%;max-width:none}
+.model-row .secondary{flex:none}
+.model-active{font:11px var(--mono);color:#9db4c4;margin-top:12px}
+.model-active strong{color:#d9ad76;font-weight:500}
+#model-result{font-size:12px;margin-top:8px;line-height:1.6}
+#model-error{grid-column:auto;padding:6px 0 0}
+.companion-panel{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 24px;margin-top:16px;border:1px solid #304555;background:#111e29;border-radius:3px;padding:20px}
+.companion-copy{min-width:0}
+.companion-panel h2{font:500 17px var(--serif);color:#d8e5ed;margin-bottom:7px}
+.companion-panel p{font-size:12px;line-height:1.7}
+.companion-panel .muted{margin-top:6px;color:#8fa4b4}
+.companion-actions{display:flex;flex-direction:column;gap:8px;align-items:stretch;min-width:0}
+.companion-actions .secondary{text-align:left;white-space:nowrap}
+.companion-actions .secondary[aria-pressed="true"]{border-color:#d9ad76;background:#302619;color:#f2cf9f}
+.companion-panel .inline-error{grid-column:1/-1;padding:0}
+@media(max-width:900px){.companion-panel{grid-template-columns:1fr}.companion-actions{flex-direction:row;flex-wrap:wrap}.companion-actions .secondary{white-space:normal}}
+@media(max-width:760px){.model-row .autonomy-field select{font-size:16px}.companion-actions .secondary{min-height:44px}}
+

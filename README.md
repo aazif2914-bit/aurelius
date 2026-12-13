@@ -81,15 +81,32 @@ Approval queues for your tap). Press **Ctrl+K** (Mac: **⌘K**) to focus
 the command bar. **Enter** runs a directive; **Shift+Enter** adds a line. Views
 and memory searches have direct URLs. Fonts and artwork load locally.
 
-Talk to it: the mic button in the command bar is push-to-talk (browser speech
-recognition, falling back to the local system microphone on Windows). The wave
-button turns on always-on **“Hey Zeno”** listening while the dashboard tab
-stays open. Voice Studio’s **background wake word** streams the system
-microphone continuously (voice-activity segmentation, offline-first
-transcription) independent of the browser engine — watch the live mic-level
-meter there. It can also enable the system-wide **Ctrl+Space** hotkey.
-Browser speech may use your browser’s speech service; the streaming/system
-microphone paths stay local.
+Talk to it: **companion mode is on by default**. The desktop app opens the
+system microphone at launch and streams it continuously through offline
+speech-to-text; say **“Hey Zeno”** followed by a directive, and Zeno answers
+aloud. After the wake word a 12-second hands-free window stays open, so you
+can keep talking without repeating it. The mic button in the command bar is
+one-shot push-to-talk, and Voice Studio has the two companion switches
+(always listening / spoken replies), a follow-up-window control, live mic
+level and the last heard phrase. The background service is independent of the
+browser speech engine and keeps running while Zeno is open.
+
+For the offline ears install the small companion pack once:
+
+```powershell
+pip install -r requirements-companion.txt
+```
+
+It pulls `faster-whisper` and downloads the `tiny.en` model (~75 MB) on first
+use. Without it, companion mode falls back to the Windows SAPI recognizer,
+and push-to-talk remains available. The system-wide **Ctrl+Space** hotkey can
+also be enabled from Voice Studio.
+
+**Brain model:** Settings Hub → **Brain model** lists the models exposed by
+your running OpenCode desktop app (`provider/model`), saves the choice on this
+machine, and includes a **Test model** button. The choice applies to chat,
+voice and Agent Army runs. Terminal equivalents: `model`, `model set
+<provider/model>`, `companion on|off|status`.
 
 Double-click **`Zeno.bat`** (Windows) to open the Zeno desktop app window —
 one native window, no separate Chrome tab and no URL to manage; the scheduler
@@ -146,6 +163,8 @@ keys status                          # Keys Hub
 dashboard                            # local operations workspace
 listen                               # push-to-talk via the system microphone
 wake                                 # listen for the Zeno wake word
+companion on|off|status              # always-listening ears + spoken replies
+model / model set <provider/model>   # OpenCode desktop brain model
 hotkey                               # global Ctrl+Space push-to-talk (pynput)
 voice test                           # hear the warped commander voice
 voice on                             # speak replies (REPL)

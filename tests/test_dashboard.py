@@ -87,6 +87,39 @@ class DashboardHTTPTests(unittest.TestCase):
                                                {"input_device": "Mic A", "output_device": "Spk B"})
                 self.assertEqual(json.loads(body)["audio"]["input_device"], "Mic A")
 
+    def test_companion_and_model_settings_endpoints(self):
+        import zeno.config as cfg
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            with patch.object(cfg, "CONFIG_DIR", Path(td)):
+                status, _, body = self.request("/api/companion")
+                self.assertEqual(status, 200)
+                data = json.loads(body)
+                self.assertIn("settings", data)
+                self.assertIn("streaming", data)
+                self.assertTrue(data["settings"]["always_listening"])
+                status, _, body = self.request("/api/companion/set", {
+                    "always_listening": False, "voice_replies": False,
+                    "followup_seconds": 20,
+                })
+                self.assertEqual(status, 200)
+                saved = json.loads(body)["settings"]
+                self.assertFalse(saved["always_listening"])
+                self.assertFalse(saved["voice_replies"])
+                self.assertEqual(saved["followup_seconds"], 20)
+                status, _, body = self.request("/api/models/set", {
+                    "model": "conduit/gpt-5.5",
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["current"], "conduit/gpt-5.5")
+                with patch("zeno.providers.opencode_service.list_models",
+                           return_value=["conduit/gpt-5.5", "opencode/big-pickle"]):
+                    status, _, body = self.request("/api/models")
+                models = json.loads(body)
+                self.assertEqual(models["current"], "conduit/gpt-5.5")
+                self.assertIn("conduit/gpt-5.5", models["models"])
+                self.assertEqual(models["source"], "opencode-desktop")
+
     def test_mutation_without_token_is_rejected(self):
         status, _, body = self.request("/api/chat", {"text": "briefing"}, token=False)
         self.assertEqual(status, 401)

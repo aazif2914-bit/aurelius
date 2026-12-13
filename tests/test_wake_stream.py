@@ -69,10 +69,42 @@ class StreamingWakeTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
         transcribe.assert_called()
-        self.brain.handle.assert_called_once_with("hey zeno briefing")
+        self.brain.handle.assert_called_once_with("briefing")
         status = ears.streaming_status()
         self.assertEqual(status["heard"], 1)
         self.assertGreaterEqual(status["segments"], 1)
+        self.assertEqual(status["last_command"], "briefing")
+        self.assertTrue(status["awake"])
+
+    def test_wake_word_handles_whisper_mishears(self):
+        for heard in ("Hey Zeno, open the stats", "hey zano briefing",
+                      "hi zino, system status", "Okay Zenoh briefing"):
+            woke, directive = ears.split_wake_word(heard)
+            self.assertTrue(woke, heard)
+            self.assertTrue(directive, heard)
+        woke, directive = ears.split_wake_word("the system is fast")
+        self.assertFalse(woke)
+        self.assertEqual(directive, "the system is fast")
+        woke, directive = ears.split_wake_word("hey zeno")
+        self.assertTrue(woke)
+        self.assertEqual(directive, "")
+
+    def test_companion_followup_speaks_the_reply(self):
+        import zeno.config as cfg
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, \
+             patch.object(cfg, "CONFIG_DIR", Path(td)), \
+             patch("zeno.voice.speak", return_value={"ok": True}) as speak:
+            brain = Mock()
+            brain.handle.return_value = "Done, Boss."
+            brain.voice_on = True
+            brain._speaking = False
+            ears._stream_state.update({"awake_until": time.time() + 10, "heard": 0,
+                                       "last_reply": "", "mode": "companion"})
+            ears._handle_utterance(brain, "system status")
+        brain.handle.assert_called_once_with("system status")
+        speak.assert_called_once()
+        self.assertEqual(ears._stream_state["last_reply"], "Done, Boss.")
 
     def test_streaming_status_and_level_endpoints(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

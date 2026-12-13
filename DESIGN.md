@@ -69,7 +69,9 @@ labels use readable body sizes.
   command-bar border reflects real state (online/listening/thinking/
   attention). Devices page aggregates smart-home/phone/Spotify/broker/
   Discord status; Connections adds per-service test cards; Voice Studio
-  gains input/output device selectors persisted to config.
+  gains companion switches and input/output device selectors persisted to
+  config; Settings Hub includes a Brain model card fed by the running
+  OpenCode desktop app (`provider/model`), with Save and Test.
 - Depth features are original implementations behind the same command and
   approval paths: streaming-conversation segments reuse the wake VAD;
   forged skills run sandboxed in subprocesses and are matched into plans
@@ -81,20 +83,23 @@ labels use readable body sizes.
   Status comes from real audit rows (`/api/agents`); idle agents say so.
   Trader figures are paper-simulation only and labelled as such.
 - URL fragments identify each view; back/forward and direct links work.
-- Enter runs a directive; Shift+Enter adds a line. Ctrl/Cmd+K focuses the
-  command bar. The home surface is an operations log, not a chat transcript:
-  directives and responses are ledger rows under a slim command bar.
-- Microphone input is explicit and visible. Push-to-talk uses browser speech
-  recognition when available and falls back to the local system microphone
-  (`POST /api/listen`, Windows SAPI or Vosk). Always-on wake-word listening is
-  opt-in, runs only while the dashboard tab is open, restarts after browser
-  recognition ends, and stops when toggled off or permission is denied. A
-  system-wide Ctrl+Space hotkey can be enabled from Voice Studio when pynput
-  is installed. Browser speech recognition may use the browser vendor’s
-  service; the system-microphone path is local. The background wake service
-  streams continuously with RMS voice-activity segmentation (sounddevice,
-  optional) and transcribes segments offline-first (faster-whisper/Vosk),
-  falling back to repeated SAPI listen windows without the dependency.
+- Enter runs a directive; Shift+Enter adds a line. Ctrl/Cmd+K opens the
+  command palette. The home surface is a center core stage with chat bubbles
+  and expandable execution-trace cards above a sticky command bar; system
+  gauges and recent objectives sit in the left wing, services and approvals
+  in the right wing.
+- Microphone input is explicit and visible. **Companion mode is on by
+  default**: the app starts background ears at launch, streams the system
+  microphone continuously with RMS voice-activity segmentation (sounddevice)
+  plus a short pre-roll, and transcribes offline with faster-whisper
+  (`tiny.en`, cached model; Vosk/SAPI fallback). “Hey Zeno” — including
+  common mishears — opens a 12-second hands-free window; directives run
+  through the Brain and replies are spoken with the selected voice. Voice
+  Studio exposes always-listening / spoken-replies switches, the follow-up
+  window, live mic level, engine and last heard/reply. Push-to-talk remains
+  one-shot (browser speech or `/api/listen`), and an optional Ctrl+Space
+  hotkey is available when pynput is installed. The offline ASR path is
+  local; no audio is uploaded by default.
 - Async work shows pending state immediately and prevents duplicate submits.
 - Errors remain close to the action. Failed requests never report success.
 - Fetched/user text uses DOM text nodes. Actions carry data via closures.

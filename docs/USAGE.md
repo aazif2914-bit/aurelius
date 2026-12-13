@@ -143,12 +143,22 @@ ZENO's own DSP warp for the deep commander tone (pitch-floored so it
 never turns cartoonish). No voice cloning, no actor samples.
 
 - `voice test` — hear the current voice
-- `voice on` / `voice off` — speak REPL replies (or launch `--voice`)
+- `voice on` / `voice off` — spoken replies; persisted in companion settings
 - `voice set <profile>` — `zeno_villain` (default), `zeno_offline`,
   `zeno_villain_sapi`, `zeno_prime`, `zeno_cold`,
   `zeno_brief`, `zeno_natural`
 - `voice setup` — reopen the hear-and-pick installer picker
 - `voice list` — profiles + which engines are ready on this machine
+- `companion on|off|status` — always-listening ears + spoken replies;
+  `companion status` shows the ASR engine, last heard phrase and last reply
+- `model` / `model list` — models available from OpenCode desktop
+- `model set <provider/model>` — choose the brain model (also in Settings Hub)
+
+Companion mode starts automatically with the app: say **“Hey Zeno”**, then
+the directive; a 12-second follow-up window stays open and replies are spoken.
+Install offline ears once with `pip install -r requirements-companion.txt`
+(faster-whisper `tiny.en` downloads ~75 MB on first use). Without it the
+service falls back to Windows SAPI recognition.
 
 Best quality: `pip install -r requirements-optional.txt` once (Edge +
 miniaudio decoder; Piper model downloads during voice setup).
@@ -336,6 +346,8 @@ briefing via scheduler) · `schedule every morning briefing` /
 continuous streaming with voice-activity segmentation when `sounddevice`
 is installed — see `requirements-optional.txt` — otherwise repeated SAPI
 listen windows; Voice Studio shows a live mic-level meter) ·
+`companion on|off|status` (always-listening ears + spoken replies; see §7) ·
+`model set <provider/model>` (OpenCode desktop brain model) ·
 `instagram reel <public-video-url> | <caption>` (approval-gated posting) ·
 emotion voice profiles `zeno_alert` / `zeno_whisper`; Hindi profiles
 auto-route on Devanagari/Hinglish text; Tanglish/Hinglish detection in ears ·

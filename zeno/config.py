@@ -71,6 +71,12 @@ def load_settings() -> dict:
         "publish": "auto", "send": "auto", "build": "auto",
         "deploy": "auto", "trade": "auto",
     })
+    # Companion mode: background ears on by default, spoken replies on by
+    # default. followup_seconds is the hands-free window after the wake word.
+    merged.setdefault("companion", {
+        "always_listening": True, "voice_replies": True,
+        "followup_seconds": 12, "asr_model": "tiny.en",
+    })
     merged.setdefault("planner", "keyword")
     merged.setdefault("critic_llm", False)
     merged.setdefault("broker", {})
@@ -107,6 +113,46 @@ def set_audio_devices(input_device: str = "", output_device: str = "") -> dict:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     return audio
+
+
+def companion_settings() -> dict:
+    """Always-listening spoken-reply settings with safe defaults."""
+    raw = load_settings().get("companion") or {}
+    return {
+        "always_listening": bool(raw.get("always_listening", True)),
+        "voice_replies": bool(raw.get("voice_replies", True)),
+        "followup_seconds": max(4, min(60, int(raw.get("followup_seconds", 12) or 12))),
+        "asr_model": str(raw.get("asr_model") or "tiny.en"),
+    }
+
+
+def set_companion(**changes) -> dict:
+    """Persist companion toggles (booleans, follow-up seconds, ASR model)."""
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    block = dict(cfg.get("companion") or {})
+    for key in ("always_listening", "voice_replies"):
+        if key in changes and changes[key] is not None:
+            block[key] = bool(changes[key])
+    if changes.get("followup_seconds") is not None:
+        block["followup_seconds"] = max(4, min(60, int(changes["followup_seconds"])))
+    if changes.get("asr_model"):
+        block["asr_model"] = str(changes["asr_model"])[:40]
+    cfg["companion"] = block
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return companion_settings()
+
+
+def set_default_model(model: str) -> str:
+    """Persist the brain model used by the OpenCode desktop service."""
+    model = (model or "").strip()[:120]
+    if not model:
+        raise ValueError("Choose a model first.")
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    cfg["default_model"] = model
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return model
 
 
 def set_autonomy(action: str, mode: str) -> dict:

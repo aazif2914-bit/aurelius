@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+### Added
+- **Companion mode**: the desktop app now starts background ears at launch
+  (always listening by default), transcribes mic segments offline with
+  faster-whisper `tiny.en` (~1–2 s per utterance), wakes on “Hey Zeno”
+  including common Whisper mishears (“Zano”, “Zino”, “Zenoh”), keeps a
+  12-second hands-free follow-up window, and speaks replies aloud. New
+  Voice Studio switches for always listening / spoken replies and the
+  follow-up window; status shows the ASR engine, last heard phrase and last
+  reply. Optional pack: `requirements-companion.txt`; SAPI listening remains
+  the zero-install fallback.
+- **OpenCode desktop model selector**: Settings Hub → Brain model lists the
+  live `provider/model` catalogue from the running desktop app, saves the
+  choice (config `default_model`), and offers a Test model probe. The router
+  and session transport now honour provider-qualified model ids. Terminal:
+  `model`, `model set <provider/model>`, `companion on|off|status`.
+
 ### Changed
 - Brahma-style shell (original design): collapsible sidebars, top taskbar
   with real state badge + live waveform, Ctrl+K command palette, Settings

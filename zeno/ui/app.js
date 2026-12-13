@@ -74,7 +74,7 @@ async function busy(button, label, fn) {
 }
 const titles={home:'Operations',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Agent Army',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,devices:loadDevices,connections:()=>{loadKeys();loadServices();},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,devices:loadDevices,settings:()=>loadModels(),connections:()=>{loadKeys();loadServices();},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {$('sidebar').classList.remove('open');$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').setAttribute('aria-label','Open navigation');}
 function route() {
   const [view, params='']=location.hash.slice(1).split('?');activeView=titles[view]?view:'home';
@@ -101,9 +101,9 @@ document.querySelectorAll('[data-command]').forEach(el=>el.addEventListener('cli
 $('all-commands').addEventListener('click',()=>compose('help'));
 $('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
 if(/Mac|iPhone|iPad/.test(navigator.platform)) document.querySelector('.command-shortcut kbd').textContent='⌘ K';
-let appConnected=false, pendingApprovals=0;
+let appConnected=false, pendingApprovals=0, serverWakeActive=false;
 function refreshAppState(){
-  const listening = (typeof pushRec !== 'undefined' && pushRec) || (typeof wakeEnabled !== 'undefined' && wakeEnabled) || (typeof wakeRec !== 'undefined' && wakeRec);
+  const listening = (typeof pushRec !== 'undefined' && pushRec) || (typeof wakeEnabled !== 'undefined' && wakeEnabled) || (typeof wakeRec !== 'undefined' && wakeRec) || serverWakeActive;
   const state = !appConnected ? 'offline' : listening ? 'listening' : chatBusy ? 'thinking' : pendingApprovals > 0 ? 'attention' : 'online';
   document.body.dataset.state = state;
   const label = {offline:'OFFLINE',listening:'LISTENING',thinking:'THINKING',attention:'ATTENTION',online:'ONLINE'}[state];
@@ -250,7 +250,7 @@ async function loadVoice() {
       row.append(node('span','voice-number',String(index+1).padStart(2,'0')),body,actions);$('voices').append(row);
     }
     if(!data.profiles?.length)empty($('voices'),'No voice profiles found','Run voice setup from the terminal to install a voice.','wave');
-    loadMicStatus(); loadAudioDevices();
+    loadMicStatus(); loadAudioDevices(); loadCompanion();
   }catch(error){errorIn($('voices'),error,loadVoice);}
 }
 async function loadAutonomy() {
@@ -404,8 +404,8 @@ function setMicStatus(text,mode='ready'){
   $('mic-status-text').textContent=text;
   $('mic-dot').className='status-dot '+((mode==='ready'||mode==='wake')?'online':mode==='error'?'offline':'');
   $('mic-status').classList.toggle('listening',mode==='listening'||mode==='wake');
-  $('mic-button').setAttribute('aria-pressed',String(!!pushRec||mode==='listening'&&!wakeEnabled));
-  $('wake-toggle').setAttribute('aria-pressed',String(wakeEnabled));
+  $('mic-button').setAttribute('aria-pressed',String(!!pushRec||mode==='listening'&&!wakeEnabled&&!serverWakeActive));
+  $('wake-toggle').setAttribute('aria-pressed',String(wakeEnabled||serverWakeActive));
 }
 function transcriptFromEvent(event){
   let interim='',final='';
@@ -455,12 +455,24 @@ function startWakeRec(){
   rec.onend=()=>{if(wakeRec===rec)wakeRec=null;if(wakeEnabled){setMicStatus('Wake word on · Say “Hey Zeno”','wake');clearTimeout(wakeTimer);wakeTimer=setTimeout(()=>{if(wakeEnabled&&!document.hidden)startWakeRec();},1200);}};
   try{rec.start();}catch(e){wakeRec=null;clearTimeout(wakeTimer);wakeTimer=setTimeout(startWakeRec,1500);}
 }
-function toggleWake(){
+async function toggleWake(){
+  if(serverWakeActive){
+    try{await api('/api/wake/stop',{});serverWakeActive=false;notify('Companion listening paused.');}
+    catch(error){setError('command-error',error.message);return;}
+    setMicStatus('Companion paused','ready');loadCompanion();return;
+  }
   if(wakeEnabled){stopWake();setMicStatus('Microphone ready','ready');return;}
-  if(!SpeechCtor){setMicStatus('Wake word needs Chrome or Edge speech recognition','error');notify('Always-on wake word is not supported in this browser. Use push-to-talk or the Ctrl+Space hotkey.');return;}
   if(pushRec){try{pushRec.stop();}catch(e){}pushRec=null;}
-  wakeEnabled=true;wakeArmed=false;$('wake-toggle').setAttribute('aria-pressed','true');
-  setMicStatus('Wake word on · Say “Hey Zeno”','wake');startWakeRec();
+  if(SpeechCtor){
+    wakeEnabled=true;wakeArmed=false;$('wake-toggle').setAttribute('aria-pressed','true');
+    setMicStatus('Wake word on · Say “Hey Zeno”','wake');startWakeRec();return;
+  }
+  try{
+    await api('/api/wake/start',{});
+    serverWakeActive=true;setMicStatus('Companion listening · say “Hey Zeno”','wake');
+    notify('Background companion ears started.');
+    loadCompanion();
+  }catch(error){setMicStatus('Companion could not start','error');setError('command-error',error.message);}
 }
 $('mic-button').addEventListener('click',startPushToTalk);
 $('wake-toggle').addEventListener('click',toggleWake);
@@ -474,20 +486,108 @@ async function loadMicStatus(){
     parts.push(status.backend_listen?`system mic (${status.engine}) ready`:'no system mic engine');
     parts.push(status.hotkey?.active?'Ctrl+Space hotkey active':status.hotkey?.available?'Ctrl+Space hotkey available':'Ctrl+Space hotkey needs pynput');
     if($('mic-panel-status'))$('mic-panel-status').textContent=parts.join(' · ');
-    if(!wakeEnabled&&!pushRec)setMicStatus((SpeechCtor||status.backend_listen)?'Microphone ready':'Text ready · No mic engine','ready');
+    if(!wakeEnabled&&!pushRec)setMicStatus(serverWakeActive?'Companion listening · say “Hey Zeno”':(SpeechCtor||status.backend_listen)?'Microphone ready':'Text ready · No mic engine',serverWakeActive?'wake':'ready');
     const hotkeyButton=$('hotkey-start');
     if(hotkeyButton){hotkeyButton.disabled=!status.hotkey?.available||!!status.hotkey?.active;hotkeyButton.textContent=status.hotkey?.active?'Ctrl+Space hotkey active':'Enable Ctrl+Space hotkey';}
   }catch(error){if($('mic-panel-status'))$('mic-panel-status').textContent='Microphone status unavailable. Check that Zeno is connected.';}
 }
 $('system-listen').addEventListener('click',()=>{compose();backendListen();});
 $('hotkey-start').addEventListener('click',async e=>{setError('mic-panel-error');try{await busy(e.currentTarget,'Enabling…',()=>api('/api/hotkey/start',{combo:'ctrl+space'}));notify('Ctrl+Space voice hotkey active.');loadMicStatus();}catch(error){setError('mic-panel-error',error.message);}});
-async function loadWakeService(){
-  const button = $('wake-service-toggle'); if (!button) return;
-  try {
-    const status = await api('/api/wake/status');
-    button.textContent = status.active ? 'Background wake word ON — tap to stop' : 'Enable background wake word';
-  } catch (error) { /* mic panel already surfaces connection errors */ }
+let companionSettings={always_listening:true,voice_replies:true,followup_seconds:12};
+function syncCompanionButtons(){
+  const listen=$('companion-listen'), voice=$('companion-voice'), follow=$('companion-followup');
+  if(listen){listen.textContent='Always listening: '+(companionSettings.always_listening?'ON':'OFF');listen.setAttribute('aria-pressed',String(!!companionSettings.always_listening));}
+  if(voice){voice.textContent='Spoken replies: '+(companionSettings.voice_replies?'ON':'OFF');voice.setAttribute('aria-pressed',String(!!companionSettings.voice_replies));}
+  if(follow){follow.textContent='Follow-up window: '+(companionSettings.followup_seconds||12)+'s';}
 }
+async function loadCompanion(){
+  try{
+    const status=await api('/api/companion');
+    companionSettings={...companionSettings,...(status.settings||{})};
+    serverWakeActive=!!status.active;
+    syncCompanionButtons();
+    const stream=status.streaming||{};
+    if($('companion-status'))$('companion-status').textContent=status.active
+      ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
+      : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
+    if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
+    const heard=stream.last_command||stream.last_text||'';
+    if($('companion-heard'))$('companion-heard').textContent=heard
+      ? `Last heard: “${heard}”${stream.last_reply?` · Reply: “${stream.last_reply}”`:''}`
+      : 'Say “Hey Zeno” followed by a directive.';
+    $('wake-toggle').setAttribute('aria-pressed',String(serverWakeActive||wakeEnabled));
+    refreshAppState();
+    if(!wakeEnabled&&!pushRec){
+      if(serverWakeActive)setMicStatus('Companion listening · say “Hey Zeno”','wake');
+      else if($('mic-status-text').textContent.startsWith('Companion listening'))setMicStatus('Microphone ready','ready');
+    }
+  }catch(error){if($('companion-status'))$('companion-status').textContent='Companion status unavailable. Check that Zeno is connected.';}
+}
+async function setCompanionPatch(patch,message){
+  setError('companion-error');
+  try{
+    const result=await api('/api/companion/set',patch);
+    companionSettings={...companionSettings,...(result.settings||{})};
+    serverWakeActive=!!result.active;
+    syncCompanionButtons();notify(message);await loadCompanion();
+  }catch(error){setError('companion-error',error.message);}
+}
+async function loadWakeService(){
+  const button = $('wake-service-toggle');
+  await loadCompanion();
+  if (button) button.textContent = serverWakeActive ? 'Background ears ON — tap to stop' : 'Start background ears';
+}
+async function loadModels(){
+  try{
+    const data=await api('/api/models');
+    const select=$('model-select');if(!select)return;
+    select.replaceChildren();
+    const models=data.models||[];
+    if(!models.length){
+      const opt=node('option','','No desktop models found — start OpenCode desktop');opt.value='';select.append(opt);
+    }else{
+      const groups={};
+      for(const id of models){const provider=id.includes('/')?id.split('/')[0]:'opencode';(groups[provider]=groups[provider]||[]).push(id);}
+      for(const provider of Object.keys(groups).sort()){
+        const group=document.createElement('optgroup');group.label=provider;
+        for(const id of groups[provider]){
+          const opt=document.createElement('option');opt.value=id;opt.textContent=id.includes('/')?id.slice(id.indexOf('/')+1):id;
+          if(id===data.current)opt.selected=true;
+          group.append(opt);
+        }
+        select.append(group);
+      }
+    }
+    $('model-source').textContent=data.source==='opencode-desktop'?'Live from OpenCode desktop':'Desktop service not reachable';
+    $('model-current').textContent=data.current||'Not set';
+    if(data.source==='opencode-desktop'&&!data.current){
+      select.selectedIndex=0;
+      $('model-result').textContent='Choose a model and press “Use model”.';
+    }
+  }catch(error){setError('model-error',error.message);}
+}
+$('model-save').addEventListener('click',async()=>{
+  setError('model-error');const select=$('model-select');
+  if(!select||!select.value){setError('model-error','Start OpenCode desktop so Zeno can list models.');return;}
+  try{
+    await busy($('model-save'),'Saving…',()=>api('/api/models/set',{model:select.value}));
+    $('model-current').textContent=select.value;$('model-result').textContent='Saved. New conversations use '+select.value+'.';
+    notify('Brain model set to '+select.value);loadModels();
+  }catch(error){setError('model-error',error.message);}
+});
+$('model-test').addEventListener('click',async()=>{
+  setError('model-error');$('model-result').textContent='';const select=$('model-select');
+  try{
+    const result=await busy($('model-test'),'Testing…',()=>api('/api/models/test',{model:select?select.value:''},120000));
+    $('model-result').textContent='Model replied: '+(result.reply||'(empty reply)');
+  }catch(error){setError('model-error',error.message);}
+});
+$('companion-listen').addEventListener('click',()=>setCompanionPatch({always_listening:!companionSettings.always_listening},companionSettings.always_listening?'Companion listening paused.':'Companion listening enabled.'));
+$('companion-voice').addEventListener('click',()=>setCompanionPatch({voice_replies:!companionSettings.voice_replies},companionSettings.voice_replies?'Spoken replies off.':'Spoken replies on.'));
+$('companion-followup').addEventListener('click',()=>{
+  const options=[8,12,20,30];const next=options[(options.indexOf(Number(companionSettings.followup_seconds)) + 1) % options.length] || 12;
+  setCompanionPatch({followup_seconds:next},'Follow-up window: '+next+'s.');
+});
 async function loadMicLevel(){
   const bar = $('mic-level-bar'), text = $('mic-level-text');
   if (!bar || !text || activeView !== 'voice') return;
@@ -496,8 +596,8 @@ async function loadMicLevel(){
     const pct = Math.min(100, Math.round((status.level || 0) * 300));
     bar.style.width = pct + '%';
     text.textContent = status.active
-      ? `Microphone level: ${pct}% · ${pct > 5 ? 'hearing you' : 'streaming, waiting for speech'}`
-      : (status.available ? 'Microphone level: enable the background wake word to stream' : 'Microphone level: streaming unavailable (install sounddevice)');
+      ? `Microphone level: ${pct}% · ${status.awake ? 'awake — listening for your directive' : pct > 5 ? 'hearing you' : 'streaming, waiting for speech'} · ${status.engine || 'asr'}`
+      : (status.available ? 'Microphone level: companion is paused — turn Always listening on' : 'Microphone level: streaming unavailable (install sounddevice)');
     if (status.error) text.textContent = 'Microphone stream error: ' + status.error;
   } catch (error) { text.textContent = 'Microphone level unavailable — check the local service.'; }
 }
@@ -540,10 +640,10 @@ $('spectrum-toggle').addEventListener('click', async e => {
 $('wake-service-toggle').addEventListener('click', async e => {
   setError('mic-panel-error');
   try {
-    const status = await api('/api/wake/status');
-    await busy(e.currentTarget, 'Working…', () => api(status.active ? '/api/wake/stop' : '/api/wake/start', {}));
-    notify(status.active ? 'Background wake word stopped.' : 'Background wake word listening on the system microphone.');
-    loadWakeService();
+    await busy(e.currentTarget, 'Working…', () => api(serverWakeActive ? '/api/wake/stop' : '/api/wake/start', {}));
+    serverWakeActive=!serverWakeActive;
+    notify(serverWakeActive ? 'Background companion ears started.' : 'Background companion ears stopped.');
+    await loadCompanion();
   } catch (error) { setError('mic-panel-error', error.message); }
 });
 function dismissStar(){try{localStorage.setItem('zeno_star_notice','done');}catch(error){}$('starnotice').hidden=true;}
@@ -582,6 +682,8 @@ const PALETTE_ITEMS = [
   {label: 'Objective — put the army to work', hint: 'Objective', run: () => compose('objective ')},
   {label: 'Plan an objective (dry run)', hint: 'Objective', run: () => compose('plan ')},
   {label: 'Circuit advisor', hint: 'Devices', run: () => { location.hash = 'devices'; setTimeout(() => $('circuit-q').focus(), 60); }},
+  {label: 'Brain model — choose OpenCode desktop model', hint: 'Settings', run: () => { location.hash = 'settings'; setTimeout(() => { loadModels(); $('model-select').focus(); }, 80); }},
+  {label: 'Companion mode — always listening', hint: 'Voice', run: () => { location.hash = 'voice'; }},
   {label: 'Agent roster and status', hint: 'Command', run: () => { location.hash = 'home'; runCommand('agents'); }},
   {label: 'Autonomy policy', hint: 'Army', run: () => { location.hash = 'army'; }},
   {label: 'Commands help', hint: 'Command', run: () => { location.hash = 'home'; runCommand('help'); }},
@@ -778,4 +880,5 @@ route();loadStatus();loadBrief();loadActivity();loadInsights();loadMicStatus();l
 setInterval(()=>{if(!document.hidden)loadStatus();},30000);
 setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
 setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);
+setInterval(()=>{if(!document.hidden)loadCompanion();},8000);
 setInterval(pollTopWave,700);

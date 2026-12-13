@@ -68,6 +68,8 @@ HELP = """Commands:
   draft listing <title> | <price>   grounded draft (approval to publish)
   keys status / keys test / keys set <provider> <key>
   voice list / voice set <profile> / voice setup / voice on|off / voice test / voice say <text>
+  companion on|off|status        always-listening ears + spoken companion replies
+  model / model set <provider/model>   OpenCode desktop brain model
   autostart on|off|status        start ZENO automatically at login
   ask <question>           grounded Q&A over memory
   Phase A-J (see docs/USAGE.md): open app/files/find/trash/clipboard/system status/
@@ -82,7 +84,12 @@ HELP = """Commands:
 class Brain:
     def __init__(self, memory: Memory | None = None):
         self.memory = memory or Memory()
-        self.voice_on = False
+        # Companion mode speaks by default; `voice off` still overrides it.
+        try:
+            from .config import companion_settings
+            self.voice_on = bool(companion_settings().get("voice_replies", True))
+        except Exception:
+            self.voice_on = False
         self.voice_profile: str | None = None
 
     def _exec_if_auto(self, action: str, approval_id: int) -> str | None:
@@ -1669,11 +1676,70 @@ class Brain:
             return msg
         if low.startswith("ask "):
             return self.chat(t[4:].strip())
+        if low == "companion" or low == "companion status":
+            from .companion import status
+            from .config import companion_settings
+
+            settings = companion_settings()
+            live = status().get("stream") or {}
+            heard = live.get("last_command") or live.get("last_text") or "—"
+            reply = live.get("last_reply") or "—"
+            return ("Companion, Boss:\n"
+                    f"• always listening: {'on' if settings['always_listening'] else 'off'}\n"
+                    f"• spoken replies: {'on' if settings['voice_replies'] else 'off'}\n"
+                    f"• follow-up window: {settings['followup_seconds']}s\n"
+                    f"• ears: {live.get('engine') or 'none'} ({live.get('mode') or 'off'})\n"
+                    f"• last heard: {heard}\n• last reply: {reply}\n"
+                    "Set with: companion on | companion off")
+        if low in ("companion on", "companion off"):
+            from .companion import start, stop
+            from .config import set_companion
+
+            enabled = low.endswith(" on")
+            settings = set_companion(always_listening=enabled, voice_replies=enabled)
+            self.voice_on = enabled
+            if enabled:
+                r = start(self)
+                return f"Companion listening, Boss. {r.get('detail', '')}".strip()
+            stop()
+            return "Companion listening off, Boss."
+        if low == "model" or low == "models" or low == "model list":
+            from .providers.opencode_service import list_models
+
+            current = load_settings().get("default_model") or "(not set)"
+            models = list_models()
+            lines = [f"Brain model, Boss: {current}"]
+            if models:
+                lines.append("OpenCode desktop models (use: model set <provider/model>):")
+                lines.extend(f"• {m}" for m in models[:25])
+                if len(models) > 25:
+                    lines.append(f"… and {len(models) - 25} more")
+            else:
+                lines.append("OpenCode desktop is not reachable right now; start it, then retry.")
+            return "\n".join(lines)
+        if low.startswith("model set "):
+            from .config import set_default_model
+
+            try:
+                chosen = set_default_model(t[10:].strip())
+            except ValueError as e:
+                return f"Boss: {e}"
+            return f"Brain model set, Boss: {chosen}. New conversations use it."
         if low == "voice on":
             self.voice_on = True
-            return "Voice on, Boss. I will speak replies in this session."
+            try:
+                from .config import set_companion
+                set_companion(voice_replies=True)
+            except Exception:
+                pass
+            return "Voice on, Boss. Companion replies are spoken."
         if low == "voice off":
             self.voice_on = False
+            try:
+                from .config import set_companion
+                set_companion(voice_replies=False)
+            except Exception:
+                pass
             return "Voice off, Boss."
         if low == "voice list":
             from .voice import voice_collection_report

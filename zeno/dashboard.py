@@ -184,6 +184,24 @@ def make_handler(brain):
             if u.path == "/api/wake/status":
                 from .ears import streaming_status, wake_service_status
                 return self._json({**wake_service_status(), "streaming": streaming_status()})
+            if u.path == "/api/companion":
+                from .companion import status
+
+                return self._json(status())
+            if u.path == "/api/models":
+                from .config import load_settings
+                from .providers.opencode_service import list_models
+
+                cfg = load_settings()
+                models = list_models()
+                current = str(cfg.get("default_model") or "")
+                if current and "/" not in current and f"opencode/{current}" in models:
+                    current = f"opencode/{current}"
+                if current and current not in models:
+                    models.insert(0, current)
+                return self._json({"ok": True, "current": current, "models": models,
+                                   "source": "opencode-desktop" if models else "fallback",
+                                   "fallback": list(cfg.get("free_models") or [])})
             if u.path == "/api/mic/level":
                 from .ears import streaming_status
                 return self._json(streaming_status())
@@ -222,7 +240,24 @@ def make_handler(brain):
                 set_key(str(body.get("provider", "")), str(body.get("key", "")))
                 return self._json({"status": key_status()})
             if path == "/api/chat":
-                return self._json({"reply": brain.handle(str(body.get("text") or ""))})
+                reply = brain.handle(str(body.get("text") or ""))
+                try:
+                    from .config import companion_settings
+
+                    if getattr(brain, "voice_on", False) is True \
+                            and companion_settings().get("voice_replies", True):
+                        import threading
+
+                        from .voice import speak as _speak
+
+                        threading.Thread(
+                            target=_speak,
+                            args=(" ".join((reply or "").split())[:400],
+                                  getattr(brain, "voice_profile", None)),
+                            daemon=True, name="zeno-chat-voice").start()
+                except Exception:
+                    pass
+                return self._json({"reply": reply})
             if path == "/api/listen":
                 # System-microphone push-to-talk (Windows SAPI, or Vosk when a
                 # model is installed). Heard speech runs through the Brain only
@@ -288,9 +323,57 @@ def make_handler(brain):
                 else:
                     set_autonomy(str(body.get("action") or ""), str(body.get("mode") or ""))
                 return self._json({"ok": True, "autonomy": get_autonomy()})
+            if path == "/api/companion/set":
+                from .companion import start, status
+                from .config import companion_settings, set_companion
+
+                try:
+                    saved = set_companion(
+                        always_listening=body.get("always_listening"),
+                        voice_replies=body.get("voice_replies"),
+                        followup_seconds=body.get("followup_seconds"),
+                        asr_model=body.get("asr_model"),
+                    )
+                except (TypeError, ValueError) as e:
+                    return self._json({"error": str(e)}, 400)
+                brain.voice_on = bool(saved.get("voice_replies", True))
+                if saved.get("always_listening"):
+                    start(brain)
+                else:
+                    from .ears import stop_wake_service
+
+                    stop_wake_service()
+                return self._json({"ok": True, **status(), "settings": saved})
+            if path == "/api/models/set":
+                from .config import set_default_model
+
+                try:
+                    model = set_default_model(str(body.get("model") or ""))
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                return self._json({"ok": True, "current": model})
+            if path == "/api/models/test":
+                from .config import load_settings
+                from .providers.base import ProviderError
+                from .providers.opencode_service import call_service
+
+                model = str(body.get("model") or load_settings().get("default_model") or "")
+                try:
+                    result = call_service(
+                        "Reply with exactly: Zeno model online.",
+                        "You are a connectivity probe. Reply with exactly the requested text.",
+                        model,
+                    )
+                    text = str(result.get("content") or "").strip()[:160]
+                    return self._json({"ok": True, "model": model, "reply": text})
+                except ProviderError as e:
+                    return self._json({"error": f"Model test failed: {str(e)[:220]}"}, 503)
+                except Exception as e:  # noqa: BLE001
+                    return self._json({"error": f"Model test failed: {str(e)[:220]}"}, 503)
             if path == "/api/wake/start":
-                from .ears import start_wake_service
-                result = start_wake_service(brain)
+                from .companion import start
+
+                result = start(brain)
                 return self._json({"ok": True, "detail": result.get("detail", "")})
             if path == "/api/wake/stop":
                 from .ears import stop_wake_service

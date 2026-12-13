@@ -7,10 +7,12 @@ short listens checking for the keyword. Nothing is uploaded by default.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -20,10 +22,32 @@ WAKE_WORDS = ("zeno", "aurellius", "hey zeno")
 MEETINGS_DIR = DATA_DIR / "meetings"
 VOSK_MODEL_DIR = DATA_DIR / "vosk_model"
 
+# Whisper often hears "Zeno" as "Zano"/"Zino"/"Hesano"; the greeting prefix
+# is required for the looser variants so ordinary words do not wake Zeno.
+_WAKE_RE = re.compile(
+    r"\b(?:(?:hey|hi|ok|okay|yo|hello)\s+)?"
+    r"(?:zeno|zino|zenoh|zeeno|xeno|zano|zenno|zen\s+o|aurel(?:l)?ius)\b", re.I)
+_WAKE_FUZZY_RE = re.compile(
+    r"\b(?:hey|hi|ok|okay|yo|hello)\s+"
+    r"(?:hesano|hsano|seno|zena|zenah|zayno|zeyno|zeno|zano|zino)\b", re.I)
+
+
+def _wake_search(text: str):
+    return _WAKE_RE.search(text or "") or _WAKE_FUZZY_RE.search(text or "")
+
 
 def contains_wake_word(text: str) -> bool:
-    t = (text or "").lower()
-    return any(w in t for w in WAKE_WORDS)
+    return bool(_wake_search(text))
+
+
+def split_wake_word(text: str) -> tuple[bool, str]:
+    """Return (woke, directive_without_the_wake_phrase)."""
+    raw = (text or "").strip()
+    m = _wake_search(raw)
+    if not m:
+        return False, raw
+    rest = (raw[:m.start()] + " " + raw[m.end():]).strip(" ,.!?;:-")
+    return True, " ".join(rest.split())
 
 
 def _clean_reco_output(out: str) -> str:
@@ -109,9 +133,39 @@ def wake_loop(max_cycles: int = 60, timeout_s: int = 5, culture: str = "en-US",
     return {"woke": False, "cycles": max_cycles, "heard": ""}
 
 
+_whisper_models: dict = {}
+_whisper_lock = threading.Lock()
+_ASR_NOISE = ("thank you.", "thanks for watching.", "thank you for watching.",
+              "please subscribe.", "bye.", "[music]", "(music)", "[applause]",
+              "...", "you")
+
+
+def _clean_asr(text: str) -> str:
+    t = " ".join((text or "").split()).strip()
+    if t.lower() in _ASR_NOISE:
+        return ""
+    return t
+
+
+def _whisper_model(name: str):
+    """Load one Whisper model and keep it resident (tiny.en ~1 s per clip)."""
+    with _whisper_lock:
+        model = _whisper_models.get(name)
+        if model is None:
+            from faster_whisper import WhisperModel  # type: ignore
+
+            os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+            model = WhisperModel(name, device="cpu", compute_type="int8",
+                                 download_root=str(DATA_DIR / "whisper_models"))
+            _whisper_models[name] = model
+        return model
+
+
 def transcribe_file(path: str) -> dict:
-    """Transcribe a media file. faster-whisper (multilingual, incl.
-    Tanglish/Hinglish code-switch) when installed; else Vosk; else honest."""
+    """Transcribe a media file. faster-whisper (offline, ~1-2 s clips) first;
+    then Vosk if a model is installed; then Google only when the optional
+    speech_recognition package exists. Never uploads unless that last path is
+    the only one left and the package is installed."""
     p = Path(path).expanduser()
     if not p.is_file():
         return {"ok": False, "detail": f"no such file: {p}"}
@@ -143,27 +197,42 @@ def transcribe_file(path: str) -> dict:
             chunks.append(t)
         return {"ok": True, "text": " ".join(chunks), "engine": "vosk-file"}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "detail": "no offline transcriber ready "
-                                       f"({e}); install faster-whisper "
-                                       "(pip install faster-whisper, tiny model "
-                                       "downloads on first use) or use live `listen` "
-                                       "(Windows SAPI)"}
+        try:
+            import speech_recognition as sr  # type: ignore  # optional online
+            r = sr.Recognizer()
+            with sr.AudioFile(str(p)) as source:
+                audio = r.record(source)
+            text = _clean_asr(r.recognize_google(audio))
+            if text:
+                return {"ok": True, "text": text, "engine": "google-webspeech"}
+        except Exception:
+            pass
+        return {"ok": False, "detail": "no speech engine ready "
+                                       f"({fw.get('detail') or e}); install faster-whisper "
+                                       "(pip install faster-whisper -r requirements-companion.txt) "
+                                       "or use live `listen` (Windows SAPI)"}
 
 
 def _faster_whisper_transcribe(path: Path) -> dict:
     try:
-        from faster_whisper import WhisperModel  # type: ignore
+        from faster_whisper import WhisperModel  # type: ignore  # noqa: F401
     except Exception:
         return {"ok": False}
     try:
-        model = WhisperModel("tiny", device="cpu", compute_type="int8",
-                             download_root=str(DATA_DIR / "whisper_models"))
-        segments, info = model.transcribe(str(path), vad_filter=True)
-        text = " ".join(s.text.strip() for s in segments).strip()
-        return {"ok": bool(text), "text": text, "engine": "faster-whisper-tiny",
+        from .config import companion_settings
+
+        name = str(companion_settings().get("asr_model") or "tiny.en")
+        model = _whisper_model(name)
+        segments, info = model.transcribe(
+            str(path), vad_filter=True, beam_size=1,
+            condition_on_previous_text=False,
+        )
+        text = _clean_asr(" ".join(s.text.strip() for s in segments))
+        return {"ok": bool(text), "text": text,
+                "engine": f"faster-whisper-{name}",
                 "language": getattr(info, "language", "")}
-    except Exception:
-        return {"ok": False}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"faster-whisper: {str(e)[:180]}"}
 
 
 _hotkey_state: dict = {"listener": None, "brain": None, "busy": False}
@@ -214,14 +283,16 @@ def KbHotkeyStr(parts) -> str:  # pynput format helper (e.g. '<ctrl>+<space>')
     return "+".join(names)
 
 
-_wake_service: dict = {"thread": None, "stop": None, "brain": None}
+_wake_service: dict = {"thread": None, "stop": None, "brain": None, "queue": None}
 _stream_state: dict = {"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
-                       "last_wake_at": None, "error": ""}
+                       "last_wake_at": None, "error": "", "awake_until": 0.0,
+                       "last_command": "", "last_reply": "", "engine": ""}
 
 _STREAM_RATE = 16000
 _STREAM_BLOCK = 1024            # ~64 ms per audio callback
-_LEVEL_THRESHOLD = 0.015        # normalised RMS above this counts as speech
+_LEVEL_THRESHOLD = 0.012        # normalised RMS above this counts as speech
 _SILENCE_CHUNKS = 12            # ~0.75 s of silence ends an utterance
+_PREROLL_CHUNKS = 8             # keep ~0.5 s before speech so "Hey" is not clipped
 
 
 def _streaming_available() -> bool:
@@ -230,21 +301,109 @@ def _streaming_available() -> bool:
             and importlib.util.find_spec("numpy") is not None)
 
 
+def _asr_engine() -> str:
+    import importlib.util
+    try:
+        from .config import companion_settings
+        model = companion_settings().get("asr_model") or "tiny.en"
+    except Exception:
+        model = "tiny.en"
+    if importlib.util.find_spec("faster_whisper") is not None:
+        return f"faster-whisper-{model}"
+    if VOSK_MODEL_DIR.exists():
+        return "vosk"
+    if importlib.util.find_spec("speech_recognition") is not None:
+        return "google-webspeech"
+    return "none"
+
+
 def streaming_status() -> dict:
     thread = _wake_service.get("thread")
     return {"active": bool(thread is not None and thread.is_alive()
-                            and _stream_state.get("mode") in ("streaming", "converse")),
+                            and _stream_state.get("mode") in ("streaming", "companion", "converse", "sapi-loop")),
             "level": round(float(_stream_state.get("level") or 0.0), 4),
             "segments": int(_stream_state.get("segments") or 0),
             "heard": int(_stream_state.get("heard") or 0),
             "last_text": _stream_state.get("last_text") or "",
+            "last_command": _stream_state.get("last_command") or "",
+            "last_reply": _stream_state.get("last_reply") or "",
             "last_wake_at": _stream_state.get("last_wake_at"),
+            "awake": time.time() < float(_stream_state.get("awake_until") or 0),
+            "mode": _stream_state.get("mode") or "off",
+            "engine": _asr_engine(),
             "error": _stream_state.get("error") or "",
             "available": _streaming_available()}
 
 
+def _should_speak(brain) -> bool:
+    try:
+        from .config import companion_settings
+        if not companion_settings().get("voice_replies", True):
+            return False
+    except Exception:
+        pass
+    return getattr(brain, "voice_on", False) is True
+
+
+def _speak_reply(brain, text: str) -> None:
+    text = " ".join((text or "").split())[:400]
+    if not text or not _should_speak(brain):
+        return
+    try:
+        from .voice import speak as _speak
+
+        _speak(text, getattr(brain, "voice_profile", None))
+    except Exception:
+        pass
+
+
+def _followup_seconds() -> int:
+    try:
+        from .config import companion_settings
+        return int(companion_settings().get("followup_seconds") or 12)
+    except Exception:
+        return 12
+
+
+def _handle_utterance(brain, text: str) -> None:
+    """Companion turn: wake word opens a hands-free window, then commands."""
+    woke, directive = split_wake_word(text)
+    now = time.time()
+    awake = now < float(_stream_state.get("awake_until") or 0)
+    if not woke and not awake:
+        return
+    follow = _followup_seconds()
+    _stream_state["awake_until"] = now + follow
+    _stream_state["last_wake_at"] = now
+    if woke:
+        _stream_state["heard"] += 1
+    if not directive:
+        _stream_state["last_reply"] = "Yes, Boss?"
+        _speak_reply(brain, "Yes, Boss?")
+        return
+    if directive.lower() in ("exit", "quit", "stop", "goodbye", "stand down"):
+        _stream_state["awake_until"] = 0.0
+        _stream_state["last_reply"] = "Standing by, Boss."
+        _speak_reply(brain, "Standing by, Boss.")
+        return
+    _stream_state["last_command"] = directive[:200]
+    reply = ""
+    try:
+        brain._speaking = True
+        reply = brain.handle(directive)
+    except Exception as e:  # noqa: BLE001
+        reply = f"Boss, that hit a snag: {str(e)[:160]}"
+    finally:
+        try:
+            _stream_state["last_reply"] = " ".join((reply or "").split())[:300]
+            _speak_reply(brain, reply)
+        finally:
+            brain._speaking = False
+            _stream_state["awake_until"] = time.time() + follow
+
+
 def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
-    """Transcribe one VAD segment (offline engines first, Google last)."""
+    """Transcribe one VAD segment and run the companion/wake turn."""
     import wave as _wave
 
     seg_dir = DATA_DIR / "wake_segments"
@@ -258,44 +417,28 @@ def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
             wf.writeframes(pcm_bytes)
         res = transcribe_file(str(path))
         text = (res.get("text") or "").strip() if res.get("ok") else ""
-        if not text:
-            try:
-                import speech_recognition as sr  # optional, online Google webspeech
-                r = sr.Recognizer()
-                text = r.recognize_google(sr.AudioData(pcm_bytes, _STREAM_RATE, 2)).strip()
-            except Exception:
-                text = ""
         _stream_state["segments"] += 1
+        _stream_state["engine"] = str(res.get("engine") or _stream_state.get("engine") or "")
         if text:
             _stream_state["last_text"] = text[:200]
+        if not text:
+            return
         if _stream_state.get("mode") == "converse":
-            if not text or text.lower() in ("exit", "quit", "stop", "goodbye"):
+            if text.lower() in ("exit", "quit", "stop", "goodbye"):
                 return
             _stream_state["heard"] += 1
             _stream_state["turns"] = int(_stream_state.get("turns") or 0) + 1
+            reply = ""
             try:
                 brain._speaking = True
                 reply = brain.handle(text)
-                if getattr(brain, "voice_on", False):
-                    try:
-                        from .voice import speak as _speak
-
-                        _speak(" ".join((reply or "").split())[:400],
-                               getattr(brain, "voice_profile", None))
-                    except Exception:
-                        pass
             except Exception:
-                pass
+                reply = ""
             finally:
+                _speak_reply(brain, reply)
                 brain._speaking = False
             return
-        if text and contains_wake_word(text):
-            _stream_state["heard"] += 1
-            _stream_state["last_wake_at"] = time.time()
-            try:
-                brain.handle(text)
-            except Exception:
-                pass
+        _handle_utterance(brain, text)
     except Exception:
         pass
     finally:
@@ -305,9 +448,36 @@ def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
             pass
 
 
+def _transcribe_worker(brain, work_queue) -> None:
+    while True:
+        segment = work_queue.get()
+        try:
+            if segment is None:
+                return
+            _transcribe_segment(brain, segment)
+        finally:
+            work_queue.task_done()
+
+
+def _enqueue_segment(segment: bytes) -> None:
+    work = _wake_service.get("queue")
+    if work is None:
+        return
+    try:
+        work.put_nowait(segment)
+    except Exception:  # full: drop the oldest queued utterance, keep the newest
+        try:
+            work.get_nowait()
+            work.task_done()
+            work.put_nowait(segment)
+        except Exception:
+            pass
+
+
 def _sapi_loop(brain, stop) -> None:
     """Zero-dependency fallback: repeated short SAPI listen windows."""
     _stream_state["mode"] = "sapi-loop"
+    _stream_state["engine"] = "windows-sapi-reco"
     while not stop.is_set():
         res = listen_once(timeout_s=5)
         if stop.is_set():
@@ -315,28 +485,38 @@ def _sapi_loop(brain, stop) -> None:
         text = res.get("text") or ""
         if text:
             _stream_state["last_text"] = text[:200]
-        if text and contains_wake_word(text):
-            _stream_state["heard"] += 1
-            _stream_state["last_wake_at"] = time.time()
-            try:
-                brain.handle(text)
-            except Exception:
-                pass
+            _stream_state["segments"] += 1
+            _handle_utterance(brain, text)
 
 
 def _stream_thread(brain, stop) -> None:
-    """Continuous mic stream with RMS voice-activity segmentation."""
-    import threading
+    """Continuous mic stream with RMS voice-activity segmentation.
+
+    A short pre-roll is kept so the first syllable of "Hey Zeno" survives;
+    finished utterances go through one worker so segments run in order.
+    """
+    import collections
 
     import numpy as np
     import sounddevice as sd
 
-    if _stream_state.get("mode") != "converse":
-        _stream_state["mode"] = "streaming"
+    if _stream_state.get("mode") not in ("converse", "companion"):
+        _stream_state["mode"] = "companion"
     _stream_state["error"] = ""
     speech = bytearray()
+    preroll: collections.deque = collections.deque(maxlen=_PREROLL_CHUNKS)
     silence = 0
     active = False
+
+    def _flush():
+        nonlocal active, silence
+        segment = bytes(speech)
+        speech.clear()
+        preroll.clear()
+        active = False
+        silence = 0
+        if len(segment) > _STREAM_RATE * 2 * 0.35:
+            _enqueue_segment(segment)
 
     def _callback(indata, frames, _time_info, _status):
         nonlocal silence, active
@@ -346,28 +526,26 @@ def _stream_thread(brain, stop) -> None:
         _stream_state["level"] = level
         if getattr(brain, "_speaking", False):
             speech.clear()
+            preroll.clear()
             active = False
             return
+        chunk = indata.tobytes()
         if level > _LEVEL_THRESHOLD:
-            speech.extend(indata.tobytes())
+            if not active:
+                speech.extend(b"".join(preroll))
+                preroll.clear()
+            speech.extend(chunk)
             silence = 0
             active = True
             if len(speech) > _STREAM_RATE * 2 * 30:  # cap: flush noisy-room run-ons
-                segment = bytes(speech)
-                speech.clear()
-                active = False
-                threading.Thread(target=_transcribe_segment, args=(brain, segment),
-                                 daemon=True, name="zeno-wake-transcribe").start()
+                _flush()
         elif active:
+            speech.extend(chunk)
             silence += 1
             if silence >= _SILENCE_CHUNKS:
-                segment = bytes(speech)
-                speech.clear()
-                active = False
-                silence = 0
-                if len(segment) > _STREAM_RATE * 2 * 0.4:
-                    threading.Thread(target=_transcribe_segment, args=(brain, segment),
-                                     daemon=True, name="zeno-wake-transcribe").start()
+                _flush()
+        else:
+            preroll.append(chunk)
 
     stream_kwargs: dict = {}
     try:
@@ -389,37 +567,80 @@ def _stream_thread(brain, stop) -> None:
             _sapi_loop(brain, stop)
 
 
-def start_wake_service(brain) -> dict:
+def start_wake_service(brain, mode: str | None = None) -> dict:
     """Background wake-word listening on the system microphone.
 
     Streams the mic continuously with voice-activity segmentation when
     sounddevice is available (no browser speech engine involved); otherwise
-    falls back to repeated Windows SAPI listen windows. When the wake word
-    is heard, the phrase is handed to the Brain.
+    falls back to repeated Windows SAPI listen windows. "Hey Zeno" opens a
+    hands-free window, the command runs through the Brain, and the reply is
+    spoken when companion voice is on.
     """
+    import queue
     import threading
 
     if _wake_service["thread"] is not None and _wake_service["thread"].is_alive():
-        return {"ok": True, "detail": "wake-word service already listening"}
+        if mode and _stream_state.get("mode") == "converse":
+            _stream_state["mode"] = mode
+        return {"ok": True, "detail": "companion already listening"}
     stop = threading.Event()
     _wake_service["stop"] = stop
     _wake_service["brain"] = brain
+    work_queue: queue.Queue = queue.Queue(maxsize=4)
+    _wake_service["queue"] = work_queue
+    threading.Thread(target=_transcribe_worker, args=(brain, work_queue),
+                     daemon=True, name="zeno-wake-transcribe").start()
+    target_mode = mode or ("converse" if _stream_state.get("mode") == "converse" else "companion")
     _stream_state.update({"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
-                          "last_wake_at": None, "error": "",
-                          "mode": _stream_state.get("mode") if _stream_state.get("mode") == "converse"
-                          else ("streaming" if _streaming_available() else "sapi-loop")})
+                          "last_wake_at": None, "error": "", "awake_until": 0.0,
+                          "last_command": "", "last_reply": "",
+                          "mode": target_mode if _streaming_available() else "sapi-loop"})
     target = _stream_thread if _streaming_available() else _sapi_loop
     thread = threading.Thread(target=target, args=(brain, stop), daemon=True, name="zeno-wake-service")
     _wake_service["thread"] = thread
     thread.start()
-    mode = "streaming microphone" if target is _stream_thread else "system microphone (SAPI loop)"
-    return {"ok": True, "detail": f"wake-word service listening on the {mode}"}
+    mode_text = "streaming microphone" if target is _stream_thread else "system microphone (SAPI loop)"
+    return {"ok": True, "detail": f"companion listening on the {mode_text}"}
+
+
+def start_companion(brain) -> dict:
+    """Start always-listening companion ears when the config enables it."""
+    try:
+        from .config import companion_settings
+        enabled = bool(companion_settings().get("always_listening", True))
+    except Exception:
+        enabled = True
+    if not enabled:
+        return {"ok": False, "detail": "companion listening is off in settings"}
+    return start_wake_service(brain, mode="companion")
+
+
+def stop_companion() -> dict:
+    return stop_wake_service()
+
+
+def companion_status() -> dict:
+    status = wake_service_status()
+    status["streaming"] = streaming_status()
+    try:
+        from .config import companion_settings
+        status["settings"] = companion_settings()
+    except Exception:
+        status["settings"] = {}
+    return status
 
 
 def stop_wake_service() -> dict:
     stop = _wake_service.get("stop")
     if stop is not None:
         stop.set()
+    work = _wake_service.get("queue")
+    if work is not None:
+        try:
+            work.put_nowait(None)
+        except Exception:
+            pass
+    _stream_state["awake_until"] = 0.0
     thread = _wake_service.get("thread")
     if thread is not None and thread.is_alive():
         thread.join(timeout=2.0)

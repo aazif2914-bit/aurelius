@@ -82,6 +82,7 @@ def _launch_desktop(brain: Brain, args: list) -> int:
     keeps the classic browser dashboard; `--no-scheduler` skips background jobs."""
     import os as _os
 
+    _start_companion(brain)
     _maybe_greet(brain)
     if "--browser" in args or _os.environ.get("ZENO_DESKTOP") == "0":
         from zeno.dashboard import serve
@@ -91,6 +92,17 @@ def _launch_desktop(brain: Brain, args: list) -> int:
     from zeno.desktop import run_desktop
 
     return run_desktop(brain, start_scheduler="--no-scheduler" not in args)
+
+
+def _start_companion(brain: Brain) -> None:
+    """Always-listening companion ears when the config enables it."""
+    try:
+        from zeno.companion import ensure_started
+
+        result = ensure_started(brain)
+        print(f"[companion] {result.get('detail', 'status unknown')}")
+    except Exception as exc:  # noqa: BLE001 - never block the app window
+        print(f"[companion] unavailable: {exc}")
 
 
 def main(argv=None) -> int:
@@ -104,6 +116,7 @@ def main(argv=None) -> int:
     if argv and argv[0] == "dashboard":
         from zeno.dashboard import serve
 
+        _start_companion(brain)
         port = int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 8765
         serve(brain, port=port)
         return 0
@@ -119,6 +132,7 @@ def main(argv=None) -> int:
 
         server = serve_async(brain, port=8765)
         print("ZENO service online: dashboard http://127.0.0.1:8765 + scheduler.")
+        _start_companion(brain)
         _maybe_greet(brain)
         try:
             daemon(brain.memory, interval_s=60, brain=brain)

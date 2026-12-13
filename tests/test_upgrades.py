@@ -114,6 +114,7 @@ class WakeServiceTests(unittest.TestCase):
     def test_wake_loop_hands_phrase_to_brain(self):
         from zeno import ears
 
+        ears.stop_wake_service()
         brain = Mock()
         brain.handle.return_value = "done"
         calls = {"n": 0}
@@ -132,7 +133,7 @@ class WakeServiceTests(unittest.TestCase):
             thread = ears._wake_service["thread"]
             thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
-        brain.handle.assert_called_once_with("hey zeno briefing")
+        brain.handle.assert_called_once_with("briefing")
         self.assertFalse(ears.wake_service_status()["active"])
 
 

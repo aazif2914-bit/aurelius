@@ -23,6 +23,38 @@ from ..persona import frame_for_service, is_persona_leak
 from .base import ProviderError, finish, is_free_limit_text
 
 TIMEOUT = 90
+_MODEL_CACHE: dict = {"at": 0.0, "models": []}
+
+
+def list_models(refresh: bool = False) -> list[str]:
+    """Models exposed by the OpenCode desktop app, as provider/model ids."""
+    now = time.time()
+    if not refresh and _MODEL_CACHE["models"] and now - _MODEL_CACHE["at"] < 120:
+        return list(_MODEL_CACHE["models"])
+    cli = find_desktop_cli()
+    if not cli:
+        return []
+    try:
+        out = subprocess.run([cli, "models"], capture_output=True, text=True,
+                             timeout=40)
+        models = sorted({line.strip() for line in (out.stdout or "").splitlines()
+                         if "/" in line.strip() and " " not in line.strip()},
+                        key=lambda m: (m.split("/", 1)[0], m))
+    except Exception:
+        models = []
+    if models:
+        _MODEL_CACHE.update({"at": now, "models": models})
+    return models
+
+
+def split_model_id(model_id: str) -> tuple[str, str]:
+    """'conduit/gpt-5.5' -> ('conduit', 'gpt-5.5'); bare ids keep opencode."""
+    value = (model_id or "").strip()
+    if "/" in value:
+        provider, name = value.split("/", 1)
+        if provider and name:
+            return provider, name
+    return "opencode", value
 
 
 def find_desktop_cli() -> str:
@@ -90,7 +122,8 @@ def _session_call(base: str, auth, prompt: str, model_id: str,
     deadline = deadline or (time.time() + TIMEOUT)
     create_body: dict = {}
     if model_id:
-        create_body = {"model": {"providerID": "opencode", "id": model_id}}
+        provider_id, bare_id = split_model_id(model_id)
+        create_body = {"model": {"providerID": provider_id, "id": bare_id}}
     r = requests.post(f"{base}/api/session", auth=auth, headers=_headers(),
                       json=create_body, timeout=25)
     r.raise_for_status()
@@ -188,4 +221,5 @@ def call_service(prompt: str, system: str | None, model_id: str,
     raise ProviderError("unavailable", "; ".join(errors) or "service unavailable")
 
 
-__all__ = ["call_service", "discover_service_url", "find_desktop_cli", "service_auth"]
+__all__ = ["call_service", "discover_service_url", "find_desktop_cli",
+           "list_models", "service_auth", "split_model_id"]
