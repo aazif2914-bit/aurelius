@@ -6,6 +6,9 @@ and Google Gemini generateContent (text + vision).
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
 import requests
 
 from ..config import custom_endpoint, resolve_key
@@ -21,6 +24,25 @@ OPENAI_COMPAT = {
 }
 GEMINI_DEFAULT = "gemini-2.0-flash"
 CLAUDE_DEFAULT = "claude-sonnet-4-5"
+
+
+def _check_status(response, provider: str) -> None:
+    status = response.status_code
+    if status == 429:
+        raw = response.headers.get("Retry-After")
+        delay = None
+        if raw:
+            try:
+                delay = float(raw)
+            except ValueError:
+                try:
+                    delay = (parsedate_to_datetime(raw) - datetime.now(timezone.utc)).total_seconds()
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        raise ProviderError("rate_limit", f"{provider} HTTP 429", retry_after_s=delay)
+    if status >= 400:
+        kind = "auth" if status in (401, 403) else "unavailable"
+        raise ProviderError(kind, f"{provider} HTTP {status}")
 
 
 def _openai_compat(provider: str, prompt: str, system: str | None,
@@ -57,9 +79,7 @@ def _openai_compat(provider: str, prompt: str, system: str | None,
     r = requests.post(f"{base}/chat/completions",
                       headers={"Authorization": f"Bearer {key}"},
                       json=payload, timeout=90)
-    if r.status_code >= 400:
-        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
-                            f"{provider} HTTP {r.status_code}: {r.text[:300]}")
+    _check_status(r, provider)
     msg = ((r.json() or {}).get("choices") or [{}])[0].get("message") or {}
     tool_calls = []
     for tc in msg.get("tool_calls") or []:
@@ -98,9 +118,7 @@ def _claude(prompt: str, system: str | None, tools=None,
         headers={"x-api-key": key, "anthropic-version": "2023-06-01",
                  "content-type": "application/json"},
         json=payload, timeout=90)
-    if r.status_code >= 400:
-        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
-                            f"claude HTTP {r.status_code}: {r.text[:300]}")
+    _check_status(r, 'claude')
     blocks = (r.json() or {}).get("content") or []
     text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
     tool_calls = [
@@ -126,9 +144,7 @@ def _gemini(prompt: str, system: str | None,
     r = requests.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         params={"key": key}, json=payload, timeout=90)
-    if r.status_code >= 400:
-        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
-                            f"gemini HTTP {r.status_code}: {r.text[:300]}")
+    _check_status(r, 'gemini')
     try:
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
     except Exception:
@@ -157,9 +173,7 @@ def call_direct_video(prompt: str, video_b64: str, mime_type: str = "video/mp4",
     r = requests.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         params={"key": key}, json=payload, timeout=300)
-    if r.status_code >= 400:
-        raise ProviderError("auth" if r.status_code in (401, 403) else "unavailable",
-                            f"gemini-video HTTP {r.status_code}: {r.text[:250]}")
+    _check_status(r, 'gemini-video')
     try:
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
     except Exception:

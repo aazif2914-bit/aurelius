@@ -28,8 +28,9 @@ company mode, autostart, troubleshooting).
   saying “Hey Zeno,” and keep separate conversations you can name, pin, and search.
 - **Files and daily actions** — ask about selected text files, set a reminder
   from the dashboard, and see action results and approvals in the conversation.
-- **Every brain door** — OpenCode desktop-app service, local `opencode serve`,
-  and direct APIs, automatically ordered with a free-model ladder.
+- **Automatic model routing** — configured API keys handle ordinary chat.
+  Coding and workflows go to OpenCode, which also handles chat when no key
+  is available or a provider is rate limited.
 - **Fillable API Keys Hub** — paste keys for Claude, Gemini, OpenAI, Groq,
   DeepSeek, OpenRouter, NVIDIA, OpenCode Console, or any custom
   OpenAI-compatible endpoint: in Connections → Custom endpoint, paste your

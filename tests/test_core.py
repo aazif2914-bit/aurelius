@@ -206,6 +206,43 @@ class TestServiceDiscovery(unittest.TestCase):
 
 
 class TestRouterFallback(unittest.TestCase):
+    def test_auto_routes_chat_and_coding_without_extra_provider_calls(self):
+        from zeno.providers import router
+
+        with mock.patch.object(router, "load_settings", return_value={"mode": "auto"}), \
+             mock.patch.object(router, "resolve_key", return_value="fixture-key") as key, \
+             mock.patch.object(router, "call_direct", return_value={"content": "Hello"}) as direct, \
+             mock.patch.object(router, "call_service", return_value={"content": "OpenCode"}) as service:
+            self.assertEqual(router.call_brain("Hello")["content"], "Hello")
+            service.assert_not_called()
+            direct.reset_mock()
+            self.assertEqual(router.call_brain("Debug this Python function")["content"], "OpenCode")
+            direct.assert_not_called()
+            service.reset_mock()
+            key.return_value = ""
+            self.assertEqual(router.call_brain("Hello again")["content"], "OpenCode")
+            service.assert_called_once()
+
+    def test_rate_limit_skips_other_keys_and_waits_before_using_the_key_again(self):
+        from zeno.providers import router
+        from zeno.providers.base import ProviderError
+        from zeno.providers.direct import _check_status
+
+        with self.assertRaises(ProviderError) as caught:
+            _check_status(mock.Mock(status_code=429, headers={"Retry-After": "30"}), "gemini")
+        self.assertEqual(caught.exception.kind, "rate_limit")
+        with mock.patch.object(router, "_cooldown", {}), \
+             mock.patch.object(router, "load_settings", return_value={"mode": "auto"}), \
+             mock.patch.object(router, "resolve_key", return_value="fixture-key"), \
+             mock.patch.object(router, "call_direct", side_effect=[caught.exception, {"content": "Key"}]) as direct, \
+             mock.patch.object(router, "call_service", return_value={"content": "OpenCode"}) as service, \
+             mock.patch.object(router.time, "monotonic", side_effect=[100, 100, 110, 131]):
+            self.assertEqual(router.call_brain("Hello")["content"], "OpenCode")
+            self.assertEqual(router.call_brain("Another question")["content"], "OpenCode")
+            direct.assert_called_once()
+            self.assertEqual(service.call_count, 2)
+            self.assertEqual(router.call_brain("After the cooldown")["content"], "Key")
+
     def test_router_falls_through_to_direct(self):
         from zeno.providers.router import call_brain
         with mock.patch("zeno.providers.router.call_service",

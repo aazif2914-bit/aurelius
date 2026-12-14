@@ -141,10 +141,12 @@ def _listen_mic_whisper(timeout_s: int = 10) -> dict:
     state = {"active": False, "silence": 0, "done": threading.Event(), "heard": False}
 
     def _cb(indata, _frames, _info, _status):
+        global _manual_level
         if state["done"].is_set():
             return
         level = float(np.sqrt(np.mean(np.square(indata.astype(np.float32))))) / 32768.0 \
             if len(indata) else 0.0
+        _manual_level = level
         chunk = indata.tobytes()
         if level > _LEVEL_THRESHOLD:
             if not state["active"]:
@@ -244,17 +246,20 @@ def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
 
 
 _manual_mic = threading.Lock()
+_manual_level = 0.0
 _sapi_mic = threading.Lock()
 
 
 def listen_for_turn(timeout_s: int = 10) -> dict:
     """Give a manual capture priority over the background wake listener."""
+    global _manual_level
     if not _manual_mic.acquire(blocking=False):
         return {"ok": False, "detail": "The microphone is already recording a turn."}
     try:
         with _sapi_mic:
             return listen_once(timeout_s=timeout_s)
     finally:
+        _manual_level = 0.0
         _manual_mic.release()
 
 
@@ -474,10 +479,18 @@ def _asr_engine() -> str:
 
 def streaming_status() -> dict:
     thread = _wake_service.get("thread")
+    phase = _speech_state["phase"]
+    if phase == "idle":
+        phase = "thinking" if is_thinking() else "listening" if _manual_mic.locked() else "idle"
+    start, levels = _speech_state["meter"]
+    index = max(0, int((time.monotonic() - start) / .050))
+    speech_level = levels[index] if phase == "speaking" and index < len(levels) else 0.0
     return {"active": bool(thread is not None and thread.is_alive()
                             and _stream_state.get("mode") in ("streaming", "companion", "converse", "sapi-loop")),
-            "level": round(float(_stream_state.get("level") or 0.0), 4),
-            "phase": "thinking" if is_thinking() else _speech_state["phase"],
+            "level": round(_manual_level if _manual_mic.locked() else
+                           float(_stream_state.get("level") or 0.0), 4),
+            "phase": phase,
+            "speech_level": speech_level,
             "speech_error": _speech_state["error"],
             "segments": int(_stream_state.get("segments") or 0),
             "heard": int(_stream_state.get("heard") or 0),
@@ -505,7 +518,15 @@ def _should_speak(brain) -> bool:
 
 
 _reply_lock = threading.Lock()
-_speech_state = {"phase": "idle", "error": ""}
+_speech_state = {"phase": "idle", "error": "", "meter": (0.0, ())}
+
+
+def _begin_playback(path) -> None:
+    from .voice import playback_levels
+
+    _speech_state["phase"] = "speaking"
+    levels = playback_levels(path)
+    _speech_state["meter"] = (time.monotonic(), levels)
 
 
 def _speak_reply(brain, text: str) -> None:
@@ -518,17 +539,19 @@ def _speak_reply(brain, text: str) -> None:
     with _reply_lock:
         if not _should_speak(brain):
             return
-        _speech_state.update(phase="speaking", error="")
-        try:
-            from .voice import speak as _speak
+        from .voice import playback_observer, speak as _speak
 
+        _speech_state.update(phase="preparing", error="")
+        observer = playback_observer.set(_begin_playback)
+        try:
             result = _speak(text, getattr(brain, "voice_profile", None))
             if not result.get("ok") or result.get("played") is False:
                 _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
         except Exception:
             _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
         finally:
-            _speech_state["phase"] = "idle"
+            playback_observer.reset(observer)
+            _speech_state.update(phase="idle", meter=(0.0, ()))
 
 
 def _followup_seconds() -> int:

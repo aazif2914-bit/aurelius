@@ -22,7 +22,7 @@ from .learning import (learn_instagram_post, learn_youtube_channel,
 from .memory import Memory
 from .persona import SYSTEM_PROMPT
 from .providers.base import ProviderError
-from .providers.router import call_brain
+from .providers.router import call_brain, routing_purpose
 from .screen import (active_window_title, describe_screen, recent_screen_text,
                      start_watch, stop_watch, watch_status)
 from .scheduler import run_watcher
@@ -176,7 +176,7 @@ class Brain:
                 f"{context}\n\nCURRENT REQUEST:\n{user_prompt}"
             )
         try:
-            res = call_brain(user_prompt, system=system)
+            res = call_brain(user_prompt, system=system, purpose=routing_purpose(user_text))
             raw = res.get("content") or ""
         except ProviderError as e:
             self.memory.audit("zeno", "chat_failed", str(e)[:200])

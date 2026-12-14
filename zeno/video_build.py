@@ -328,7 +328,7 @@ def generate_site_html(title: str, context_text: str, design_notes: str = "") ->
         "design, semantic HTML, mobile-friendly, no external images "
         "(CSS gradients/shapes instead), labelled controls."
     )
-    res = call_brain(prompt, system="You are ZENO, Boss's web builder. "
+    res = call_brain(prompt, purpose="complex", system="You are ZENO, Boss's web builder. "
                                    "Output only the requested HTML code block.")
     return _extract_html(str(res.get("content") or ""))
 

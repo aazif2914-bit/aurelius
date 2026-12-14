@@ -25,7 +25,9 @@ import sys
 import tempfile
 import time
 import wave
+from contextvars import ContextVar
 from pathlib import Path
+from typing import Callable
 
 from .config import CONFIG_DIR, DATA_DIR, ROOT, load_settings
 
@@ -472,7 +474,36 @@ def _ordered_engines(profile: dict) -> list[tuple[str, object]]:
 
 # ── playback ───────────────────────────────────────────────────────────────
 
+playback_observer: ContextVar[Callable[[Path], None] | None] = ContextVar(
+    "playback_observer", default=None)
+
+
+def playback_levels(path: Path, frame_seconds: float = .050) -> tuple[float, ...]:
+    """Read a short RMS envelope from Zeno's 16-bit output WAV."""
+    with wave.open(str(path), "rb") as wav:
+        if wav.getsampwidth() != 2:
+            return ()
+        count = max(1, int(wav.getframerate() * frame_seconds))
+        levels = []
+        for _ in range(2400):
+            frame = wav.readframes(count)
+            if not frame:
+                break
+            samples = struct.unpack(f"<{len(frame) // 2}h", frame)
+            power = sum(sample * sample for sample in samples) / len(samples)
+            levels.append(round(math.sqrt(power) / 32768, 4))
+        return tuple(levels)
+
+
 def play_wav(path: Path) -> bool:
+    def report_start():
+        observe = playback_observer.get()
+        if observe:
+            try:
+                observe(path)
+            except (ValueError, OSError, wave.Error, EOFError):
+                pass  # Metering can never interrupt playback.
+
     try:
         device = str((load_settings().get("audio") or {}).get("output_device") or "")
         if device and device.lower() != "default":
@@ -481,16 +512,20 @@ def play_wav(path: Path) -> bool:
             with wave.open(str(path), "rb") as audio:
                 with sd.RawOutputStream(device=device, samplerate=audio.getframerate(),
                                         channels=audio.getnchannels(), dtype="int16") as output:
-                    output.write(audio.readframes(audio.getnframes()))
+                    samples = audio.readframes(audio.getnframes())
+                    report_start()
+                    output.write(samples)
             return True
         if sys.platform == "win32":
             import winsound
+            report_start()
             winsound.PlaySound(str(path), winsound.SND_FILENAME)
             return True
         for player in ("ffplay", "afplay", "paplay", "aplay"):
             exe = shutil.which(player)
             if exe:
                 args = [exe, str(path)] if player != "ffplay" else [exe, "-nodisp", "-autoexit", str(path)]
+                report_start()
                 return subprocess.run(args, capture_output=True, timeout=120).returncode == 0
     except Exception:
         return False

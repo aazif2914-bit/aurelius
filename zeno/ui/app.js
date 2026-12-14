@@ -82,13 +82,40 @@ async function busy(button, label, fn) {
 const titles={home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
 const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>loadModels(),connections:()=>{loadKeys();loadServices();},voice:loadVoice,privacy:loadPrivacy};
-function closeMenu() {$('sidebar').classList.remove('open');$('menu-toggle').setAttribute('aria-expanded','false');$('menu-toggle').setAttribute('aria-label','Open navigation');}
+function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
+function openDrawer(id, focus) {
+  const drawer=$(id);
+  for(const open of document.querySelectorAll('dialog[open]'))if(open!==drawer)open.close();
+  if(!drawer.open)drawer.showModal();
+  if(focus)$(focus).focus();
+}
+function openTranscript(focus=false){openDrawer('transcript-panel',focus?'q':undefined);}
+for(const dialog of document.querySelectorAll('dialog')){
+  dialog.addEventListener('click',event=>{
+    if(event.target!==dialog)return;
+    const rect=dialog.getBoundingClientRect();
+    if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();
+  });
+}
+document.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>$(button.dataset.close).close()));
+for(const [button,dialog] of [['menu-toggle','sidebar'],['right-toggle','context-rail']]){
+  $(button).addEventListener('click',()=>{openDrawer(dialog);$(button).setAttribute('aria-expanded','true');});
+  $(dialog).addEventListener('close',()=>$(button).setAttribute('aria-expanded','false'));
+}
+$('quick-open').addEventListener('click',()=>openDrawer('quick-panel'));
+$('transcript-open').addEventListener('click',()=>openTranscript(true));
+$('voice-line').addEventListener('click',()=>openTranscript());
+$('sidebar').addEventListener('click',event=>{
+  if(event.target.closest('.thread-link'))requestAnimationFrame(()=>openTranscript());
+  else if(event.target.closest('a'))closeMenu();
+});
 function route() {
   const [view, params='']=location.hash.slice(1).split('?');activeView=view==='workflows'?'army':titles[view]?view:'home';
   document.body.dataset.view=activeView;
   document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!=='view-'+activeView);
   document.querySelectorAll('[data-view]').forEach(el=>{if(el.dataset.view===activeView)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
   $('view-title').textContent=titles[activeView];document.title=`Zeno · ${titles[activeView]}`;closeMenu();
+  if(activeView!=='home')for(const id of ['transcript-panel','quick-panel','context-rail'])if($(id).open)$(id).close();
   if (typeof stopSpectrum === 'function') stopSpectrum();
   if(activeView==='memory') $('memory-query').value=new URLSearchParams(params).get('q')||'';
   if(activeView==='home'){
@@ -99,13 +126,10 @@ function route() {
   if(viewLoaders[activeView]) viewLoaders[activeView]();
 }
 window.addEventListener('hashchange',()=>{route();$('main').focus({preventScroll:true});window.scrollTo(0,0);});
-$('menu-toggle').addEventListener('click',()=>{const open=$('sidebar').classList.toggle('open');$('menu-toggle').setAttribute('aria-expanded',String(open));$('menu-toggle').setAttribute('aria-label',open?'Close navigation':'Open navigation');});
-document.addEventListener('click',e=>{if(!e.target.closest('#sidebar,#menu-toggle'))closeMenu();});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('sidebar').classList.contains('open')){closeMenu();$('menu-toggle').focus();}if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette();}});
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPalette();}});
 function compose(text) {
-  const focus=()=>requestAnimationFrame(()=>$('q').focus());
   if(activeView!=='home'){location.hash=threadHash(currentThread);route();}
-  focus();
+  openTranscript(true);
   if(text!==undefined)$('q').value=text;
 }
 $('command-shortcut').addEventListener('click',()=>openPalette());
@@ -114,7 +138,7 @@ $('new-chat').addEventListener('click',async e=>{
     const {thread}=await busy(e.currentTarget,'Creating…',()=>api('/api/threads/new',{}));
     $('thread-query').value='';
     location.hash=threadHash(thread.id);route();loadThreads();
-    requestAnimationFrame(()=>$('q').focus());
+    openTranscript(true);
   } catch(error) {setError('thread-error',error.message);}
 });
 document.querySelectorAll('[data-compose]').forEach(el=>el.addEventListener('click',()=>compose(el.dataset.compose)));
@@ -124,23 +148,20 @@ document.querySelectorAll('[data-command]').forEach(el=>el.addEventListener('cli
   compose(el.dataset.command);$('command-form').requestSubmit();
 }));
 $('all-commands').addEventListener('click',()=>{location.hash='tools';});
-$('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
-const hour=new Date().getHours();
-$('home-heading').textContent=hour<5?'Good to see you.':hour<12?'Good morning.':hour<18?'Good afternoon.':'Good evening.';
-if(/Mac|iPhone|iPad/.test(navigator.platform)) document.querySelector('.command-shortcut kbd').textContent='⌘ K';
+$('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'short',day:'numeric'}).format(new Date());
 let appConnected=false, pendingApprovals=0, serverWakeActive=false, backendListening=false, presenceStream={};
 function refreshAppState(){
   const state = !appConnected ? 'offline'
     : presenceStream.phase==='speaking' ? 'speaking'
-    : chatBusy||presenceStream.phase==='thinking' ? 'thinking'
-    : backendListening||presenceStream.awake ? 'listening' : 'online';
+    : chatBusy||['thinking','preparing'].includes(presenceStream.phase) ? 'thinking'
+    : backendListening||presenceStream.awake||presenceStream.phase==='listening' ? 'listening' : 'online';
   document.body.dataset.state = state;
   const [label, detail] = {
     offline:['Local service unavailable','Start Zeno to reconnect.'],
-    speaking:['Speaking','Spoken replies are on.'],
+    speaking:['Speaking',''],
     thinking:['One moment','I’m working on your request.'],
     listening:['I’m listening','Go ahead.'],
-    online:['I’m here.',serverWakeActive?'Say “Hey Zeno” to talk hands-free.':'Tap Talk or write a message.']
+    online:['I’m here.',serverWakeActive?'Say “Hey Zeno”.':'Press Talk to start.']
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
   $('presence-detail').textContent=presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail;
@@ -162,6 +183,7 @@ function setConnected(connected) {
 function updateInbox(count) {
   pendingApprovals = count; refreshAppState();
   $('approval-count').textContent=String(count);
+  $('menu-toggle').classList.toggle('has-pending',count>0);
   $('review-title').textContent=count?`${count} action${count===1?'':'s'} to review`:'You’re all caught up';
   $('review-description').textContent=count?'Take a look before Zeno carries them out.':'No actions are waiting for your approval.';
 }
@@ -476,6 +498,12 @@ function setMessageBody(body,text){
     body.append(prose);
   }
 }
+function showVoiceLine(turn){
+  const line=$('voice-line');
+  const text=displayText(turn?.reply||'').replace(/\s+/g,' ').trim();
+  line.textContent=text.length>130?text.slice(0,127)+'…':text;
+  line.hidden=!text;
+}
 function showExchange(turn){
   $('latest-exchange').hidden=!turn;
   $('latest-input').textContent=turn?.text||'';
@@ -493,7 +521,7 @@ function resetTranscript(){
   olderTurns=[];latestTurns=[];olderAvailable=false;transcriptVersion='';
   $('conversation').replaceChildren();$('older-turns').hidden=true;
   $('history-empty').hidden=false;$('history-empty').textContent='Loading messages…';
-  showExchange(null);
+  showExchange(null);$('voice-line').hidden=true;
 }
 function selectThread(id){
   if(currentThread===id)return;
@@ -612,6 +640,8 @@ async function loadConversation(){
       const previous=new Map(olderTurns.concat(latestTurns.filter(turn=>turn.id<first)).map(turn=>[turn.id,turn]));
       olderTurns=[...previous.values()].sort((a,b)=>a.id-b.id);
     }
+    if(transcriptVersion&&turns.at(-1)?.id!==latestTurns.at(-1)?.id&&turns.at(-1)?.channel==='voice')
+      showVoiceLine(turns.at(-1));
     latestTurns=turns;threadInfo=thread;renderThreadHeading();renderTranscript();
     return turns;
   }catch(error){
@@ -668,7 +698,7 @@ $('file-input').addEventListener('change',async e=>{
       return {name:file.name,text,size:file.size};
     }));
     if(id===currentThread){selectedFiles=previous.concat(decoded);renderAttachments();}
-  } catch(error){if(id===currentThread)setError('command-error',error.message);}
+  } catch(error){if(id===currentThread){setError('command-error',error.message);notify(error.message);}}
   finally{readingFiles=false;refreshAppState();}
 });
 async function runCommand(rawText,{useDraft=true}={}){
@@ -682,7 +712,7 @@ async function runCommand(rawText,{useDraft=true}={}){
     if(id===currentThread){
       const saved=result.id&&activeView==='home' ? (await loadConversation())?.some(turn=>turn.id===result.id) : false;
       if(id===currentThread){
-        showExchange(saved?null:result);
+        showExchange(saved?null:result);showVoiceLine(result);
         if(saved)$('conversation').scrollTop=$('conversation').scrollHeight;
       }
       if(result.history_warning)notify(result.history_warning);
@@ -729,30 +759,29 @@ async function backendListen(){
     if(id===currentThread){
       const saved=result.id&&activeView==='home' ? (await loadConversation())?.some(turn=>turn.id===result.id) : false;
       if(id===currentThread){
-        showExchange(saved?null:result);
+        showExchange(saved?null:result);showVoiceLine(result);
         if(saved)$('conversation').scrollTop=$('conversation').scrollHeight;
       }
       if(result.history_warning)notify(result.history_warning);
     }
     loadThreads();loadStatus();loadReminders();
-  }catch(error){if(id===currentThread)setError('command-error',error.message);}
+  }catch(error){if(id===currentThread){setError('command-error',error.message);notify(error.message);}}
   finally{backendListening=false;refreshAppState();loadCompanion();}
 }
 $('speak-now').addEventListener('click',backendListen);
 async function toggleMic(){
   setError('command-error');
   const next=!serverWakeActive;
-  $('mic-button').disabled=$('top-mic').disabled=true;
+  $('mic-button').disabled=true;
   try{
     const result=await api('/api/companion/set',{always_listening:next});
     await loadCompanion();
     if(next&&!serverWakeActive)throw new Error(result.detail||'Could not start the wake word listener. Open Voice Studio to check the microphone.');
     notify(serverWakeActive?'Wake word on. Say “Hey Zeno”.':'Wake word off.');
   }catch(error){setError('command-error',error.message);notify(error.message);}
-  finally{$('mic-button').disabled=$('top-mic').disabled=false;}
+  finally{$('mic-button').disabled=false;}
 }
 $('mic-button').addEventListener('click',toggleMic);
-$('top-mic').addEventListener('click',toggleMic);
 async function loadMicStatus(){
   try{
     const status=await api('/api/mic/status');
@@ -789,15 +818,14 @@ async function loadCompanion(){
     serverWakeActive=!!status.active;
     syncCompanionButtons();
     const stream=status.streaming||{};
-    presenceStream=stream;
+    if(activeView!=='home')presenceStream=stream;
     if($('companion-status'))$('companion-status').textContent=status.active
       ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
       : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
     if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
     $('companion-heard').textContent=stream.speech_error||'Say “Hey Zeno” followed by a message.';
     $('mic-button').setAttribute('aria-pressed',String(serverWakeActive));
-    $('top-mic').setAttribute('aria-pressed',String(serverWakeActive));
-    refreshAppState();
+      refreshAppState();
   }catch(error){if($('companion-status'))$('companion-status').textContent='Companion status unavailable. Check that Zeno is connected.';}
 }
 let screenWatching=false;
@@ -815,16 +843,21 @@ async function loadScreen(){
     }
   }catch(error){const el=$('screen-now');if(el)el.textContent='Screen awareness unavailable.';}
 }
-$('screen-look').addEventListener('click',()=>{location.hash='home';runCommand('what do you see?');});
+$('screen-look').addEventListener('click',()=>{location.hash=threadHash(currentThread);route();openTranscript();runCommand('what do you see?',{useDraft:false});});
 $('screen-watch-toggle').addEventListener('click',async e=>{setError('screen-error');try{await busy(e.currentTarget,'Working…',()=>api('/api/screen/watch',{enabled:!screenWatching}));notify(screenWatching?'Screen watch off.':'Screen watch on.');loadScreen();}catch(error){setError('screen-error',error.message);}});
-let presencePolling=false;
+let presencePolling=false, lastPresencePoll=0;
 async function pollMicLive(){
   if(document.hidden||activeView!=='home'||presencePolling)return;
+  const now=performance.now();
+  if(document.body.dataset.state==='online'&&now-lastPresencePoll<280)return;
+  lastPresencePoll=now;
   presencePolling=true;
   try{
-    presenceStream=await api('/api/mic/level',undefined,3000);
+    presenceStream=await api('/api/mic/level',undefined,1800);
     refreshAppState();
-  }catch(error){/* Keep the last state until the connection check runs. */}
+  }catch(error){
+    presenceStream={};refreshAppState();
+  }
   finally{presencePolling=false;}
 }
 async function setCompanionPatch(patch,message){
@@ -957,25 +990,6 @@ $('wake-service-toggle').addEventListener('click', async e => {
   } catch (error) { setError('mic-panel-error', error.message); }
 });
 window.addEventListener('beforeunload',e=>{if($('q').value.trim()||Array.from(document.querySelectorAll('#keys input')).some(el=>el.value.trim())){e.preventDefault();e.returnValue='';}});
-/* ── Brahma-style shell: collapsibles, state badge, palette, devices ── */
-function applyCollapsed(){
-  const left = localStorage.getItem('zeno_left_collapsed') === '1';
-  const right = localStorage.getItem('zeno_right_collapsed') === '1';
-  document.body.classList.toggle('collapsed-left', left);
-  document.body.classList.toggle('collapsed-right', right);
-  $('left-toggle').setAttribute('aria-expanded', String(!left));
-  $('right-toggle').setAttribute('aria-expanded', String(!right));
-}
-$('left-toggle').addEventListener('click', () => {
-  const on = document.body.classList.toggle('collapsed-left');
-  localStorage.setItem('zeno_left_collapsed', on ? '1' : '0');
-  $('left-toggle').setAttribute('aria-expanded', String(!on));
-});
-$('right-toggle').addEventListener('click', () => {
-  const on = document.body.classList.toggle('collapsed-right');
-  localStorage.setItem('zeno_right_collapsed', on ? '1' : '0');
-  $('right-toggle').setAttribute('aria-expanded', String(!on));
-});
 document.querySelectorAll('[data-goto]').forEach(btn => btn.addEventListener('click', () => { location.hash = '#' + btn.dataset.goto; }));
 const PALETTE_ITEMS = [
   ...['home:Companion', 'approvals:Approvals', 'memory:Memory', 'automation:Automations', 'workflows:Workflows', 'tools:Tools', 'devices:Devices', 'settings:Settings Hub', 'connections:Connections', 'voice:Voice Studio', 'privacy:Privacy & Activity'].map(s => {
@@ -986,7 +1000,7 @@ const PALETTE_ITEMS = [
   {label: 'System status', hint: 'Command', run: () => { location.hash = 'home'; runCommand('system status'); }},
   {label: 'Proactive check', hint: 'Command', run: () => { location.hash = 'home'; runCommand('proactive'); }},
   {label: 'What do you see?', hint: 'Command', run: () => { location.hash = 'home'; runCommand('what do you see?'); }},
-  {label: 'Objective — put the army to work', hint: 'Objective', run: () => compose('objective ')},
+  {label: 'Run a workflow', hint: 'Objective', run: () => compose('objective ')},
   {label: 'Draft a website from video notes', hint: 'Tools', run: () => compose('watch and build ')},
   {label: 'Import video notes', hint: 'Tools', run: () => compose('watch and learn ')},
   {label: 'Build a website for…', hint: 'Build', run: () => compose('build a website for ')},
@@ -1016,11 +1030,11 @@ function renderPalette(query) {
   });
 }
 function openPalette() {
-  $('palette-scrim').hidden = false; paletteIndex = 0;
+  openDrawer('palette-scrim'); paletteIndex = 0;
   $('palette-input').value = ''; renderPalette('');
   requestAnimationFrame(() => $('palette-input').focus());
 }
-function closePalette() { $('palette-scrim').hidden = true; }
+function closePalette() { if($('palette-scrim').open)$('palette-scrim').close(); }
 $('palette-input').addEventListener('input', e => { paletteIndex = 0; renderPalette(e.target.value); });
 $('palette-input').addEventListener('keydown', e => {
   if (e.key === 'ArrowDown') { e.preventDefault(); paletteIndex = Math.min(paletteFiltered.length - 1, paletteIndex + 1); renderPalette(e.target.value); }
@@ -1199,6 +1213,8 @@ function outcomeLabel(status) {
 async function loadReminders() {
   try {
     const {reminders}=await api('/api/reminders');
+    $('due-indicator').hidden=!reminders.length;
+    $('due-indicator').textContent=reminders.length;
     $('due-reminders').hidden=!reminders.length;
     setError('reminder-error');
     $('reminder-list').replaceChildren(...reminders.map(reminder=>{
@@ -1274,7 +1290,6 @@ $('cloud-vision').addEventListener('change',async event=>{
   finally{input.disabled=false;}
 });
 
-applyCollapsed();
 route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);
 setInterval(()=>{if(!document.hidden){loadStatus();if(activeView==='home')loadReminders();}},30000);
@@ -1283,4 +1298,4 @@ setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
 setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);
 setInterval(()=>{if(!document.hidden)loadCompanion();},3000);
 setInterval(()=>{if(!document.hidden&&activeView==='home'&&!chatBusy&&!backendListening)loadConversation();},1800);
-setInterval(pollMicLive,500);
+setInterval(pollMicLive,150);

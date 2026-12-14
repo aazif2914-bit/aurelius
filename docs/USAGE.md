@@ -36,9 +36,11 @@ and OpenCode (installed locally under `data/tools/` or found on PATH /
 as the desktop app) is detected automatically.
 
 ### What "connected" means
-ZENO tries brains in this order (`auto` mode):
-desktop-app service → local `opencode serve` free-model ladder →
-any filled direct API key. No configuration is needed when OpenCode is
+In `auto` mode, ordinary chat uses the first configured API key. Coding,
+workflow planning, and tool requests go to OpenCode. With no key or after an
+API error, Zeno tries OpenCode Desktop and then the local service for text.
+A rate limit switches straight to OpenCode and pauses requests to that key
+for the provider’s retry period (60 seconds if unspecified). No configuration is needed when OpenCode is
 present; with `--skip-opencode` or on a machine where download failed,
 fill keys in the Keys Hub (§4) instead. Your consumer chat subscriptions
 (e.g. Gemini Pro) are **not** API access and are never scraped.
@@ -51,6 +53,11 @@ Open the companion with `python main.py`, start the REPL with
 `python main.py chat`, or run a one-shot command with `python main.py "briefing"`.
 Tap **Talk** for one message. Use **Wake word** for “Hey Zeno” and **Voice**
 to turn spoken replies on or off.
+The main screen shows Zeno’s voice state. The sphere moves with the microphone
+level when the listening engine supplies one, and with Zeno’s audio while it
+speaks. **Conversation** opens the transcript and text input. **Actions**
+holds quick commands and due reminders. Open the top-right menu for other
+conversations, tools, and settings.
 Use **New conversation** to start a separate thread. The sidebar searches titles
 and messages. You can rename or pin a thread from its header. Hotkey, background
 wake word, and terminal exchanges go to **Inbox**. **Talk** uses the open thread.

@@ -76,7 +76,7 @@ def _generate(name: str, description: str, generate) -> str:
                 f"Skill name: {name}\nSkill purpose: {description}\n"
                 "Rules: stdlib only, no network, no file writes outside the current directory, "
                 "return a short plain-text result. Output only Python code.")
-            res = call_brain(prompt, system="You output only valid Python code.")
+            res = call_brain(prompt, system="You output only valid Python code.", purpose="complex")
             code = res.get("content") or ""
             m = re.search(r"```(?:python)?\n(.*?)```", code, re.S)
             if m:
