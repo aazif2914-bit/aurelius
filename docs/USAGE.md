@@ -47,27 +47,47 @@ fill keys in the Keys Hub (§4) instead. Your consumer chat subscriptions
 
 ## 2. Talking to ZENO
 
-Start the REPL with `python main.py` or one-shot: `python main.py "briefing"`.
+Open the companion with `python main.py`, start the REPL with
+`python main.py chat`, or run a one-shot command with `python main.py "briefing"`.
+Tap **Talk** for one message. Use **Wake word** for “Hey Zeno” and **Voice**
+to turn spoken replies on or off.
+Use **New conversation** to start a separate thread. The sidebar searches titles
+and messages. You can rename or pin a thread from its header. Hotkey, background
+wake word, and terminal exchanges go to **Inbox**. **Talk** uses the open thread.
+Use the paperclip to ask about up to three UTF-8 TXT, Markdown, CSV, LOG, or JSON
+files (48 KB total). Zeno includes the selected text in the current AI provider
+request and records the filenames with the exchange. **Set a reminder** opens
+a form where you can choose the delay and enter the message.
 Say `help` anytime. Address it normally — it answers as your personal
-agent ("Boss") and grounds factual answers in sources (see §5).
+desktop companion and grounds factual answers in sources (see §5).
 
 | You type | What happens |
 |---|---|
 | `hi` / anything | Grounded chat (replies spoken if voice is on) |
 | `what do you see?` | Screen awareness: describes what's visible (§6) |
 | `remember: <fact>` | Stores a sourced fact in memory |
+| `what did I say about <topic>?` | Searches your saved conversation, even with the AI provider offline |
+| `look up <topic>` | Searches the web, shows its sources and uses your model when available to summarize the results |
 | `memory about <topic>` | Recalls sourced facts with their sources |
 | `ask <question>` | Grounded Q&A over memory only |
-| `briefing` | Company morning briefing (§9) |
+| `briefing` | Daily briefing (§9) |
 
 ---
 
 ## 3. Memory & grounded (non-hallucinated) answers
 
-- Facts live in local SQLite (`data/zeno.db`); **every fact carries
-  its source** (Boss, a URL, a file, the screen) and timestamp.
+- Conversation history and facts live in local SQLite (`data/zeno.db`).
+  Recent context for an ordinary reply comes from the open thread. Explicit
+  recall and the Memory page can search across threads.
+  The log includes sent messages, accepted voice turns and replies. Recent
+  turns and relevant older messages can be sent to the configured AI provider
+  as context for a reply. The wake word is detected using local speech
+  recognition. It keeps accepted turns after the wake word and during the
+  follow-up window. Review the log on Companion or clear it in Privacy & activity.
+- Every saved fact carries
+  its source** (you, a URL, a file, the screen) and timestamp.
 - Factual replies must cite sources or abstain: *"I don't have a source
-  for that, Boss."* Numbers in answers are verified against source text
+  for that."* Numbers in answers are verified against source text
   before speaking; unverifiable numbers are flagged for you.
 - Teach it deliberately: `remember:` for your facts, `learn` for videos.
   Memory grows without a fixed cap (bounded by your disk); retrieval
@@ -167,9 +187,9 @@ never turns cartoonish). No voice cloning, no actor samples.
 
 - `voice test` — hear the current voice
 - `voice on` / `voice off` — spoken replies; persisted in companion settings
-- `voice set <profile>` — `zeno_villain` (default), `zeno_offline`,
+- `voice set <profile>` — `zeno_natural` (default), `zeno_villain`, `zeno_offline`,
   `zeno_villain_sapi`, `zeno_prime`, `zeno_cold`,
-  `zeno_brief`, `zeno_natural`
+  `zeno_brief`
 - `voice setup` — reopen the hear-and-pick installer picker
 - `voice list` — profiles + which engines are ready on this machine
 - `companion on|off|status` — always-listening ears + spoken replies;
@@ -209,7 +229,7 @@ Configure WooCommerce in `config/config.json`:
 
 | Command | Result |
 |---|---|
-| `briefing` | Morning briefing: orders, low stock, memory, watchers, pending approvals |
+| `briefing` | Daily briefing: orders, low stock, memory, watchers, pending approvals |
 | `store status` | WooCommerce pulse: open orders + low-stock items |
 | `profit <cost> <price> [fees] [shipping]` | Margin/markup/breakeven math |
 | `competitor <url>` | Reads the competitor page's listed price, stores it sourced |
@@ -230,20 +250,18 @@ Configure WooCommerce in `config/config.json`:
   → http://127.0.0.1:8765 (Operations console: sidebar views, Approvals
   inbox with working Approve/Deny execution, Connections, Voice Studio with
   previews, Automation/autostart, Audit & Privacy with purge, Ask with
-  quick-command chips; 10-second star notice bar). Localhost only.
-- **Agent Army:** `objective <goal>` runs one goal as a background job
+  quick-command chips). Localhost only.
+- **Workflows:** `objective <goal>` runs one goal as a background job
   across twelve specialist agents in six departments — Trading Desk,
   Content Studio, Business Ops, Software Dev, Research & Intel and Growth
   Engine — plus central Memory, Critic, Evolver and Guardian staff.
-  Track it with `objective status [id]` / `objectives` or the Agent Army
-  view (live progress, per-task status). Side-effecting steps follow your
-  autonomy policy (`autonomy` command or the Army view panel:
-  publish/send/build/deploy/trade = auto|approval, default auto): auto
+  Track it with `objective status [id]` / `objectives` or the Workflows
+  view (step and approval status). Side-effecting steps follow your
+  autonomy policy (`autonomy` command or the Workflows approval panel:
+  publish/send/build/deploy/trade = auto|approval, default approval). Existing automatic settings require a fresh opt-in. Auto
   executes through the normal approval executor when the account is
   connected; approval queues it in Approvals. The Critic verifies numbers
-  (optional semantic LLM review via `critic_llm`) and scores the run; the
-  Evolver stores proposals and, for failed tasks under build=auto, queues
-  them as dev tasks. `objective now <goal>` runs synchronously; `plan
+  (optional semantic LLM review via `critic_llm`). Failed steps can produce repair proposals for review. `objective now <goal>` runs synchronously; `plan
   <goal>` dry-runs; `agents` lists real per-agent run status (direct
   commands are credited to their owning agent too).
 - **Trading:** `quote <symbol>`, `history <symbol>`, `backtest <symbol>
@@ -273,15 +291,10 @@ Configure WooCommerce in `config/config.json`:
   the last trashed file; `windows tile` grids all windows (pygetwindow);
   bundled MCP files server (`python -m zeno.mcp_files_server`, scoped to
   the project root) usable via `mcp call files read_file | {"path": …}`.
-  Forged skills are auto-matched into objective plans, and every objective
-  stores a reflection lesson in memory.
+  Workflow reports include step results and repair suggestions.
 - **Gap-feature commands:** `circuit <components>` (pinouts, warnings and a
   starter Arduino sketch for Uno/ESP32/Pro Mini + DHT11/HC-SR04/SG90/LED/PIR);
-  `forge skill <name> | <purpose>` generates a runtime skill into
-  `data/skills/`, sandbox-tests it in a subprocess, and registers it only
-  on pass (`skills`, `skill run <name> | <query>`); `self heal` /
-  `heal status` analyse repeated audit failures and queue repair dev
-  tasks; `office doc|sheet|slides|pdf <title> | <body>` writes documents
+  `skill draft <name> | <purpose>` saves Python for review without running it. `skill run <name> | <query>` queues approval for the reviewed version. `repair proposals` groups failures and queues a proposed repair for approval; `office doc|sheet|slides|pdf <title> | <body>` writes documents
   to `data/office/` (optional python-docx/openpyxl/python-pptx/reportlab);
   `converse [turns]` runs a hands-free listen→reply→speak loop in the
   terminal; `spotify search|play` (playback needs a user token);
@@ -291,7 +304,7 @@ Configure WooCommerce in `config/config.json`:
   `theme dark|light`; `mcp servers|tools|call` stdio MCP client
   (`mcp_servers` in config.json); `discord on` (optional discord.py +
   token); `update check|apply`. Voice Studio adds a live spectrum
-  visualizer, and the Army view shows expandable per-task execution traces.
+  visualizer, and Workflows shows expandable per-task execution traces.
 - **Service mode:** `python main.py service` runs the browser dashboard +
   scheduler daemon headless, with no window.
 - **Autostart at login:** `autostart on` / `autostart off` /
@@ -339,17 +352,16 @@ slideshow video, or PNG slides) · `ad plan <budget> <cpc> [ctr]` ·
 `flip <query> | <cost>` · `orders` · `order set <id> <status>` (approval) ·
 `store doctor` · `intel` · `paper buy/sell/portfolio` (simulator only)
 
-**Phase G — Network guard & vault:** `net scan` (approval; your local
+**Phase G — Network diagnostics:** `net scan` (approval; your local
 network only) · `net ports` · `net baseline` · `sentry` (new-device alerts) ·
-`watch urls <url,…>` · `vault set/unlock/status` (local PIN — no biometrics,
-no face/voice identification)
+`watch urls <url,…>` · `vault status` (legacy PIN information; PIN entry is disabled)
 
 **Phase H — Hardware:** `iot list` · `iot send <name> <msg>` (approval;
 webhook or MQTT devices you declare in `config.json`) · `drone plan <name> |
 <lat,lng> …` + `drone list/simulate` (planner/simulator only — nothing flies) ·
 `airspace <lat> <lng>` (honest checklist; no live airspace API wired)
 
-**Phase I — HUD/War Room:** dashboard orb + systems/insights panel
+**Phase I — Companion dashboard:** dashboard orb + systems/insights panel
 (`/api/insights`: system status, proactive suggestions, top memory entities)
 
 **Phase J — Developer & life:** `git check [path]` · `code summary [path]` ·
@@ -362,7 +374,7 @@ preview + approval) · `routine morning on [HH:MM]` (daily spoken/Telegram
 briefing via scheduler) · `schedule every morning briefing` /
 `every 2 hours run watchers` (natural-language jobs) ·
 `when <file changes in PATH | price below N for NAME> then <command>` (rules) ·
-`autopilot` (dead-stock/competitor-drop suggestions) · `consolidate`
+`store suggestions` (sampled inventory and competitor notes) · `consolidate`
 (memory summaries) · `privacy` + `purge source|topic …` ·
 `hotkey [ctrl+space]` (global push-to-talk, needs `pynput`) ·
 `wake service on|off|status` (background wake word on the system microphone:
@@ -374,10 +386,9 @@ listen windows; Voice Studio shows a live mic-level meter) ·
 `instagram reel <public-video-url> | <caption>` (approval-gated posting) ·
 emotion voice profiles `zeno_alert` / `zeno_whisper`; Hindi profiles
 auto-route on Devanagari/Hinglish text; Tanglish/Hinglish detection in ears ·
-dashboard **star notice bar** (10-second, never repeats after star/dismiss in
-that browser; REPL prints it once) · **one-click exe**: `pip install pyinstaller
+**one-click exe**: `pip install pyinstaller
 && pyinstaller Zeno.spec` → `dist/Zeno/Zeno.exe` ·
-**signed releases**: `python scripts/sign_zip.py` writes `SHA256SUMS` ·
+**Release checksums**: `python scripts/sign_zip.py` writes `SHA256SUMS` ·
 demo GIF: `python scripts/make_demo_gif.py` (needs service mode running)
 
 ## 12. Troubleshooting
@@ -397,3 +408,24 @@ demo GIF: `python scripts/make_demo_gif.py` (needs service mode running)
 Keys stay local and git-ignored · important actions need your approval ·
 screen-looking is on your request · watch only accounts you're entitled
 to follow, within caps · full text in `SECURITY.md`.
+
+## Verifying features
+
+Start with **Tools** for examples, prerequisites and expected output. Its
+**Full command list** runs `help`. **Connections** shows **Needs setup** for
+missing credentials and **Unverified** until you run a connection test.
+
+| Area | Normal entry point | What to check |
+| --- | --- | --- |
+| Voice and memory | **Talk to Zeno**, then **Memory** | Recognized speech appears in Companion, and search finds the user's earlier words and saved facts. Wake-word mode needs a recognized language and working input device. |
+| Reminders | `remind 1m \| Stretch` | **Due reminders** shows the reminder until you dismiss it. |
+| Schedules | `schedule every morning at 8am briefing` | **Automations** shows 8 a.m. local time. The service runs scheduled commands while Zeno is open. |
+| Workflows | `plan <goal>`, then `objective <goal>` | Each step shows its actual outcome. Pending steps link to **Approvals**. |
+| Workstation | `files .`, `check folder .`, **Look now** | Check local folder results. Look now uses OCR when available, with cloud analysis controlled separately. |
+| Video learning | `watch and learn <YouTube URL>` | Check the reported coverage and new fact count. Metadata-only jobs can retry. |
+| Content creation | `build a website for <topic>`, `promo reel <title>` | **Tools** shows job IDs, template or slide fallbacks, output paths, and preview status during the current session. |
+| Commerce | `store suggestions`, `ad plan 50 0.5 1` | WooCommerce must be configured for live findings. The calculator runs with the given inputs. |
+| Devices | `phone status`, `home list` | ADB needs an authorized Android device. Live smart-home states need Home Assistant credentials. |
+| Connections | **Test connections** for each configured service | Spotify uses a track search, Gmail checks one inbox item, Home Assistant reads states, Alpaca checks account access, and Discord checks the bot identity. |
+| Skill drafts | `skill draft <name> \| <purpose>` | Inspect the saved Python and approve the exact version before executing it under Zeno’s local permissions. |
+| Repair proposals | `repair proposals` | Recorded failures can produce a proposal for approval. |

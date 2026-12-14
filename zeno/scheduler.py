@@ -30,6 +30,7 @@ def run_watcher(memory, watcher: dict) -> dict:
             res = watch_instagram_account(memory, target, cap=cap)
     elif watcher["platform"] == "phone":
         from .phone import relay_notifications
+        cap = max(1, min(int(watcher.get("cap_per_run") or 10), int(caps.get("phone_per_run", 10))))
         res = relay_notifications(memory, limit=cap)
     else:
         res = {"skipped": watcher["platform"]}
@@ -40,17 +41,10 @@ def run_watcher(memory, watcher: dict) -> dict:
 
 def tick(memory, brain=None) -> list[dict]:
     results = []
-    # Due reminders surface once, then are marked done.
-    try:
-        from .workstation import due_reminders, mark_reminders_done
-        due = due_reminders()
-        for r in due:
-            results.append({"reminder": r["text"], "due_at": r["due_at"]})
-            memory.audit("scheduler", "reminder_due", r["text"])
-        if due:
-            mark_reminders_done(due)
-    except Exception:
-        pass
+    # Due reminders remain available until explicitly acknowledged.
+    from .workstation import due_reminders
+
+    results.extend({"reminder": r["text"], "due_at": r["due_at"]} for r in due_reminders())
     for w in memory.list_watchers(due_only=True):
         try:
             results.append({"watcher": w["id"], "platform": w["platform"],
@@ -59,15 +53,19 @@ def tick(memory, brain=None) -> list[dict]:
             memory.touch_watcher(w["id"])
             results.append({"watcher": w["id"], "error": str(e)[:300]})
     for j in memory.due_jobs():
-        memory.touch_job(j["id"])
+        if (brain is None and j["kind"] == "scheduled_command") or not memory.claim_job(j):
+            continue
         entry = {"job": j["name"], "ran": True}
         # Scheduled natural-language commands execute through the brain.
         if brain is not None and j.get("kind") == "scheduled_command" \
                 and str(j.get("name", "")).startswith("cmd:"):
             try:
-                entry["result"] = brain.handle(j["name"][4:])[:300]
+                from .actions import run_background_action
+
+                outcome = run_background_action(brain, j["name"][4:])
+                entry.update(status=outcome.status, result=outcome[:300])
             except Exception as e:  # noqa: BLE001
-                entry["result"] = f"error: {e}"
+                entry.update(status="failed", result=f"error: {e}")
         results.append(entry)
     # Automation: rules, morning routine, nightly consolidation.
     try:
@@ -76,7 +74,7 @@ def tick(memory, brain=None) -> list[dict]:
         for fired in check_rules(memory, brain=brain):
             results.append({"rule_fired": fired})
         if morning_due():
-            results.append({"morning_routine": run_morning_routine(memory)})
+            results.append({"morning_routine": run_morning_routine(memory, brain=brain)})
         if consolidation_due():
             results.append({"consolidation": consolidate_memory(memory)})
     except Exception:

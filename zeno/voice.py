@@ -27,11 +27,11 @@ import time
 import wave
 from pathlib import Path
 
-from .config import CONFIG_DIR, DATA_DIR, ROOT
+from .config import CONFIG_DIR, DATA_DIR, ROOT, load_settings
 
 TARGET_SR = 22050
 PITCH_FLOOR = 0.75
-DEFAULT_PROFILE = "zeno_villain"
+DEFAULT_PROFILE = "zeno_natural"
 _BUILTIN_PROFILES = {
     "zeno_villain": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
@@ -68,7 +68,7 @@ _BUILTIN_PROFILES = {
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                          "pitch": 1.0, "intensity": 0.0, "rate": 0},
 }
-SAMPLE_LINE = "All systems are green, Boss. The machine is yours."
+SAMPLE_LINE = "I’m here. Say what’s on your mind, and we’ll take it from there."
 
 
 # ── profiles ───────────────────────────────────────────────────────────────
@@ -474,6 +474,15 @@ def _ordered_engines(profile: dict) -> list[tuple[str, object]]:
 
 def play_wav(path: Path) -> bool:
     try:
+        device = str((load_settings().get("audio") or {}).get("output_device") or "")
+        if device and device.lower() != "default":
+            import sounddevice as sd
+
+            with wave.open(str(path), "rb") as audio:
+                with sd.RawOutputStream(device=device, samplerate=audio.getframerate(),
+                                        channels=audio.getnchannels(), dtype="int16") as output:
+                    output.write(audio.readframes(audio.getnframes()))
+            return True
         if sys.platform == "win32":
             import winsound
             winsound.PlaySound(str(path), winsound.SND_FILENAME)
@@ -482,8 +491,7 @@ def play_wav(path: Path) -> bool:
             exe = shutil.which(player)
             if exe:
                 args = [exe, str(path)] if player != "ffplay" else [exe, "-nodisp", "-autoexit", str(path)]
-                subprocess.run(args, capture_output=True, timeout=120)
-                return True
+                return subprocess.run(args, capture_output=True, timeout=120).returncode == 0
     except Exception:
         return False
     return False
@@ -497,19 +505,20 @@ def synthesize(text: str, profile_name: str | None = None,
     name, profile = get_profile(profile_name or current_profile())
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     out_wav = out_wav or (DATA_DIR / "voice_out.wav")
-    raw = DATA_DIR / "_voice_raw.wav"
-    for eng_name, fn in _ordered_engines(profile):
-        try:
-            if fn(text, profile, raw):
-                t0 = time.time()
-                warp_wav(raw, out_wav, float(profile.get("pitch", 0.78)),
-                         float(profile.get("intensity", 0.65)))
-                secs = (out_wav.stat().st_size / (TARGET_SR * 2)) if out_wav.exists() else 0
-                return {"ok": True, "engine": eng_name, "profile": name,
-                        "wav": str(out_wav), "seconds": round(float(secs), 2),
-                        "took_s": round(time.time() - t0, 2)}
-        except Exception:
-            continue
+    with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:
+        raw = Path(folder) / "raw.wav"
+        for eng_name, fn in _ordered_engines(profile):
+            try:
+                if fn(text, profile, raw):
+                    t0 = time.time()
+                    warp_wav(raw, out_wav, float(profile.get("pitch", 0.78)),
+                             float(profile.get("intensity", 0.65)))
+                    secs = (out_wav.stat().st_size / (TARGET_SR * 2)) if out_wav.exists() else 0
+                    return {"ok": True, "engine": eng_name, "profile": name,
+                            "wav": str(out_wav), "seconds": round(float(secs), 2),
+                            "took_s": round(time.time() - t0, 2)}
+            except Exception:
+                continue
     return {"ok": False, "engine": "", "profile": name, "wav": "", "seconds": 0}
 
 
@@ -552,7 +561,11 @@ def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict
         if cur in ("zeno_villain", "zeno_prime", "zeno_natural") \
                 and looks_hindi(text):
             profile_name = "zeno_hindi"
-    res = synthesize(text, profile_name)
-    if res["ok"] and play:
-        res["played"] = play_wav(Path(res["wav"]))
-    return res
+    if not play:  # Tests and callers requesting a reusable WAV can keep it.
+        return synthesize(text, profile_name)
+    with tempfile.TemporaryDirectory(prefix="zeno-play-") as folder:
+        res = synthesize(text, profile_name, out_wav=Path(folder) / "reply.wav")
+        if res["ok"]:
+            res["played"] = play_wav(Path(res["wav"]))
+            res["wav"] = ""
+        return res

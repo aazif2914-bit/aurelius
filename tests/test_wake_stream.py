@@ -134,7 +134,26 @@ class StreamingWakeTests(unittest.TestCase):
             ears._handle_utterance(brain, "hey zeno system status")
             ears._handle_utterance(brain, "hey")
             self.assertEqual(brain.handle.call_count, 4)
-            self.assertEqual(ears._stream_state["last_reply"], "Standing by, Boss.")
+            self.assertEqual(ears._stream_state["last_reply"], "I’ll be here.")
+
+    def test_standalone_wake_accepts_a_full_first_message(self):
+        phrase = "I am working on a prototype and want to keep the same colors when I show it tomorrow."
+        with patch.dict(ears._stream_state, awake_until=0.0, last_command=""):
+            ears._handle_utterance(self.brain, "hey zeno")
+            ears._handle_utterance(self.brain, phrase)
+        self.brain.handle.assert_called_once_with(phrase)
+
+    def test_slow_reply_and_transcription_leave_time_to_follow_up(self):
+        brain = Mock()
+        brain.handle.return_value = "Ready."
+        brain.voice_on = False
+        with patch.dict(ears._stream_state, awake_until=0.0, awake_deadline=0.0), \
+             patch.object(ears, "_followup_seconds", return_value=12), \
+             patch.object(ears.time, "time", side_effect=[100.0, 160.0, 179.0, 179.0]):
+            ears._handle_utterance(brain, "hey zeno system status")
+            self.assertEqual(ears._stream_state["awake_until"], 172.0)
+            ears._handle_utterance(brain, "What did I say about the prototype?", heard_at=168.0)
+        self.assertEqual(brain.handle.call_count, 2)
 
     def test_listen_once_prefers_companion_asr_then_sapi(self):
         with patch.object(ears, "_asr_engine", return_value="faster-whisper-tiny.en"), \

@@ -6,6 +6,7 @@ import sys
 
 from zeno import __version__
 from zeno.brain import HELP, Brain
+from zeno.conversation import run_turn
 from zeno.memory import Memory
 
 
@@ -39,15 +40,15 @@ def repl(brain: Brain) -> int:
     _star_notice_once()
     while True:
         try:
-            line = input("\nBoss › ").strip()
+            line = input("\nYou › ").strip()
         except (EOFError, KeyboardInterrupt):
-            print("\nStanding by, Boss.")
+            print("\nI’ll be here.")
             return 0
         if line.lower() in ("exit", "quit"):
-            print("Standing by, Boss.")
+            print("I’ll be here.")
             return 0
         try:
-            reply = brain.handle(line)
+            reply = run_turn(brain, line, "terminal")["reply"]
             print(reply)
             # Spoken replies (free TTS + warp) when voice is on; never for voice commands themselves.
             if brain.voice_on and not line.lower().startswith("voice"):
@@ -70,8 +71,7 @@ def _maybe_greet(brain: Brain) -> None:
                 try:
                     brain._speaking = True  # gate the mic stream: don't transcribe our own greeting
                     from zeno.voice import speak as _vs
-                    _vs("All systems are green, Boss. I'm here and listening. "
-                        "Say Hey Zeno, or type below. What are we working on?")
+                    _vs("I’m here when you’re ready.")
                 except Exception:
                     pass
                 finally:
@@ -146,7 +146,7 @@ def main(argv=None) -> int:
     if argv and argv[0] == "chat":
         return repl(brain)
     if argv:
-        print(brain.handle(" ".join(argv)))
+        print(run_turn(brain, " ".join(argv), "terminal")["reply"])
         return 0
     return repl(brain)
 

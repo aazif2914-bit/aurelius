@@ -51,15 +51,16 @@ class TestProfiles(unittest.TestCase):
 
     def test_unknown_profile_falls_back(self):
         name, prof = voice.get_profile("does_not_exist")
-        self.assertEqual(name, "zeno_villain")
+        self.assertEqual(name, "zeno_natural")
         self.assertIn("pitch", prof)
 
     def test_villain_profile_defaults(self):
-        self.assertEqual(voice.DEFAULT_PROFILE, "zeno_villain")
         _, p = voice.get_profile("zeno_villain")
         self.assertEqual(p["engine"], "edge")
         self.assertLessEqual(p["pitch"], 0.80)
         self.assertGreaterEqual(p["pitch"], voice.PITCH_FLOOR)
+        _, natural = voice.get_profile()
+        self.assertEqual((natural["pitch"], natural["intensity"]), (1.0, 0.0))
 
     def test_engine_preference_order(self):
         order = [name for name, _ in voice._ordered_engines({"engine": "piper"})]

@@ -92,8 +92,8 @@ def analyze_failures(memory, limit: int = 300) -> list[dict]:
 def heal_status_text(memory) -> str:
     groups = analyze_failures(memory)
     if not groups:
-        return "Self-heal clear, Boss — no recent failures in the audit log."
-    lines = ["Self-heal report, Boss (recent failure groups):"]
+        return "No matching failures in the recent activity log."
+    lines = ["Recent failure groups:"]
     for g in groups[:8]:
         when = time.strftime("%d %b %H:%M", time.localtime(g["last_at"])) if g["last_at"] else "?"
         lines.append(f"• {g['kind']}: {g['count']}x · last {when} · {g['last_detail'][:120]}")
@@ -101,26 +101,19 @@ def heal_status_text(memory) -> str:
 
 
 def propose_repairs(brain) -> str:
-    """Queue a dev task for the top failure group (autonomy-aware)."""
+    """Propose a repair and wait for explicit approval."""
     memory = brain.memory
     groups = analyze_failures(memory)
     if not groups:
-        return "Self-heal clear, Boss — nothing to repair."
+        return "No repair proposal. The recent activity log has no matching failures."
     top = groups[0]
     prompt = (f"Diagnose and fix this recurring ZENO failure: {top['kind']} "
               f"({top['count']} occurrences). Latest detail: {top['last_detail']}. "
               "Reproduce, patch minimally, run the test suite, and summarise.")
-    ok_now, aid = memory.request_action(
-        "dev_task", f"[self-heal] repair {top['kind']}", json.dumps({"prompt": prompt, "cwd": "."}))
+    from .actions import ActionResult
+
+    _, aid = memory.request_action(
+        "dev_task", f"Repair proposal for {top['kind']}", json.dumps({"prompt": prompt, "cwd": "."}))
     memory.audit("heal", "repair_queued", f"{top['kind']} approval #{aid}")
-    if ok_now:
-        return f"Self-heal: repair executed under small-kind policy ({top['kind']})."
-    try:
-        from .config import autonomy_allows
-        if autonomy_allows("build"):
-            out = brain.handle(f"approve {aid}")
-            return f"Self-heal: repair dev task #{aid} executed under autonomy. {out[:400]}"
-    except Exception as e:  # noqa: BLE001
-        return f"Self-heal: repair queued as approval #{aid} (auto-run failed: {e})."
-    return (f"Self-heal: top failure is {top['kind']} ({top['count']}x). "
-            f"Repair queued as approval #{aid} — `approve {aid}` to run it.")
+    return ActionResult(f"Approval #{aid} required for the repair proposal ({top['count']} failures logged).",
+                        "waiting_approval", aid)

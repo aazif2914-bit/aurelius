@@ -125,6 +125,13 @@ def describe_screen(question: str = "Describe anything important or actionable v
     png = grab_png()
     ocr = ocr_text(png)
     _last_capture.update(hash=screen_hash(png), at=time.time(), ocr=ocr)
+    from .config import companion_settings
+
+    if not companion_settings()["cloud_vision"]:
+        return {"text": (f"Screen text:\n{ocr[:4000]}" if ocr else
+                         "Local OCR did not find readable text. Cloud screen analysis is off."),
+                "via": "ocr" if ocr else "abstain", "ocr": ocr,
+                "sources": [{"text": ocr, "source": "screen-ocr"}] if ocr else []}
     b64 = base64.b64encode(_vision_png(png)).decode()
     prompt = (
         f"{question} Answer ONLY from what is visibly on screen. "
@@ -236,7 +243,9 @@ def _watch_loop() -> None:
             if ocr_available():
                 text = ocr_text(grab_png())
                 via = "ocr-watch" if text else ""
-            if not text and title != last_title:
+            from .config import companion_settings
+
+            if not text and title != last_title and companion_settings()["cloud_vision"]:
                 scr = describe_screen(
                     "Describe briefly what the user is doing on this screen "
                     "in one or two sentences.")
@@ -254,6 +263,10 @@ def _watch_loop() -> None:
 
 
 def start_watch() -> dict:
+    from .config import companion_settings
+
+    if not companion_settings()["screen_watch"]:
+        return watch_status()
     thread = _watch.get("thread")
     if thread is not None and thread.is_alive():
         return watch_status()

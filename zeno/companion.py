@@ -21,7 +21,7 @@ def start(brain) -> dict:
     """Start background ears + screen watch (idempotent, never raises)."""
     result = start_companion(brain)
     try:
-        if companion_settings().get("screen_watch", True):
+        if companion_settings().get("screen_watch", False):
             from .screen import start_watch
 
             start_watch()

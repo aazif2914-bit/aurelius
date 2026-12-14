@@ -248,7 +248,49 @@ class DashboardHTTPTests(unittest.TestCase):
         self.brain.handle.assert_called_once_with("system status")
         payload = json.loads(body)
         self.assertEqual((payload["text"], payload["reply"]), ("system status", "Action executed"))
+        saved = self.memory.recent_turns()
+        self.assertEqual((saved[0]["channel"], saved[0]["text"]), ("voice", "system status"))
 
+    def test_conversation_requires_token_and_clears_separately_from_facts(self):
+        self.memory.remember("My preferred color is teal")
+        self.request("/api/chat", {"text": "hello"})
+        self.assertEqual(self.request("/api/conversation")[0], 401)
+        request = Request(self.base + "/api/conversation", headers={"X-Zeno-Token": self.token})
+        with urlopen(request, timeout=5) as response:
+            self.assertEqual(json.load(response)["turns"][0]["text"], "hello")
+        self.assertEqual(json.loads(self.request("/api/conversation/clear", {})[2]), {"deleted": 1})
+        self.assertEqual(self.memory.fact_count(), 1)
+
+    def test_named_conversation_persists_approval_decision_and_is_searchable(self):
+        from zeno.actions import ActionResult
+
+        headers = {"X-Zeno-Token": self.token}
+
+        def read(path):
+            with urlopen(Request(self.base + path, headers=headers), timeout=5) as response:
+                return json.load(response)
+
+        self.assertEqual(self.request("/api/threads")[0], 401)
+        status, _, body = self.request("/api/threads/new", {})
+        self.assertEqual(status, 201)
+        thread_id = json.loads(body)["thread"]["id"]
+        _, approval = self.memory.request_action("iot_action", "Turn on test light")
+        self.brain.handle.return_value = ActionResult("Approve the lamp change.", "waiting_approval", approval)
+        self.assertEqual(self.request("/api/chat", {"thread_id": thread_id, "text": "Change the lamp"})[0], 200)
+        self.assertEqual(read("/api/conversation")["turns"], [])
+        self.assertEqual(read(f"/api/conversation?thread={thread_id}")["turns"][0]["status"], "waiting_approval")
+        self.assertTrue(self.memory.decide(approval, False))
+        turn = read(f"/api/conversation?thread={thread_id}")["turns"][0]
+        self.assertEqual(turn["status"], "denied")
+        self.assertEqual(turn["action_output"], "Approval denied.")
+        _, _, body = self.request("/api/threads/update", {"id": thread_id, "title": "Lighting", "pinned": True})
+        self.assertEqual(json.loads(body)["thread"]["pinned"], 1)
+        self.assertEqual(read("/api/threads?q=lamp")["threads"][0]["title"], "Lighting")
+        self.assertEqual(self.request("/api/threads/delete", {"id": thread_id})[0], 200)
+        self.assertEqual(self.request("/api/chat", {"thread_id": thread_id, "text": "Later"})[0], 404)
+        self.assertEqual(self.request("/api/chat", {
+            "text": "Read this", "attachments": [{"name": "../private.txt", "text": "Bad path"}],
+        })[0], 400)
     def test_system_listen_without_speech_is_json_503(self):
         silent = {"ok": False, "text": "", "engine": "windows-sapi-reco", "detail": "no speech recognized"}
         with patch("zeno.ears.listen_once", return_value=silent):

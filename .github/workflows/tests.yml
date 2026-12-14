@@ -14,3 +14,36 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m compileall -q zeno main.py zeno.py
       - run: python -m unittest discover -s tests
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m unittest discover -s tests
+      - run: python -m PyInstaller --noconfirm Zeno.spec
+      - name: Smoke-test the bundled dashboard
+        shell: pwsh
+        run: |
+          $bundle = (Resolve-Path dist/Zeno).Path
+          $settings = New-Item -Path (Join-Path $bundle config) -ItemType Directory -Force
+          '{"companion":{"always_listening":false,"voice_replies":false,"screen_watch":false}}' |
+            Set-Content -Path (Join-Path $settings.FullName config.json) -Encoding utf8
+          $app = Start-Process -FilePath (Join-Path $bundle Zeno.exe) -ArgumentList dashboard,18766 -WindowStyle Hidden -PassThru
+          try {
+            $deadline = [DateTime]::UtcNow.AddSeconds(35)
+            do {
+              if ($app.HasExited) { throw "Zeno exited with code $($app.ExitCode)." }
+              try {
+                $page = Invoke-WebRequest http://127.0.0.1:18766/ -TimeoutSec 2
+                if ($page.Content -match 'id="presence-core"') { return }
+              } catch {
+                Start-Sleep -Milliseconds 400
+              }
+            } while ([DateTime]::UtcNow -lt $deadline)
+            throw 'The bundled dashboard did not serve the companion view.'
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          }

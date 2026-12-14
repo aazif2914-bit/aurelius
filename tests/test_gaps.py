@@ -34,13 +34,15 @@ class SkillCrucibleTests(unittest.TestCase):
             p.stop()
         self.temp.cleanup()
 
-    def test_forge_sandbox_register_run(self):
+    def test_skill_draft_requires_an_approval_for_its_exact_contents(self):
         code = "def run(query):\n    return 'echo:' + (query or '')\n"
         r = skills_mod.forge_skill("Echo Tool", "echoes the query",
                                    generate=lambda name, desc: code)
         self.assertTrue(r["ok"], r)
         self.assertEqual(skills_mod.list_skills()[0]["name"], "echo_tool")
-        out = skills_mod.run_skill("echo_tool", "hello")
+        self.assertFalse(skills_mod.run_skill("echo_tool", "hello")["ok"])
+        approved = skills_mod.draft_for_review("echo_tool")
+        out = skills_mod.run_skill("echo_tool", "hello", approved_digest=approved["digest"])
         self.assertTrue(out["ok"])
         self.assertEqual(out["output"], "echo:hello")
 
@@ -67,13 +69,15 @@ class HealTests(unittest.TestCase):
         self.assertEqual(groups[0]["count"], 3)
         self.assertIn("chat_failed", heal_status_text(self.memory))
 
-    def test_propose_repairs_auto_executes(self):
+    def test_propose_repairs_stays_pending_with_auto_build_enabled(self):
         self.memory.audit("zeno", "chat_failed", "provider down")
         brain = Mock(memory=self.memory)
         brain.handle.return_value = "repair done"
         with patch("zeno.config.autonomy_allows", return_value=True):
             out = propose_repairs(brain)
-        self.assertIn("executed under autonomy", out)
+        self.assertEqual(out.status, "waiting_approval")
+        self.assertEqual(self.memory.pending_approvals()[0]["kind"], "dev_task")
+        brain.handle.assert_not_called()
 
 
 class CircuitTests(unittest.TestCase):

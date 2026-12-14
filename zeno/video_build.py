@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import requests
@@ -26,19 +27,19 @@ from .config import DATA_DIR, load_settings, resolve_key
 from .providers.base import ProviderError
 from .providers.router import call_brain
 
-_jobs: dict = {"status": "idle", "kind": "", "detail": "", "path": "",
-               "url": "", "title": "", "started_at": 0.0, "finished_at": 0.0}
+_jobs: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
 
 
-def last_job() -> dict:
+def last_job(job_id: str = "") -> dict:
     with _jobs_lock:
-        return dict(_jobs)
+        key = job_id or next(reversed(_jobs), "")
+        return dict(_jobs.get(key) or {"id": key, "status": "idle"})
 
 
-def _set_job(**kw) -> None:
+def recent_jobs() -> list[dict]:
     with _jobs_lock:
-        _jobs.update(kw)
+        return [dict(job) for job in reversed(tuple(_jobs.values()))][:20]
 
 
 def slugify(text: str, fallback: str = "site") -> str:
@@ -260,7 +261,7 @@ def watch_and_learn(memory, url: str) -> dict:
         transcript = _yt_transcript(vid) or ""
     except Exception:
         transcript = ""
-    work = DATA_DIR / "video_build" / vid
+    work = DATA_DIR / "video_build" / f"{vid}-{uuid.uuid4().hex[:10]}"
     work.mkdir(parents=True, exist_ok=True)
     notes, via = "", ""
     video_file = _download_video(url, work)
@@ -287,25 +288,20 @@ def watch_and_learn(memory, url: str) -> dict:
     if notes:
         chunks = [notes[i:i + 1200] for i in range(0, len(notes), 1200)][:4]
         for i, chunk in enumerate(chunks, 1):
-            memory.remember(f"Video lesson — {title} [{i}]: {chunk}",
-                            source=url, topic="video-lesson")
-            facts_added += 1
-        memory.remember(f"Video lesson summary — {title}: {notes[:500]}",
-                        source=url, topic="video-lesson")
-        facts_added += 1
+            facts_added += memory.remember(f"Video lesson — {title} [{i}]: {chunk}",
+                                          source=url, topic="video-lesson") > 0
+        facts_added += memory.remember(f"Video lesson summary — {title}: {notes[:500]}",
+                                      source=url, topic="video-lesson") > 0
     if transcript and not notes:
-        memory.remember(f"Video lesson (captions) — {title}: {transcript[:1200]}",
-                        source=url, topic="video-lesson")
-        facts_added += 1
+        facts_added += memory.remember(f"Video lesson (captions) — {title}: {transcript[:1200]}",
+                                      source=url, topic="video-lesson") > 0
         via = via or "captions"
-    ok = bool(notes or transcript or learned.get("facts"))
-    return {"ok": ok, "title": title, "via": via or "captions",
-            "facts": int(learned.get("facts") or 0) + facts_added,
-            "detail": (f"learned via {via or 'captions'}: {facts_added} visual note(s), "
-                       f"{learned.get('facts') or 0} caption fact(s)"),
-            "path": "",
-            "speak": (f"Learned, Boss: {title}. Ask me anything about it." if ok
-                      else f"Boss, I could not learn that video: {title}")}
+    via = via or ("captions" if transcript or learned.get("transcript") else "metadata")
+    coverage = {"frames": "Sampled frames", "captions": "Captions", "metadata": "Metadata only"}.get(via, "Video analysis")
+    total = int(learned.get("facts") or 0) + facts_added
+    return {"ok": True, "title": title, "via": via, "coverage": coverage,
+            "facts": total, "detail": f"{coverage}: {total} new notes saved.",
+            "path": "", "partial": via == "metadata"}
 
 
 def _extract_html(text: str) -> str:
@@ -401,7 +397,7 @@ def watch_and_build(memory, url: str) -> dict:
         transcript = _yt_transcript(vid) or ""
     except Exception:
         transcript = ""
-    work = DATA_DIR / "video_build" / vid
+    work = DATA_DIR / "video_build" / f"{vid}-{uuid.uuid4().hex[:10]}"
     try:
         frames = extract_frames(url, work)
     except Exception:
@@ -427,34 +423,19 @@ def watch_and_build(memory, url: str) -> dict:
                 "detail": f"built from {len(frames)} frame(s), {len(notes)} design read(s)"}
     forged = _template_fallback(title, memory)
     index = str(forged.get("path") or "")
-    return {"ok": True, "path": index,
-            "url": Path(index).as_uri() if index else "",
+    return {"ok": bool(index and Path(index).is_file()), "path": index,
+            "url": Path(index).resolve().as_uri() if index else "",
             "via": "template", "title": title, "frames": len(frames),
             "facts": int(learned.get("facts") or 0),
             "detail": "AI generation unavailable — template page forged from video facts"}
 
 
 def build_website(topic: str, memory=None) -> dict:
-    """Build a website for a topic: OpenCode dev task, LLM fallback, template last."""
+    """Generate an HTML draft or fall back to the local template."""
     title = (topic or "").strip()
     if not title:
         return {"ok": False, "detail": "no website topic given", "path": ""}
-    site_dir = _unique_site_dir(title)
-    from .devtools import run_dev_task
-
-    prompt = (f"Create a complete, modern, responsive one-page website for: "
-              f"{title}. Create/edit files only inside this folder: index.html "
-              f"(plus style.css/script.js only if needed). Original copy, clean "
-              f"design, mobile-friendly, semantic HTML. Do not touch anything "
-              f"outside this folder.")
-    try:
-        r = run_dev_task(prompt, cwd=str(site_dir))
-    except Exception as e:  # noqa: BLE001
-        r = {"ok": False, "detail": str(e)[:200]}
-    index = site_dir / "index.html"
-    if r.get("ok") and index.exists() and index.stat().st_size > 200:
-        return {"ok": True, "path": str(index), "url": index.as_uri(),
-                "via": "dev-task", "title": title, "detail": "built by OpenCode dev task"}
+    index = _unique_site_dir(title) / "index.html"
     facts = ""
     if memory:
         try:
@@ -470,7 +451,7 @@ def build_website(topic: str, memory=None) -> dict:
         index.write_text(html, encoding="utf-8")
         return {"ok": True, "path": str(index), "url": index.as_uri(),
                 "via": "llm", "title": title,
-                "detail": "built by ZENO generator (dev task unavailable)"}
+                "detail": "Generated an HTML draft"}
     forged = _template_fallback(title, memory)
     forged_path = str(forged.get("path") or "")
     return {"ok": bool(forged_path), "path": forged_path,
@@ -479,105 +460,62 @@ def build_website(topic: str, memory=None) -> dict:
             "detail": "template page forged from stored facts"}
 
 
-def _finish_job(kind: str, result: dict, brain=None) -> None:
-    ok = bool(result.get("ok"))
-    _set_job(status="done" if ok else "failed", kind=kind,
-             detail=str(result.get("detail") or ("ready" if ok else "failed"))[:300],
-             path=str(result.get("path") or ""), url=str(result.get("url") or ""),
-             title=str(result.get("title") or ""), finished_at=time.time())
-    speech = ""
-    if ok and result.get("path"):
-        try:
-            from .workstation import open_url
-
-            open_url(str(result.get("url") or Path(str(result["path"])).as_uri()))
-        except Exception:
-            pass
-        speech = f"Website ready, Boss: {result.get('title') or 'your site'} is open in the browser."
-    if result.get("speak"):
-        speech = str(result["speak"])
-    elif ok and not result.get("path"):
-        speech = f"Done, Boss: {str(result.get('detail') or '')[:120]}"
-    elif not ok:
-        speech = f"Boss, the website build failed: {str(result.get('detail') or '')[:140]}"
-    if speech and brain is not None and getattr(brain, "voice_on", False) is True:
-        try:
-            brain._speaking = True
-            from .voice import speak as _speak
-
-            _speak(speech, getattr(brain, "voice_profile", None))
-        except Exception:
-            pass
-        finally:
-            try:
-                brain._speaking = False
-            except Exception:
-                pass
-
-
-def _run_job(kind: str, fn, brain=None) -> None:
+def _run_job(job_id: str, kind: str, fn, brain, memory) -> None:
     try:
         result = fn()
-    except Exception as e:  # noqa: BLE001
-        result = {"ok": False, "detail": str(e)[:250], "path": ""}
-    _finish_job(kind, result, brain=brain)
+    except Exception as error:
+        result = {"ok": False, "detail": str(error)[:250]}
+    ok = bool(result.get("ok"))
+    detail = str(result.get("detail") or ("Completed." if ok else "Failed."))
+    preview_opened = False
+    if ok and result.get("path"):
+        from .workstation import open_url
+
+        path = Path(result["path"])
+        if path.is_file():
+            preview_opened = bool(open_url(path.resolve().as_uri()).get("ok"))
+            detail += " Preview opened." if preview_opened else " Preview did not open. Open the saved file directly."
+        else:
+            ok = False
+            detail = "The reported output file is missing."
+    partial = (result.get("via") == "template" or result.get("partial")
+               or (bool(result.get("path")) and not preview_opened))
+    status = ("partial" if partial else "done") if ok else "failed"
+    try:
+        memory.audit("video_build", status, f"{kind} {job_id}: {detail[:200]}")
+    except Exception:
+        pass
+    with _jobs_lock:
+        _jobs[job_id].update(status=status, detail=detail, path=str(result.get("path") or ""),
+                             preview_opened=preview_opened, via=result.get("via", ""),
+                             finished_at=time.time())
+    if getattr(brain, "voice_on", False) is True:
+        from .ears import _speak_reply
+
+        _speak_reply(brain, detail)
 
 
-def start_watch_and_learn(brain, memory, url: str) -> threading.Thread:
-    _set_job(status="running", kind="watch-and-learn",
-             detail=f"Watching and learning: {url}", path="", url="",
-             title="", started_at=time.time(), finished_at=0.0)
-
-    def _job() -> dict:
-        result = watch_and_learn(memory, url)
-        try:
-            memory.audit("video_build", "watch_and_learn",
-                         f"{result.get('ok')} via={result.get('via')} {result.get('title', '')}")
-        except Exception:
-            pass
-        return result
-
-    thread = threading.Thread(target=_run_job, args=("watch-and-learn", _job, brain),
-                              daemon=True, name="zeno-watch-learn")
-    thread.start()
-    return thread
+def _start_job(kind: str, title: str, fn, brain, memory) -> str:
+    job_id = uuid.uuid4().hex[:12]
+    with _jobs_lock:
+        if len(_jobs) >= 50:
+            old = next((key for key, job in _jobs.items() if job["status"] != "running"), None)
+            if old:
+                del _jobs[old]
+        _jobs[job_id] = {"id": job_id, "status": "running", "kind": kind, "title": title,
+                         "detail": "Working.", "started_at": time.time()}
+    threading.Thread(target=_run_job, args=(job_id, kind, fn, brain, memory),
+                     daemon=True, name=f"zeno-{kind}-{job_id}").start()
+    return job_id
 
 
-def start_watch_and_build(brain, memory, url: str) -> threading.Thread:
-    _set_job(status="running", kind="watch-and-build",
-             detail=f"Watching video and building: {url}", path="", url="",
-             title="", started_at=time.time(), finished_at=0.0)
-
-    def _job() -> dict:
-        result = watch_and_build(memory, url)
-        try:
-            memory.audit("video_build", "watch_and_build",
-                         f"{result.get('ok')} {result.get('path', '')}")
-        except Exception:
-            pass
-        return result
-
-    thread = threading.Thread(target=_run_job, args=("watch-and-build", _job, brain),
-                              daemon=True, name="zeno-video-build")
-    thread.start()
-    return thread
+def start_watch_and_learn(brain, memory, url: str) -> str:
+    return _start_job("watch-and-learn", url, lambda: watch_and_learn(memory, url), brain, memory)
 
 
-def start_build_website(brain, memory, topic: str) -> threading.Thread:
-    _set_job(status="running", kind="build-website",
-             detail=f"Building website: {topic}", path="", url="",
-             title=topic, started_at=time.time(), finished_at=0.0)
+def start_watch_and_build(brain, memory, url: str) -> str:
+    return _start_job("watch-and-build", url, lambda: watch_and_build(memory, url), brain, memory)
 
-    def _job() -> dict:
-        result = build_website(topic, memory)
-        try:
-            memory.audit("video_build", "build_website",
-                         f"{result.get('ok')} {result.get('path', '')}")
-        except Exception:
-            pass
-        return result
 
-    thread = threading.Thread(target=_run_job, args=("build-website", _job, brain),
-                              daemon=True, name="zeno-build-website")
-    thread.start()
-    return thread
+def start_build_website(brain, memory, topic: str) -> str:
+    return _start_job("build-website", topic, lambda: build_website(topic, memory), brain, memory)

@@ -3,19 +3,21 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .brief import build_briefing
 from .config import ASSET_ROOT, PROVIDER_NAMES, custom_endpoint, key_status, set_custom_endpoint, set_key
+from .conversation import private_input, run_turn, text_attachments
 from .keys_hub import test_keys
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 PAGE = (UI_DIR / "index.html").read_text(encoding="utf-8").replace(
-    "__ZENO_STYLE__", (UI_DIR / "style.css").read_text(encoding="utf-8")
-    + "\n" + (UI_DIR / "console.css").read_text(encoding="utf-8")
-).replace("__ZENO_SCRIPT__", (UI_DIR / "app.js").read_text(encoding="utf-8"))
+    "__ZENO_STYLE__", (UI_DIR / "interface.css").read_text(encoding="utf-8")
+).replace("__ZENO_SCRIPT__", "\n".join((UI_DIR / name).read_text(encoding="utf-8")
+                                       for name in ("app.js", "presence.js")))
 
 # Exact allowlist: never expose config, state, or arbitrary filesystem paths.
 ASSETS = {
@@ -95,8 +97,46 @@ def make_handler(brain):
                 return self._json({"approvals": m.pending_approvals()})
             if u.path == "/api/briefing":
                 return self._json({"text": build_briefing(m)})
+            if u.path == "/api/reminders":
+                from .workstation import due_reminders
+
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to view reminders."}, 401)
+                return self._json({"reminders": due_reminders()})
+            if u.path == "/api/schedules":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to view schedules."}, 401)
+                schedules = [job for job in m.list_jobs()
+                             if job["kind"] == "scheduled_command" and
+                             not private_input(job["name"].removeprefix("cmd:"))]
+                return self._json({"schedules": schedules})
             if u.path == "/api/memory":
                 return self._json({"facts": m.recall(parse_qs(u.query).get("q", [""])[0], limit=30)})
+            if u.path == "/api/threads":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to view conversations."}, 401)
+                query = parse_qs(u.query).get("q", [""])[0].strip()[:200]
+                return self._json({"threads": m.list_threads(query)})
+            if u.path == "/api/conversation":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to view your conversation."}, 401)
+                params = parse_qs(u.query)
+                query = params.get("q", [""])[0].strip()
+                if "thread" in params:
+                    try:
+                        thread_id = int(params["thread"][0])
+                        before = int(params.get("before", ["0"])[0])
+                        if not 0 <= thread_id < 2**63 or not 0 <= before < 2**63:
+                            raise ValueError
+                    except ValueError:
+                        return self._json({"error": "Invalid conversation or cursor."}, 400)
+                    thread = m.get_thread(thread_id)
+                    if thread is None:
+                        return self._json({"error": "This conversation was deleted."}, 404)
+                    turns = m.thread_turns(thread_id, limit=41, before=before)
+                    return self._json({"thread": thread, "turns": turns[-40:], "has_more": len(turns) > 40})
+                turns = m.recall_turns(query, limit=15) if query else m.recent_turns(limit=40)
+                return self._json({"turns": turns})
             if u.path == "/api/keys/test":
                 ok, report = test_keys()
                 # A failed provider check is a completed report, not a transport error.
@@ -129,12 +169,22 @@ def make_handler(brain):
             if u.path == "/api/agents":
                 from .orchestrator import agent_status
                 return self._json(agent_status(m))
+            if u.path == "/api/content/jobs":
+                from .video_build import recent_jobs
+
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to view jobs."}, 401)
+                return self._json({"jobs": recent_jobs()})
+            if u.path == "/api/tools":
+                from .tools_catalog import catalog
+
+                return self._json({"tools": catalog()})
             if u.path == "/api/devices":
                 from .smarthome import home_status, list_entities, tuya_devices
                 try:
                     home = list_entities()
-                except Exception as e:  # noqa: BLE001
-                    home = {"ok": False, "detail": str(e)[:200]}
+                except Exception:
+                    home = {"ok": False, "detail": "The device states could not be read."}
                 phone_devices = []
                 try:
                     from .phone import devices as _phone_devices
@@ -148,7 +198,7 @@ def make_handler(brain):
                 return self._json({
                     "smart_home": {"status": home_status(), "entities": home.get("entities") or [],
                                    "detail": home.get("detail") if not home.get("ok") else ""},
-                    "tuya": {"devices": tuya_devices()},
+                    "tuya": {"devices": [{"id": device["id"]} for device in tuya_devices()]},
                     "phone": {"devices": phone_devices},
                     "spotify": spotify_status(),
                     "discord": discord_status(),
@@ -157,15 +207,19 @@ def make_handler(brain):
             if u.path == "/api/services/status":
                 from .broker import broker_status
                 from .discord_bot import discord_status
+                from .ecommerce import store_connection
                 from .gmail import gmail_status
                 from .smarthome import home_status
                 from .spotify import spotify_status
                 return self._json({
                     "spotify": spotify_status(), "smart_home": home_status(),
                     "gmail": gmail_status(), "broker": broker_status(),
-                    "discord": discord_status(),
+                    "discord": discord_status(), "woocommerce": store_connection(),
                 })
             if u.path == "/api/audio/devices":
+                from .config import load_settings
+
+                selected = load_settings().get("audio") or {}
                 try:
                     import sounddevice as sd
 
@@ -173,7 +227,7 @@ def make_handler(brain):
                     inputs = [d["name"] for d in devices if d.get("max_input_channels", 0) > 0]
                     outputs = [d["name"] for d in devices if d.get("max_output_channels", 0) > 0]
                     return self._json({"ok": True, "inputs": ["Default"] + inputs,
-                                       "outputs": ["Default"] + outputs})
+                                       "outputs": ["Default"] + outputs, "selected": selected})
                 except Exception as e:  # noqa: BLE001
                     return self._json({"ok": False, "inputs": [], "outputs": [], "detail": str(e)[:200]})
             if u.path == "/api/circuit":
@@ -196,13 +250,14 @@ def make_handler(brain):
 
                 cfg = load_settings()
                 models = list_models()
+                live_models = bool(models)
                 current = str(cfg.get("default_model") or "")
                 if current and "/" not in current and f"opencode/{current}" in models:
                     current = f"opencode/{current}"
                 if current and current not in models:
                     models.insert(0, current)
                 return self._json({"ok": True, "current": current, "models": models,
-                                   "source": "opencode-desktop" if models else "fallback",
+                                   "source": "opencode-desktop" if live_models else "fallback",
                                    "fallback": list(cfg.get("free_models") or [])})
             if u.path == "/api/mic/level":
                 from .ears import streaming_status
@@ -242,6 +297,38 @@ def make_handler(brain):
                     pass
 
         def _post(self, path, body):
+            if path == "/api/reminders/ack":
+                from .workstation import due_reminders, mark_reminders_done
+
+                items = [row for row in due_reminders() if row["id"] == body.get("id")]
+                if items:
+                    mark_reminders_done(items)
+                return self._json({"acknowledged": bool(items)})
+            if path == "/api/conversation/clear":
+                return self._json({"deleted": brain.memory.clear_turns()})
+            if path == "/api/threads/new":
+                return self._json({"thread": brain.memory.create_thread()}, 201)
+            if path in ("/api/threads/update", "/api/threads/delete"):
+                thread_id = body.get("id")
+                if type(thread_id) is not int or not 0 < thread_id < 2**63:
+                    return self._json({"error": "Choose a named conversation."}, 400)
+                if path.endswith("/delete"):
+                    if not brain.memory.delete_thread(thread_id):
+                        return self._json({"error": "This conversation was deleted."}, 404)
+                    return self._json({"deleted": True})
+                title, pinned = body.get("title"), body.get("pinned")
+                if title is not None:
+                    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
+                        return self._json({"error": "Use a title between 1 and 80 characters."}, 400)
+                    title = " ".join(title.split())
+                    if private_input(title):
+                        return self._json({"error": "Keep credentials in Connections."}, 400)
+                if pinned is not None and type(pinned) is not bool:
+                    return self._json({"error": "Use a valid pin setting."}, 400)
+                thread = brain.memory.update_thread(thread_id, title=title, pinned=pinned)
+                if thread is None:
+                    return self._json({"error": "This conversation was deleted."}, 404)
+                return self._json({"thread": thread})
             if path == "/api/keys":
                 provider = str(body.get("provider") or "")
                 key = str(body.get("key") or "")
@@ -265,40 +352,45 @@ def make_handler(brain):
                     custom = {"base_url": ep["base_url"], "model": ep["model"]}
                 return self._json({"status": key_status(), "custom": custom})
             if path == "/api/chat":
-                reply = brain.handle(str(body.get("text") or ""))
+                text = str(body.get("text") or "").strip()
+                if not text:
+                    return self._json({"error": "Say or type something first."}, 400)
+                thread_id = body.get("thread_id", 0)
+                if type(thread_id) is not int or not 0 <= thread_id < 2**63:
+                    return self._json({"error": "Invalid conversation."}, 400)
+                if brain.memory.get_thread(thread_id) is None:
+                    return self._json({"error": "This conversation was deleted."}, 404)
                 try:
-                    from .config import companion_settings
-
-                    if getattr(brain, "voice_on", False) is True \
-                            and companion_settings().get("voice_replies", True):
-                        import threading
-
-                        from .voice import speak as _speak
-
-                        threading.Thread(
-                            target=_speak,
-                            args=(" ".join((reply or "").split())[:400],
-                                  getattr(brain, "voice_profile", None)),
-                            daemon=True, name="zeno-chat-voice").start()
-                except Exception:
-                    pass
-                return self._json({"reply": reply})
+                    attachments = text_attachments(body.get("attachments", []))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments)
+                self._speak_turn(text, turn["reply"])
+                return self._json(turn)
             if path == "/api/listen":
                 # System-microphone push-to-talk (Windows SAPI, or Vosk when a
                 # model is installed). Heard speech runs through the Brain only
                 # when the operator explicitly asks to execute it.
-                from .ears import listen_once
+                from .ears import listen_for_turn
                 execute = body.get("execute", True)
                 if not isinstance(execute, bool):
                     return self._json({"error": "Execute must be true or false."}, 400)
+                thread_id = body.get("thread_id", 0)
+                if type(thread_id) is not int or not 0 <= thread_id < 2**63:
+                    return self._json({"error": "Invalid conversation."}, 400)
+                if execute and brain.memory.get_thread(thread_id) is None:
+                    return self._json({"error": "This conversation was deleted."}, 404)
                 timeout_s = max(3, min(20, int(body.get("timeout_s") or 10)))
-                result = listen_once(timeout_s=timeout_s)
+                result = listen_for_turn(timeout_s=timeout_s)
                 if not result.get("ok") or not (result.get("text") or "").strip():
                     return self._json({"error": result.get("detail") or "No speech recognized. Check the microphone and try again.",
                                        "engine": result.get("engine", "none")}, 503)
-                reply = brain.handle(result["text"]) if execute else None
-                return self._json({"ok": True, "text": result["text"], "engine": result.get("engine", ""),
-                                   "reply": reply})
+                heard = result["text"]
+                turn = {"text": "" if private_input(heard) else heard, "reply": None}
+                if execute:
+                    turn = run_turn(brain, heard, "voice", thread_id=thread_id)
+                    self._speak_turn(heard, turn["reply"])
+                return self._json({"ok": True, **turn, "engine": result.get("engine", "")})
             if path == "/api/audio/settings":
                 from .config import set_audio_devices
 
@@ -326,17 +418,14 @@ def make_handler(brain):
                     detail = (f"{len(r.get('messages') or [])} message(s) visible" if r.get("ok") else r.get("detail", "failed"))
                     return self._json({"ok": bool(r.get("ok")), "detail": detail})
                 if service == "broker":
-                    from .broker import broker_status
-
-                    st = broker_status()
-                    return self._json({"ok": bool(st["configured"]),
-                                       "detail": f"{st['environment']} broker {'configured' if st['configured'] else 'not configured'}"})
+                    from .broker import test_broker_connection
+                    return self._json(test_broker_connection())
                 if service == "discord":
-                    from .discord_bot import discord_status
-
-                    st = discord_status()
-                    return self._json({"ok": bool(st["configured"]),
-                                       "detail": f"installed={st['installed']} configured={st['configured']}"})
+                    from .discord_bot import test_discord_connection
+                    return self._json(test_discord_connection())
+                if service == "woocommerce":
+                    from .ecommerce import test_store_connection
+                    return self._json(test_store_connection())
                 return self._json({"error": f"unknown service {service!r}"}, 400)
             if path == "/api/autonomy/set":
                 from .config import AUTONOMY_ACTIONS, get_autonomy, set_autonomy
@@ -357,6 +446,7 @@ def make_handler(brain):
                         always_listening=body.get("always_listening"),
                         voice_replies=body.get("voice_replies"),
                         screen_watch=body.get("screen_watch"),
+                        cloud_vision=body.get("cloud_vision"),
                         followup_seconds=body.get("followup_seconds"),
                         asr_model=body.get("asr_model"),
                     )
@@ -372,12 +462,12 @@ def make_handler(brain):
 
                     stop_watch()
                 if saved.get("always_listening"):
-                    start(brain)
+                    wake = start(brain)
                 else:
                     from .ears import stop_wake_service
 
-                    stop_wake_service()
-                return self._json({"ok": True, **status(), "settings": saved})
+                    wake = stop_wake_service()
+                return self._json({**status(), "ok": True, "detail": wake.get("detail", ""), "settings": saved})
             if path == "/api/screen/watch":
                 from .companion import set_companion as _set_comp
                 from .screen import start_watch, stop_watch, watch_status
@@ -413,7 +503,7 @@ def make_handler(brain):
                     result = call_service(
                         "Reply with exactly: Zeno model online.",
                         "You are a connectivity probe. Reply with exactly the requested text.",
-                        model,
+                        model, allow_default=False,
                     )
                     text = str(result.get("content") or "").strip()[:160]
                     return self._json({"ok": True, "model": model, "reply": text})
@@ -425,6 +515,8 @@ def make_handler(brain):
                 from .companion import start
 
                 result = start(brain)
+                if not result.get("ok"):
+                    return self._json({"error": result["detail"]}, 503)
                 return self._json({"ok": True, "detail": result.get("detail", "")})
             if path == "/api/wake/stop":
                 from .ears import stop_wake_service
@@ -448,7 +540,11 @@ def make_handler(brain):
                 if aid <= 0:
                     return self._json({"error": "Choose a valid approval."}, 400)
                 reply = brain.handle(f"{'approve' if path == '/api/approve' else 'deny'} {aid}")
-                return self._json({"ok": True, "reply": reply})
+                from .actions import action_result
+
+                outcome = action_result(reply)
+                return self._json({"ok": outcome.status != "failed", "status": outcome.status,
+                                   "reply": reply, "detail": reply})
             if path == "/api/autostart/set":
                 from .autostart import set_autostart, status
                 if not isinstance(body.get("enabled"), bool):
@@ -464,13 +560,23 @@ def make_handler(brain):
                 return self._json({"ok": True} if ok else {"error": "Choose an available voice profile."}, 200 if ok else 400)
             if path == "/api/voice/preview":
                 import base64
+                import tempfile
                 from .voice import SAMPLE_LINE, synthesize
-                result = synthesize(SAMPLE_LINE, str(body.get("profile") or "") or None)
-                if result.get("ok") and result.get("wav"):
-                    return self._json({"ok": True, "engine": result["engine"],
-                                       "wav_b64": base64.b64encode(Path(result["wav"]).read_bytes()).decode()})
+                with tempfile.TemporaryDirectory(prefix="zeno-preview-") as folder:
+                    result = synthesize(SAMPLE_LINE, str(body.get("profile") or "") or None,
+                                        out_wav=Path(folder) / "preview.wav")
+                    if result.get("ok") and result.get("wav"):
+                        return self._json({"ok": True, "engine": result["engine"],
+                                           "wav_b64": base64.b64encode(Path(result["wav"]).read_bytes()).decode()})
                 return self._json({"error": "No voice engine is available. Run voice setup from the terminal."}, 503)
             return self._json({"error": "Not found"}, 404)
+
+        def _speak_turn(self, text, reply):
+            from .ears import _should_speak, _speak_reply
+
+            if _should_speak(brain) and not text.lower().startswith("voice ") and not private_input(text):
+                threading.Thread(target=_speak_reply, args=(brain, reply),
+                                 daemon=True, name="zeno-reply-voice").start()
 
     return Handler
 

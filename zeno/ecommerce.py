@@ -26,8 +26,26 @@ def profit(cost: float, price: float, fees: float = 0.0, shipping: float = 0.0) 
 
 def _store_cfg() -> dict:
     cfg = load_settings()
-    store = dict(cfg.get("store") or {})
-    return store
+    store = cfg.get("store")
+    return store if isinstance(store, dict) else {}
+
+
+def store_connection() -> dict:
+    store = _store_cfg()
+    return {"configured": all(isinstance(store.get(key), str) and store[key].strip()
+                              for key in ("site_url", "consumer_key", "consumer_secret"))}
+
+
+def test_store_connection() -> dict:
+    if not store_connection()["configured"]:
+        return {"ok": False, "detail": "Needs setup · add WooCommerce credentials."}
+    try:
+        products = woo_request("products?per_page=1")
+        if isinstance(products, list):
+            return {"ok": True, "detail": "WooCommerce product access verified."}
+    except (requests.RequestException, ValueError, RuntimeError):
+        pass
+    return {"ok": False, "detail": "Unverified · WooCommerce product access failed."}
 
 
 def woo_request(path: str, method: str = "GET", payload: dict | None = None) -> dict:
@@ -92,10 +110,14 @@ def competitor_price(url: str) -> dict:
 
 
 def scout(query: str, limit: int = 8) -> list[dict]:
-    """Lightweight web scouting via DuckDuckGo HTML (no key needed)."""
-    r = requests.get("https://html.duckduckgo.com/html/",
-                     params={"q": query}, headers=HEADERS, timeout=25)
-    html = r.text or ""
+    """Search public results, falling back when the HTML endpoint is unavailable."""
+    try:
+        response = requests.get("https://html.duckduckgo.com/html/",
+                                params={"q": query}, headers=HEADERS, timeout=8)
+        response.raise_for_status()
+        html = response.text if response.status_code == 200 else ""
+    except requests.RequestException:
+        html = ""
     results = []
     snippets = [re.sub(r"<[^>]+>", "", m.group(1)).strip()
                 for m in re.finditer(r'class="result__snippet"[^>]*>(.*?)</a>', html, re.S)]
@@ -107,7 +129,22 @@ def scout(query: str, limit: int = 8) -> list[dict]:
         results.append({"title": title, "url": unquote(href), "snippet": snippet})
         if len(results) >= limit:
             break
-    return results
+    if results:
+        return results
+
+    from xml.etree import ElementTree
+
+    response = requests.get("https://www.bing.com/search",
+                            params={"q": query, "format": "rss"}, headers=HEADERS, timeout=10)
+    response.raise_for_status()
+    try:
+        feed = ElementTree.fromstring(response.content)
+    except ElementTree.ParseError:
+        return []
+    return [{"title": item.findtext("title", ""),
+             "url": item.findtext("link", ""),
+             "snippet": re.sub(r"<[^>]+>", "", item.findtext("description", ""))}
+            for item in feed.findall("./channel/item")[:limit]]
 
 
 def make_listing(title: str, facts: list[str], price: float | None = None) -> dict:

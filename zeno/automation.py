@@ -1,8 +1,7 @@
 """Automation upgrades: natural-language schedules, trigger rules,
 memory consolidation, morning routine.
 
-Schedules are interval-based (the scheduler tick model): "every morning
-8am briefing" becomes a daily job; "every 2 hours run watchers" etc.
+Daily schedules follow local time. Interval jobs run after their elapsed interval.
 Rules are simple when/then pairs checked on each tick (file changes,
 reminder dues, competitor price drops stored as facts).
 """
@@ -19,63 +18,55 @@ RULES_FILE = DATA_DIR / "rules.json"
 MORNING_STAMP = DATA_DIR / "morning_last.txt"
 CONSOLIDATE_STAMP = DATA_DIR / "consolidated_last.txt"
 
-_COMMAND_HINTS = ("briefing", "run watchers", "proactive", "screen", "weather",
-                  "store status", "orders")
-
-
 def parse_schedule(text: str) -> dict | None:
-    """Parse 'every morning [at 8am] <command>', 'every 2 hours <command>',
-    'every day <command>' -> {every_seconds, command, label} or None."""
-    t = (text or "").strip().lower()
-    command = None
-    every = None
-    m = re.match(r"every\s+morning.*?(?:briefing|run watchers|proactive|weather|orders)?\s*$", t)
-    candidate_cmds = ["run watchers", "proactive", "weather", "orders", "store status", "briefing"]
-    for c in candidate_cmds:
-        if c in t:
-            command = c
-            break
-    if "every morning" in t or "every day" in t or "daily" in t:
-        every = 86400
-    else:
-        mm = re.search(r"every\s+(\d+)\s*(minutes?|hours?|mins?|hrs?)\b", t)
-        if mm:
-            n = int(mm.group(1))
-            unit = mm.group(2)
-            every = n * (60 if unit.startswith("min") else 3600)
-            rest = t[mm.end():].strip(" :,-")
-            # command = known hint found later in text, else the tail itself
-            for c in candidate_cmds:
-                if c in rest:
-                    command = c
-                    break
-            if command is None and rest:
-                command = rest
-    if every and command:
-        return {"every_seconds": every, "command": command,
-                "label": f"every {every}s: {command}"}
-    if every and "briefing" in t:
-        return {"every_seconds": every, "command": "briefing",
-                "label": f"every {every}s: briefing"}
-    return None
+    """Parse an interval or a local daily time without changing the command."""
+    text = text.strip()
+    interval = re.fullmatch(r"every\s+(\d+)\s*(minutes?|hours?|mins?|hrs?)\s+(.+)", text, re.I)
+    if interval:
+        count, unit, command = interval.groups()
+        seconds = int(count) * (60 if unit.lower().startswith("min") else 3600)
+        if 0 < seconds <= 31_536_000:
+            return {"every_seconds": seconds, "local_time": "", "command": command,
+                    "label": f"every {count} {unit}: {command}"}
+        return None
+
+    daily = re.fullmatch(r"(?:every\s+(?:morning|day)|daily)\s+(.+)", text, re.I)
+    if not daily:
+        return None
+    command = daily[1]
+    when = re.fullmatch(
+        r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+(.+)", command, re.I)
+    hour, minute = 8, 0
+    if when:
+        hours, minutes, suffix, command = when.groups()
+        hour, minute = int(hours), int(minutes or 0)
+        if suffix:
+            if not 1 <= hour <= 12:
+                return None
+            hour = hour % 12 + (12 if suffix.lower() == "pm" else 0)
+        if hour > 23 or minute > 59:
+            return None
+    elif command.lower().startswith("at "):
+        return None
+    local_time = f"{hour:02d}:{minute:02d}"
+    return {"every_seconds": 86400, "local_time": local_time, "command": command,
+            "label": f"daily at {local_time} local time: {command}"}
 
 
 def add_schedule(memory, text: str) -> dict:
     parsed = parse_schedule(text)
     if not parsed:
-        return {"ok": False, "detail": "could not parse — try: "
-                                       "'every morning briefing' or "
-                                       "'every 2 hours run watchers'"}
-    cur = memory.conn.execute(
-        "INSERT INTO jobs(kind, name, every_seconds) VALUES ('scheduled_command', ?, ?)",
-        (f"cmd:{parsed['command']}", parsed["every_seconds"]))
-    memory.conn.commit()
-    return {"ok": True, "job_id": int(cur.lastrowid or 0), **parsed}
+        return {"ok": False, "detail": "Try 'every morning at 8am briefing' or 'every 2 hours run watchers'."}
+    from .conversation import private_input
+
+    if private_input(parsed["command"]):
+        return {"ok": False, "detail": "Credential commands cannot be scheduled."}
+    job_id = memory.add_job(parsed["command"], parsed["every_seconds"], parsed["local_time"])
+    return {"ok": True, "job_id": job_id, **parsed}
 
 
 def list_schedules(memory) -> list[dict]:
-    rows = memory.conn.execute("SELECT * FROM jobs ORDER BY id").fetchall()
-    return [dict(r) for r in rows]
+    return memory.list_jobs()
 
 
 # ── rules ──────────────────────────────────────────────────────────────────
@@ -108,7 +99,9 @@ _WHEN_PRICE_RE = re.compile(r"price below ([\d.]+) for (.+)$", re.I)
 def check_rules(memory, brain=None) -> list[dict]:
     """Evaluate rules; execute command via brain when given. Returns fired."""
     fired = []
-    for rule in load_rules():
+    rules = load_rules()
+    changed = False
+    for rule in rules:
         when = rule.get("when", "")
         hit = False
         mf = _WHEN_FILE_RE.search(when)
@@ -120,16 +113,22 @@ def check_rules(memory, brain=None) -> list[dict]:
             mp = _WHEN_PRICE_RE.search(when)
             if mp:
                 hit = _price_below(memory, mp.group(2).strip(), float(mp.group(1)))
-        if hit:
+        if hit and not rule.get("last_hit") and brain is not None:
             result = ""
-            if brain is not None:
-                try:
-                    result = brain.handle(rule.get("command", ""))[:200]
-                except Exception as e:  # noqa: BLE001
-                    result = f"error: {e}"
+            try:
+                from .actions import run_background_action
+
+                result = run_background_action(brain, rule.get("command", ""))[:200]
+            except Exception:
+                result = "Rule command failed."
             memory.audit("rules", "fired", f"{when} -> {rule.get('command')}")
             fired.append({"when": when, "command": rule.get("command", ""),
                           "result": result})
+        if brain is not None and bool(rule.get("last_hit")) != hit:
+            rule["last_hit"] = hit
+            changed = True
+    if changed:
+        save_rules(rules)
     return fired
 
 
@@ -213,7 +212,7 @@ def mark_morning_done() -> None:
     MORNING_STAMP.write_text(str(time.time()), encoding="utf-8")
 
 
-def run_morning_routine(memory, speak: bool = False) -> dict:
+def run_morning_routine(memory, speak: bool = False, brain=None) -> dict:
     from .brief import build_briefing
 
     text = build_briefing(memory)
@@ -228,11 +227,10 @@ def run_morning_routine(memory, speak: bool = False) -> dict:
         except Exception:
             out["spoken"] = False
     blk = cfg.get("telegram") or {}
-    if blk.get("bot_token") and blk.get("chat_id"):
-        try:
-            from .phone import send_telegram
-            out["telegram"] = bool(send_telegram(text[:1500]).get("ok"))
-        except Exception:
-            out["telegram"] = False
+    if cfg.get("morning_telegram") is True and blk.get("bot_token") and blk.get("chat_id"):
+        _, approval_id = memory.request_action("send_message", "Send the morning briefing to Telegram",
+                                               json.dumps({"channel": "telegram", "text": text[:1500]}))
+        outcome = brain._exec_if_auto("send", approval_id) if brain is not None else None
+        out["telegram"] = outcome.status if outcome is not None else "waiting_approval"
     memory.audit("routine", "morning", f"spoken={out.get('spoken')} telegram={out.get('telegram')}")
     return out

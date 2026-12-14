@@ -5,6 +5,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+### Companion workspace update
+
+- Redesigned the dashboard around voice, searchable conversations, and action results.
+- Added separate conversation threads with rename, pin, delete, and older messages.
+  Existing voice and terminal history stays in the Inbox.
+- Added text attachments, a reminder form, and Home Assistant controls that prepare
+  actions through Zeno's approval flow.
+- Updated workflow and integration results to distinguish failed, partial, and pending
+  work. Split background screen capture from cloud vision and excluded credential
+  commands from conversation history.
+- Made metadata-only videos retryable, kept generated skills as drafts, and separated
+  website and video build status by job ID.
+
 ### Added
 - **Live listening feedback + cleaner speech + interactive persona**: the
   command-bar status line now shows live mic state while companion mode

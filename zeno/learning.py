@@ -12,10 +12,15 @@ cap. It never uses stored credentials or mass-scraping.
 """
 from __future__ import annotations
 
+import html
+import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import requests
 
@@ -63,7 +68,7 @@ def store_learned(memory, platform: str, external_id: str, url: str,
     memory.add_knowledge(platform, external_id, url, title, body[:20000])
     n = 0
     for sent in _fact_sentences(body):
-        if memory.remember(sent, source=url or platform, topic=title[:80]):
+        if memory.remember(sent, source=url or platform, topic=title[:80]) > 0:
             n += 1
     memory.audit("learner", f"learn:{platform}", f"{external_id} facts={n}")
     return {"new": True, "facts": n}
@@ -71,25 +76,44 @@ def store_learned(memory, platform: str, external_id: str, url: str,
 
 # ── YouTube ────────────────────────────────────────────────────────────────
 
+def _caption_text(path: Path) -> str:
+    content = path.read_text(encoding="utf-8-sig").strip()
+    if not content.startswith("WEBVTT"):
+        return ""
+    cues = []
+    for block in re.split(r"\n[ \t]*\n", content):
+        match = re.search(r"^\d[\d:.]+\s+-->\s+[^\n]+\n(.+)", block, re.M | re.S)
+        if match:
+            cue = " ".join(html.unescape(re.sub(r"<[^>]*>", "", match[1])).split())
+            if cue and (not cues or cue != cues[-1]):
+                cues.append(cue)
+    return " ".join(cues)
+
+
 def _yt_transcript(video_id: str) -> str:
     try:  # preferred: lightweight caption client
         from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
 
         fetched = YouTubeTranscriptApi().fetch(video_id)
-        return " ".join(s.text for s in fetched.snippets)  # type: ignore[attr-defined]
+        text = " ".join(s.text for s in fetched.snippets).strip()
+        if text:
+            return text
     except Exception:
         pass
-    if shutil.which("yt-dlp"):
+    tool_path = os.pathsep.join((str(Path(sys.executable).parent), os.environ.get("PATH", "")))
+    if downloader := shutil.which("yt-dlp", path=tool_path):
         try:
-            out = subprocess.run(
-                ["yt-dlp", "--skip-download", "--write-auto-subs",
-                 "--write-subs", "--sub-langs", "en.*", "--sub-format", "vtt",
-                 "-o", "-", f"https://youtube.com/watch?v={video_id}"],
-                capture_output=True, text=True, timeout=120)
-            lines = [ln.strip() for ln in (out.stdout or "").splitlines()
-                     if ln.strip() and "-->" not in ln and not ln.startswith("WEBVTT")]
-            return " ".join(lines)
-        except Exception:
+            with tempfile.TemporaryDirectory() as folder:
+                subprocess.run(
+                    [downloader, "--ignore-config", "--no-playlist", "--skip-download",
+                     "--write-subs", "--write-auto-subs", "--sub-langs", "en.*",
+                     "--sub-format", "vtt", "-o", "captions.%(ext)s",
+                     f"https://youtube.com/watch?v={video_id}"],
+                    cwd=folder, capture_output=True, timeout=35, check=True)
+                for path in sorted(Path(folder).glob("captions.*.vtt")):
+                    if text := _caption_text(path):
+                        return text
+        except (OSError, UnicodeError, subprocess.SubprocessError):
             pass
     return ""
 
@@ -109,16 +133,15 @@ def learn_youtube_video(memory, url: str) -> dict:
     vid = youtube_video_id(url)
     if not vid:
         raise ValueError("not a recognisable YouTube video URL")
-    if memory.knowledge_seen("youtube", vid):
-        return {"new": False, "facts": 0, "id": vid}
-    transcript = _yt_transcript(vid)
+    if memory.youtube_captions_known(vid):
+        return {"new": False, "facts": 0, "id": vid, "transcript": True, "via": "captions"}
+    transcript = _yt_transcript(vid).strip()
     title, _ = _yt_video_meta(vid)
-    body = (title + ". " + transcript).strip() if transcript else title
-    if not body:
+    if not title and not transcript:
         raise RuntimeError("could not fetch video title or transcript (network/captions?)")
-    res = store_learned(memory, "youtube", vid,
-                        f"https://youtube.com/watch?v={vid}", title, body)
-    return {**res, "id": vid, "transcript": bool(transcript)}
+    res = memory.save_youtube(vid, f"https://youtube.com/watch?v={vid}", title or vid,
+                              transcript, _fact_sentences(transcript))
+    return {**res, "id": vid}
 
 
 def _channel_id_from_ref(ref: str) -> str:

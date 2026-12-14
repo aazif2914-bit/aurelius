@@ -7,12 +7,15 @@ answers can cite it and the grounding verifier can check against it.
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .config import DATA_DIR
+from .conversation import private_input, redact_command, redact_reply
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS facts (
@@ -33,6 +36,20 @@ CREATE TABLE IF NOT EXISTS knowledge (
     created_at REAL NOT NULL,
     UNIQUE(platform, external_id)
 );
+CREATE TABLE IF NOT EXISTS conversation (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    reply TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS conversation_threads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS watchers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     platform TEXT NOT NULL,
@@ -52,6 +69,11 @@ CREATE TABLE IF NOT EXISTS approvals (
     created_at REAL NOT NULL,
     decided_at REAL
 );
+CREATE TABLE IF NOT EXISTS approval_results (
+    approval_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL,
+    output TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor TEXT NOT NULL,
@@ -65,6 +87,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     name TEXT NOT NULL,
     every_seconds INTEGER NOT NULL DEFAULT 3600,
     last_run REAL NOT NULL DEFAULT 0,
+    local_time TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS objectives (
@@ -91,6 +114,14 @@ CREATE TABLE IF NOT EXISTS objective_tasks (
 );
 """
 
+_CONVERSATION_STOP_WORDS = set("""
+    about again also been boss can could did does from have here just like
+    look make mine more must only please said say should show tell than that
+    them then there these they thing this those time told very want was were
+    what when where which who why will with would you your know remember
+    recall need take think mention mentioned something and the for are but
+""".split())
+
 
 def _hash(text: str, source: str) -> str:
     return hashlib.sha256(f"{source}\x00{text.strip().lower()}".encode()).hexdigest()[:32]
@@ -114,13 +145,39 @@ class Memory:
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation)")}
+        for column, declaration in (
+            ("thread_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("status", "TEXT NOT NULL DEFAULT ''"),
+            ("approval_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("attachment_names", "TEXT NOT NULL DEFAULT '[]'"),
+        ):
+            if column not in columns:
+                try:
+                    self.conn.execute(f"ALTER TABLE conversation ADD COLUMN {column} {declaration}")
+                except sqlite3.OperationalError:
+                    current = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation)")}
+                    if column not in current:
+                        raise
+        self.conn.execute("CREATE INDEX IF NOT EXISTS conversation_thread_turns ON conversation(thread_id, id)")
+        if "local_time" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
+            try:
+                self.conn.execute("ALTER TABLE jobs ADD COLUMN local_time TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                if "local_time" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
+                    raise
+        self._redact_legacy_commands()
         self.conn.commit()
         self._lock = threading.RLock()
-        for _name in ("remember", "recall", "fact_count", "add_knowledge",
-                      "knowledge_seen", "knowledge_count", "add_watcher",
+        for _name in ("remember", "recall", "fact_count", "save_turn",
+                      "recent_turns", "recall_turns", "clear_turns", "add_knowledge",
+                      "list_threads", "get_thread", "create_thread", "update_thread",
+                      "delete_thread", "thread_turns",
+                      "knowledge_seen", "knowledge_count", "youtube_captions_known", "save_youtube", "add_watcher",
                       "list_watchers", "approve_watcher", "touch_watcher",
-                      "request_action", "pending_approvals", "decide",
-                      "due_jobs", "touch_job", "audit", "recent_audit",
+                      "request_action", "pending_approvals", "decide", "get_approval",
+                      "claim_approval", "finish_approval", "refresh_objective",
+                      "add_job", "list_jobs", "due_jobs", "touch_job", "claim_job", "audit", "recent_audit",
                       "purge_facts", "facts_by_source",
                       "create_objective", "update_objective", "get_objective",
                       "list_objectives", "create_objective_task",
@@ -134,6 +191,17 @@ class Memory:
                 return inner
 
             setattr(self, _name, _wrap())
+
+    def _redact_legacy_commands(self) -> None:
+        self.conn.execute("PRAGMA secure_delete = ON")
+        self.conn.create_function("redact_command", 1, redact_command)
+        self.conn.create_function("redact_reply", 2, redact_reply)
+        self.conn.create_function("private_input", 1, private_input)
+        self.conn.execute(
+            "UPDATE conversation SET reply=redact_reply(text, reply), text=redact_command(text) "
+            "WHERE text <> redact_command(text)"
+        )
+        self.conn.execute("UPDATE audit SET detail=redact_command(detail) WHERE detail <> redact_command(detail)")
 
     # -- facts ------------------------------------------------------------
     def remember(self, text: str, source: str = "boss", topic: str = "") -> int:
@@ -166,6 +234,126 @@ class Memory:
     def fact_count(self) -> int:
         return int(self.conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0])
 
+    def save_turn(self, text: str, reply: str, channel: str, *, thread_id: int = 0,
+                  status: str = "", approval_id: int = 0, attachment_names: tuple[str, ...] = ()) -> int:
+        import json
+
+        now = time.time()
+        with self.conn:
+            row = self.conn.execute(
+                "INSERT INTO conversation(text, reply, channel, created_at, thread_id, status, approval_id, attachment_names) "
+                "SELECT ?,?,?,?,?,?,?,? WHERE ?=0 OR EXISTS (SELECT 1 FROM conversation_threads WHERE id=?)",
+                (redact_command(text), redact_reply(text, reply), channel, now, thread_id, status,
+                 approval_id or 0, json.dumps(attachment_names), thread_id, thread_id),
+            )
+            if not row.rowcount:
+                raise sqlite3.IntegrityError("Conversation was deleted")
+            if thread_id:
+                title = " ".join(text.split())
+                if len(title) > 56:
+                    title = title[:55] + "…"
+                self.conn.execute(
+                    "UPDATE conversation_threads SET updated_at=?, title=CASE WHEN title='' THEN ? ELSE title END WHERE id=?",
+                    (now, title, thread_id),
+                )
+        return int(row.lastrowid)
+
+    def recent_turns(self, limit: int = 30, thread_id: int = 0) -> list[dict]:
+        return self.thread_turns(thread_id, limit=limit)
+
+    def thread_turns(self, thread_id: int, *, limit: int = 40, before: int = 0) -> list[dict]:
+        import json
+
+        rows = self.conn.execute(
+            "SELECT c.*, a.status AS decision, r.output AS action_output FROM conversation c "
+            "LEFT JOIN approvals a ON c.approval_id=a.id "
+            "LEFT JOIN approval_results r ON c.approval_id=r.approval_id "
+            "WHERE c.thread_id=? AND (?=0 OR c.id<?) AND NOT private_input(c.text) "
+            "ORDER BY c.id DESC LIMIT ?", (thread_id, before, before, limit),
+        ).fetchall()
+        turns = []
+        for row in reversed(rows):
+            turn = dict(row)
+            turn["attachment_names"] = json.loads(turn["attachment_names"])
+            decision = turn.pop("decision")
+            if decision and decision not in {"pending", "approved", "executing"}:
+                turn["status"] = decision
+            elif decision == "executing":
+                turn["status"] = "running"
+            turns.append(turn)
+        return turns
+
+    def list_threads(self, query: str = "") -> list[dict]:
+        term = query.strip()
+        rows = self.conn.execute(
+            "SELECT * FROM conversation_threads t WHERE ?='' OR instr(lower(t.title),lower(?))>0 "
+            "OR EXISTS (SELECT 1 FROM conversation c WHERE c.thread_id=t.id "
+            "AND NOT private_input(c.text) AND (instr(lower(c.text),lower(?))>0 "
+            "OR instr(lower(c.reply),lower(?))>0)) ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT 100",
+            (term, term, term, term),
+        ).fetchall()
+        inbox = self.conn.execute(
+            "SELECT MAX(created_at) FROM conversation WHERE thread_id=0 AND NOT private_input(text) "
+            "AND (instr(lower(text),lower(?))>0 OR instr(lower(reply),lower(?))>0)",
+            (term, term),
+        ).fetchone()[0]
+        result = [dict(row) for row in rows]
+        if not term or inbox or term.lower() in "inbox":
+            result.insert(0, {"id": 0, "title": "Inbox", "pinned": 0, "updated_at": inbox})
+        return result
+
+    def get_thread(self, thread_id: int) -> dict | None:
+        if thread_id == 0:
+            return {"id": 0, "title": "Inbox", "pinned": 0}
+        row = self.conn.execute("SELECT * FROM conversation_threads WHERE id=?", (thread_id,)).fetchone()
+        return dict(row) if row else None
+
+    def create_thread(self) -> dict:
+        now = time.time()
+        with self.conn:
+            row = self.conn.execute(
+                "INSERT INTO conversation_threads(title, created_at, updated_at) VALUES ('',?,?)", (now, now))
+        return self.get_thread(row.lastrowid)
+
+    def update_thread(self, thread_id: int, *, title: str | None, pinned: bool | None) -> dict | None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE conversation_threads SET title=COALESCE(?,title), pinned=COALESCE(?,pinned) WHERE id=?",
+                (title, pinned, thread_id),
+            )
+        return self.get_thread(thread_id) if thread_id else None
+
+    def delete_thread(self, thread_id: int) -> bool:
+        if not thread_id:
+            return False
+        with self.conn:
+            result = self.conn.execute("DELETE FROM conversation_threads WHERE id=?", (thread_id,))
+            self.conn.execute("DELETE FROM conversation WHERE thread_id=?", (thread_id,))
+        return bool(result.rowcount)
+
+    def recall_turns(self, query: str, limit: int = 6, thread_id: int | None = None) -> list[dict]:
+        words = dict.fromkeys(re.findall(r"[^\W_]{3,}", query.lower()))
+        terms = [word for word in words if word not in _CONVERSATION_STOP_WORDS][:8]
+        if not terms:
+            return []
+        score = " + ".join("(instr(lower(text), ?) > 0)" for _ in terms)
+        rows = self.conn.execute(
+            f"SELECT *, ({score}) AS match_count FROM conversation "
+            "WHERE match_count > 0 AND NOT private_input(text) "
+            "AND (? IS NULL OR thread_id=?) "
+            "AND lower(text) NOT LIKE 'what did i % about %' "
+            "AND lower(text) NOT LIKE 'recall our conversation about %' "
+            "ORDER BY match_count DESC, id DESC LIMIT ?",
+            (*terms, thread_id, thread_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def clear_turns(self) -> int:
+        with self.conn:
+            result = self.conn.execute("DELETE FROM conversation")
+            self.conn.execute("DELETE FROM conversation_threads")
+        return result.rowcount
+
     # -- knowledge (learned items) ---------------------------------------
     def add_knowledge(self, platform: str, external_id: str, url: str,
                       title: str, body: str) -> bool:
@@ -184,6 +372,24 @@ class Memory:
 
     def knowledge_count(self) -> int:
         return int(self.conn.execute("SELECT COUNT(*) FROM knowledge").fetchone()[0])
+
+    def youtube_captions_known(self, video_id: str) -> bool:
+        row = self.conn.execute("SELECT body, title FROM knowledge WHERE platform='youtube' AND external_id=?",
+                                (video_id,)).fetchone()
+        return bool(row and row["body"].strip() not in ("", row["title"], row["title"] + "."))
+
+    def save_youtube(self, video_id: str, url: str, title: str, transcript: str, facts: list[str]) -> dict:
+        if self.youtube_captions_known(video_id):
+            return {"new": False, "facts": 0, "transcript": True, "via": "captions"}
+        cur = self.conn.execute(
+            "INSERT INTO knowledge(platform, external_id, url, title, body, created_at) "
+            "VALUES ('youtube',?,?,?,?,?) ON CONFLICT(platform, external_id) DO UPDATE SET "
+            "title=excluded.title, body=excluded.body WHERE excluded.body <> ''",
+            (video_id, url, title, transcript[:20000], time.time()))
+        added = sum(self.remember(line, source=url, topic=title[:80]) > 0 for line in facts)
+        self.conn.commit()
+        return {"new": bool(cur.rowcount), "facts": added, "transcript": bool(transcript),
+                "via": "captions" if transcript else "metadata"}
 
     # -- watchers ----------------------------------------------------------
     def add_watcher(self, platform: str, target: str, cadence_seconds: int = 86400,
@@ -230,7 +436,7 @@ class Memory:
     def request_action(self, kind: str, detail: str, payload: str = "{}") -> tuple[bool, int]:
         """Return (executed_now, approval_id). Small kinds execute now."""
         self.audit("zeno", f"action:{kind}", detail)
-        if kind in self.IMPORTANT_KINDS:
+        if kind not in self.SMALL_KINDS:
             cur = self.conn.execute(
                 "INSERT INTO approvals(kind, detail, payload, created_at) VALUES (?,?,?,?)",
                 (kind, detail, payload, time.time()))
@@ -250,19 +456,85 @@ class Memory:
         self.conn.commit()
         if cur.rowcount:
             self.audit("boss", "approve" if approve else "deny", f"approval #{approval_id}")
+            if not approve:
+                self.finish_approval(approval_id, "denied", "Approval denied.")
         return cur.rowcount > 0
 
+    def get_approval(self, approval_id: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        return dict(row) if row else None
+
+    def claim_approval(self, approval_id: int) -> dict | None:
+        cur = self.conn.execute(
+            "UPDATE approvals SET status='executing' WHERE id=? AND status='approved'", (approval_id,))
+        self.conn.commit()
+        return self.get_approval(approval_id) if cur.rowcount else None
+
+    def finish_approval(self, approval_id: int, status: str, output: str) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO approval_results VALUES (?,?,?)",
+                          (approval_id, status, output[:2000]))
+        self.conn.execute("UPDATE approvals SET status=? WHERE id=? AND status='executing'",
+                          (status, approval_id))
+        self.conn.execute("UPDATE objective_tasks SET status=?, output=?, updated_at=? WHERE approval_id=?",
+                          (status, output[:2000], time.time(), approval_id))
+        objectives = self.conn.execute(
+            "SELECT DISTINCT objective_id FROM objective_tasks WHERE approval_id=?", (approval_id,)
+        ).fetchall()
+        self.conn.commit()
+        for item in objectives:
+            self.refresh_objective(item["objective_id"], completed_only=True)
+
+    def refresh_objective(self, objective_id: int, report: str = "", completed_only: bool = False) -> None:
+        row = self.conn.execute("SELECT report FROM objectives WHERE id=?", (objective_id,)).fetchone()
+        if not row or (completed_only and not row["report"]):
+            return
+        states = {task["status"] for task in self.list_objective_tasks(objective_id)
+                  if task["kind"] != "internal"}
+        if states & {"queued", "waiting_approval", "running"}:
+            status = "waiting_approval"
+        elif states & {"failed", "denied", "partial"}:
+            status = "partial" if states & {"done", "partial"} else "failed"
+        else:
+            status = "done"
+        self.update_objective(objective_id, status, report or row["report"])
+
     # -- jobs / audit --------------------------------------------------------
-    def due_jobs(self) -> list[dict]:
-        now = time.time()
-        rows = self.conn.execute("SELECT * FROM jobs WHERE enabled=1").fetchall()
-        return [dict(r) for r in rows if now - r["last_run"] >= r["every_seconds"]]
+    def add_job(self, command: str, interval: int, local_time: str = "") -> int:
+        cur = self.conn.execute(
+            "INSERT INTO jobs(kind, name, every_seconds, local_time, last_run) VALUES (?,?,?,?,?)",
+            ("scheduled_command", f"cmd:{command}", interval, local_time, 0 if local_time else time.time()))
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def list_jobs(self) -> list[dict]:
+        return [dict(row) for row in self.conn.execute("SELECT * FROM jobs ORDER BY id")]
+
+    def due_jobs(self, now: float | None = None) -> list[dict]:
+        now = time.time() if now is None else now
+        today = datetime.fromtimestamp(now)
+        due = []
+        for row in self.conn.execute("SELECT * FROM jobs WHERE enabled=1"):
+            if row["local_time"]:
+                hour, minute = map(int, row["local_time"].split(":"))
+                last = datetime.fromtimestamp(row["last_run"])
+                if (today.hour, today.minute) >= (hour, minute) and last.date() < today.date():
+                    due.append(dict(row))
+            elif now - row["last_run"] >= row["every_seconds"]:
+                due.append(dict(row))
+        return due
+
+    def claim_job(self, job: dict) -> bool:
+        cur = self.conn.execute("UPDATE jobs SET last_run=? WHERE id=? AND enabled=1 AND last_run=?",
+                                (time.time(), job["id"], job["last_run"]))
+        self.conn.commit()
+        return cur.rowcount > 0
 
     def touch_job(self, job_id: int) -> None:
         self.conn.execute("UPDATE jobs SET last_run=? WHERE id=?", (time.time(), job_id))
         self.conn.commit()
 
     def audit(self, actor: str, action: str, detail: str = "") -> None:
+        detail = redact_command(detail)
         self.conn.execute(
             "INSERT INTO audit(actor, action, detail, created_at) VALUES (?,?,?,?)",
             (actor, action, detail, time.time()))
@@ -342,6 +614,11 @@ class Memory:
 
     def update_objective_task(self, task_id: int, status: str, output: str = "",
                              approval_id: int = 0) -> None:
+        if approval_id:
+            result = self.conn.execute("SELECT status, output FROM approval_results WHERE approval_id=?",
+                                       (approval_id,)).fetchone()
+            if result:
+                status, output = result
         self.conn.execute(
             "UPDATE objective_tasks SET status=?, output=?, approval_id=?, updated_at=?"
             " WHERE id=?",
@@ -355,7 +632,5 @@ class Memory:
         return [dict(r) for r in rows]
 
     def close(self) -> None:
-        try:
+        with self._lock:
             self.conn.close()
-        except Exception:
-            pass

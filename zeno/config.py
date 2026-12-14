@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
+import threading
+from functools import wraps
 from pathlib import Path
 
 
@@ -40,11 +43,32 @@ KEY_PROVIDERS = (
     ("custom", ("CUSTOM_API_KEY",)),
 )
 PROVIDER_NAMES = tuple(n for n, _ in KEY_PROVIDERS)
+_settings_lock = threading.RLock()
+
+
+def _mutates_settings(function):
+    @wraps(function)
+    def update(*args, **kwargs):
+        with _settings_lock:
+            return function(*args, **kwargs)
+    return update
+
+
+def _write_settings(cfg: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, delete=False) as file:
+        pending = Path(file.name)
+        json.dump(cfg, file, indent=2)
+    try:
+        pending.replace(CONFIG_DIR / "config.json")
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def _read_json(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -67,14 +91,11 @@ def load_settings() -> dict:
     merged.setdefault("morning_time", "08:00")
     merged.setdefault("morning_voice", False)
     merged.setdefault("boot_greeting", True)
-    merged.setdefault("autonomy", {
-        "publish": "auto", "send": "auto", "build": "auto",
-        "deploy": "auto", "trade": "auto",
-    })
+    merged.setdefault("autonomy", {})
     # Companion mode: background ears on by default, spoken replies on by
     # default. followup_seconds is the hands-free window after the wake word.
     merged.setdefault("companion", {
-        "always_listening": True, "voice_replies": True, "screen_watch": True,
+        "always_listening": True, "voice_replies": True, "screen_watch": False,
         "followup_seconds": 12, "asr_model": "base.en",
     })
     merged.setdefault("planner", "keyword")
@@ -89,18 +110,17 @@ AUTONOMY_ACTIONS = ("publish", "send", "build", "deploy", "trade")
 
 def get_autonomy() -> dict:
     """Per-action autonomy policy: 'auto' runs when connected, 'approval' queues."""
-    raw = load_settings().get("autonomy") or {}
-    out = {}
-    for action in AUTONOMY_ACTIONS:
-        value = str(raw.get(action, "auto")).lower()
-        out[action] = value if value in ("auto", "approval") else "auto"
-    return out
+    raw = load_settings().get("autonomy_confirmed")
+    raw = raw if isinstance(raw, dict) else {}
+    return {action: "auto" if raw.get(action) == "auto" else "approval"
+            for action in AUTONOMY_ACTIONS}
 
 
 def autonomy_allows(action: str) -> bool:
-    return get_autonomy().get(action, "auto") == "auto"
+    return get_autonomy().get(action) == "auto"
 
 
+@_mutates_settings
 def set_audio_devices(input_device: str = "", output_device: str = "") -> dict:
     """Persist microphone/speaker choices for the streaming wake service."""
     cfg = _read_json(CONFIG_DIR / "config.json")
@@ -110,40 +130,49 @@ def set_audio_devices(input_device: str = "", output_device: str = "") -> dict:
     if output_device:
         audio["output_device"] = output_device
     cfg["audio"] = audio
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _write_settings(cfg)
     return audio
 
 
 def companion_settings() -> dict:
     """Always-listening spoken-reply settings with safe defaults."""
-    raw = load_settings().get("companion") or {}
+    raw = load_settings().get("companion")
+    raw = raw if isinstance(raw, dict) else {}
+    try:
+        followup = max(4, min(60, int(raw.get("followup_seconds") or 12)))
+    except (TypeError, ValueError):
+        followup = 12
     return {
         "always_listening": bool(raw.get("always_listening", True)),
         "voice_replies": bool(raw.get("voice_replies", True)),
-        "screen_watch": bool(raw.get("screen_watch", True)),
-        "followup_seconds": max(4, min(60, int(raw.get("followup_seconds", 12) or 12))),
+        "screen_watch": raw.get("screen_watch_opt_in") is True,
+        "cloud_vision": raw.get("cloud_vision") is True,
+        "followup_seconds": followup,
         "asr_model": str(raw.get("asr_model") or "base.en"),
     }
 
 
+@_mutates_settings
 def set_companion(**changes) -> dict:
     """Persist companion toggles (booleans, follow-up seconds, ASR model)."""
     cfg = _read_json(CONFIG_DIR / "config.json")
-    block = dict(cfg.get("companion") or {})
-    for key in ("always_listening", "voice_replies", "screen_watch"):
+    raw = cfg.get("companion")
+    block = dict(raw) if isinstance(raw, dict) else {}
+    for key in ("always_listening", "voice_replies", "screen_watch", "cloud_vision"):
         if key in changes and changes[key] is not None:
-            block[key] = bool(changes[key])
+            if not isinstance(changes[key], bool):
+                raise ValueError(f"{key} must be true or false.")
+            block["screen_watch_opt_in" if key == "screen_watch" else key] = changes[key]
     if changes.get("followup_seconds") is not None:
         block["followup_seconds"] = max(4, min(60, int(changes["followup_seconds"])))
     if changes.get("asr_model"):
         block["asr_model"] = str(changes["asr_model"])[:40]
     cfg["companion"] = block
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _write_settings(cfg)
     return companion_settings()
 
 
+@_mutates_settings
 def set_default_model(model: str) -> str:
     """Persist the brain model used by the OpenCode desktop service."""
     model = (model or "").strip()[:120]
@@ -151,11 +180,11 @@ def set_default_model(model: str) -> str:
         raise ValueError("Choose a model first.")
     cfg = _read_json(CONFIG_DIR / "config.json")
     cfg["default_model"] = model
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    _write_settings(cfg)
     return model
 
 
+@_mutates_settings
 def set_autonomy(action: str, mode: str) -> dict:
     action = (action or "").lower().strip()
     mode = (mode or "").lower().strip()
@@ -164,11 +193,10 @@ def set_autonomy(action: str, mode: str) -> dict:
     if mode not in ("auto", "approval"):
         raise ValueError("mode must be 'auto' or 'approval'")
     cfg = _read_json(CONFIG_DIR / "config.json")
-    autonomy = dict(cfg.get("autonomy") or get_autonomy())
+    autonomy = get_autonomy()
     autonomy[action] = mode
-    cfg["autonomy"] = autonomy
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    (CONFIG_DIR / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    cfg["autonomy_confirmed"] = autonomy
+    _write_settings(cfg)
     return get_autonomy()
 
 

@@ -45,7 +45,9 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             errors.append(f"service: {e}")
             if mode == "service":
                 raise ProviderError("unavailable", f"service: {e}")
-    if mode in ("auto", "local"):
+    if mode == "local" and image_b64:
+        raise ProviderError("unavailable", "local OpenCode transport does not support image input")
+    if mode in ("auto", "local") and not image_b64:
         try:
             return call_local(prompt, system, cfg.get("free_models") or [model_id],
                               cfg.get("local_url") or "", tools=tools)

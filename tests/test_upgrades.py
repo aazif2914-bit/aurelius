@@ -145,7 +145,7 @@ class AutonomyAndJobTests(unittest.TestCase):
             with patch.object(cfg, "CONFIG_DIR", Path(td)):
                 pol = set_autonomy("publish", "approval")
                 self.assertEqual(pol["publish"], "approval")
-                self.assertEqual(get_autonomy()["trade"], "auto")
+                self.assertEqual(get_autonomy()["trade"], "approval")
 
     def test_background_objective_completes_with_tasks(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

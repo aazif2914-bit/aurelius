@@ -115,15 +115,15 @@ class BrainRoutingTests(unittest.TestCase):
 
     def test_objective_command_runs_orchestrator(self):
         import time
-        out = self.brain.handle("objective check the store status today")
+        out = self.brain.handle("objective review memory for a prototype")
         self.assertIn("queued", out)
         for _ in range(100):
             obj = self.brain.memory.get_objective(1)
-            if obj and obj["status"] == "done":
+            if obj and obj["status"] in ("done", "failed", "partial"):
                 break
             time.sleep(0.1)
         self.assertEqual(obj["status"], "done")
-        self.assertIn("Operator", obj["report"])
+        self.assertIn("Memory", obj["report"])
         status = self.brain.handle("objective status 1")
         self.assertIn("done", status)
 

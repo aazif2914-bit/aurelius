@@ -2,8 +2,8 @@
 
 Discovers the running desktop service through its bundled CLI
 (`opencode-cli.exe api get /api/info`), authenticates with the local
-service password file, then uses the session API (the same path the
-desktop chat uses) with a generate fallback. Keyless: no API key needed.
+service password file, then uses stateless generation for text and the
+session API for attachments. Keyless: no API key needed.
 """
 from __future__ import annotations
 
@@ -175,10 +175,13 @@ def _session_call(base: str, auth, prompt: str, model_id: str,
             pass
 
 
-def _generate_call(base: str, auth, prompt: str, deadline: float | None = None) -> str:
+def _generate_call(base: str, auth, prompt: str, model_id: str,
+                   timeout: float) -> str:
+    provider, name = split_model_id(model_id)
+    model = {"providerID": provider, "id": name} if name else None
     r = requests.post(f"{base}/api/experimental/generate/text", auth=auth,
-                      headers=_headers(), timeout=TIMEOUT,
-                      json={"prompt": prompt, "model": None})
+                      headers=_headers(), timeout=timeout,
+                      json={"prompt": prompt, "model": model})
     if r.status_code >= 400:
         raise ProviderError(
             "free_limit" if is_free_limit_text(r.text) else "unavailable",
@@ -190,14 +193,28 @@ def _generate_call(base: str, auth, prompt: str, deadline: float | None = None) 
 def call_service(prompt: str, system: str | None, model_id: str,
                  image_b64: str | None = None, tools=None,
                  video_b64: str | None = None, video_mime: str = "video/mp4",
-                 deadline_s: float | None = None) -> dict:
+                 deadline_s: float | None = None, *, allow_default: bool = True) -> dict:
     base = discover_service_url()
     if not base:
         raise ProviderError("unavailable", "desktop service not discovered")
     auth = service_auth()
     framed = frame_for_service(system, prompt)
     errors: list[str] = []
-    # 1) session with the requested model
+    if not image_b64 and not video_b64 and not tools:
+        models = (model_id, "") if model_id and allow_default else (model_id,)
+        for candidate in models:
+            try:
+                text = _generate_call(base, auth, framed, candidate,
+                                      timeout=min(deadline_s or 25, 25))
+                if is_persona_leak(text):
+                    raise ProviderError("persona_leak", "service generate returned another persona")
+                if text:
+                    return finish(text, candidate or "(service default)", "service-generate")
+                errors.append("generate returned empty")
+            except (ProviderError, requests.RequestException, ValueError) as error:
+                errors.append(f"{candidate or 'default'}: {error}")
+
+    # Sessions support attachments and service versions without generation.
     if model_id:
         try:
             text = _session_call(
@@ -213,21 +230,6 @@ def call_service(prompt: str, system: str | None, model_id: str,
             errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - fall through to next transport
             errors.append(f"session: {e}")
-    if video_b64:
-        # The text-only generate endpoint cannot see the video; don't pretend.
-        raise ProviderError("unavailable", "; ".join(errors) or "service video unavailable")
-    # 2) generate endpoint with the service default model
-    try:
-        text = _generate_call(base, auth, framed)
-        if text and not tools and is_persona_leak(text):
-            raise ProviderError("persona_leak", f"generate leak: {text[:120]}")
-        if text:
-            return finish(text, "(service default)", "service-generate")
-        errors.append("generate returned empty")
-    except ProviderError as e:
-        errors.append(str(e))
-    except Exception as e:  # noqa: BLE001
-        errors.append(f"generate: {e}")
     raise ProviderError("unavailable", "; ".join(errors) or "service unavailable")
 
 

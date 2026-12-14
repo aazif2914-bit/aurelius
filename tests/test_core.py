@@ -10,7 +10,7 @@ from zeno.ecommerce import make_listing, profit
 from zeno.learning import (instagram_handle, instagram_post_id,
                                youtube_channel_ref, youtube_video_id)
 from zeno.memory import Memory
-from zeno.persona import frame_for_service, is_persona_leak
+from zeno.persona import SYSTEM_PROMPT, frame_for_service, is_persona_leak
 
 
 class TestMemory(unittest.TestCase):
@@ -105,9 +105,9 @@ class TestPersonaAndKeys(unittest.TestCase):
         self.assertFalse(is_persona_leak("At your service, Boss."))
 
     def test_frame_for_service(self):
-        framed = frame_for_service("You are ZENO. Address Boss.", "hi")
-        self.assertIn("Boss: hi", framed)
-        self.assertIn("ZENO", framed)
+        framed = frame_for_service(SYSTEM_PROMPT, "hi")
+        self.assertIn("User message and context:\nhi", framed)
+        self.assertIn("Respond as Zeno", framed)
         plain = frame_for_service("Summarize this CSV.", "data")
         self.assertNotIn("Boss:", plain)
 
@@ -154,7 +154,7 @@ class TestBrainCommands(unittest.TestCase):
 
     def test_remember_and_recall_command(self):
         out = self.brain.handle("remember: supplier is Acme GmbH")
-        self.assertIn("Stored", out)
+        self.assertIn("remember that", out)
         out = self.brain.handle("memory about Acme")
         self.assertIn("Acme GmbH", out)
 

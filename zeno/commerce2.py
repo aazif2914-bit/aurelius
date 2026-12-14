@@ -291,6 +291,9 @@ def autopilot_suggestions(memory) -> list[str]:
     try:
         products = woo_request("products?per_page=50")
         recent_orders = woo_request("orders?per_page=50&status=any")
+        if not isinstance(products, list) or not isinstance(recent_orders, list):
+            raise ValueError("unexpected store response")
+        out.append(f"Checked {len(products)} products and {len(recent_orders)} recent orders.")
         sold_ids = set()
         for o in recent_orders if isinstance(recent_orders, list) else []:
             for line in o.get("line_items") or []:
@@ -300,8 +303,10 @@ def autopilot_suggestions(memory) -> list[str]:
         if dead:
             out.append(f"Dead stock (no recent sales): {', '.join(dead[:5])} — "
                        "consider a promo or price review (`promo reel …`).")
+        if not dead:
+            out.append("No slow-stock candidates in the store sample.")
     except Exception:
-        pass
+        out.append("Store unavailable. Inventory and orders could not be checked.")
     # Competitor price drops from stored facts: latest vs previous per topic.
     seen: dict[str, list[float]] = {}
     for f in reversed(memory.recall("competitor price", limit=100)):
@@ -318,7 +323,7 @@ def autopilot_suggestions(memory) -> list[str]:
     if low:
         out.append(f"{len(low)} low-stock signal(s) in memory — draft POs to "
                    "suppliers in your vault (`supplier list`).")
-    return out or ["Autopilot clear, Boss — no dead stock or competitor drops detected."]
+    return out
 
 
 def shop_search(query: str, max_price: float | None = None, limit: int = 6) -> dict:

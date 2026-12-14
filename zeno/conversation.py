@@ -1,0 +1,131 @@
+"""The local conversation shared by the dashboard, terminal and voice."""
+from __future__ import annotations
+
+import logging
+import re
+import sqlite3
+import threading
+from contextvars import ContextVar
+from pathlib import PurePath
+
+_lock = threading.Lock()
+_active_turns = 0
+active_thread = ContextVar("active_thread", default=0)
+ATTACHMENT_TYPES = {".txt", ".md", ".csv", ".log", ".json"}
+ATTACHMENT_LIMIT = 48_000
+
+
+def text_attachments(items: object) -> list[dict]:
+    """Validate text the user selected in the dashboard. Never open a server path."""
+    if not isinstance(items, list) or len(items) > 3:
+        raise ValueError("Choose up to three text files.")
+    result = []
+    total = 0
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Invalid attachment.")
+        name, text = item.get("name"), item.get("text")
+        if (not isinstance(name, str) or not 1 <= len(name) <= 160
+                or any(ch in name for ch in "/\\") or not name.isprintable()
+                or PurePath(name).suffix.lower() not in ATTACHMENT_TYPES):
+            raise ValueError("Use a TXT, MD, CSV, LOG, or JSON file.")
+        if not isinstance(text, str) or not text.strip() or "\x00" in text:
+            raise ValueError("Choose a non-empty UTF-8 text file.")
+        total += len(text.encode("utf-8"))
+        if total > ATTACHMENT_LIMIT:
+            raise ValueError("Attachments must total 48 KB or less.")
+        result.append({"name": name, "text": text})
+    return result
+
+
+def is_thinking() -> bool:
+    with _lock:
+        return _active_turns > 0
+
+
+_CREDENTIAL = re.compile(r"^(keys\s+set(?:\s+\S+)?|vault\s+(?:set|unlock))\b(?:\s+(.*))?$",
+                         re.IGNORECASE | re.DOTALL)
+_AUTOMATION = re.compile(r"^(?:schedule\b|when\b.*?\bthen\b)", re.IGNORECASE | re.DOTALL)
+_NESTED_CREDENTIAL = re.compile(r"\b(?:keys\s+set|vault\s+(?:set|unlock))\b", re.IGNORECASE)
+
+
+def private_command(text: str):
+    from .ears import strip_leading_wake_word
+
+    return _CREDENTIAL.match(strip_leading_wake_word(text.strip())[1])
+
+
+def _sensitive_command(text: str):
+    from .ears import strip_leading_wake_word
+
+    _, command = strip_leading_wake_word(text.strip())
+    match = _CREDENTIAL.match(command)
+    if match:
+        return match
+    if _AUTOMATION.match(command):
+        nested = _NESTED_CREDENTIAL.search(command)
+        if nested:
+            return _CREDENTIAL.match(command[nested.start():])
+    return None
+
+
+def private_input(text: str) -> bool:
+    return bool(_sensitive_command(text))
+
+
+def redact_command(text: str) -> str:
+    match = _sensitive_command(text)
+    return match[1] + " [redacted]" if match else text
+
+
+def redact_reply(text: str, reply: str) -> str:
+    match = _sensitive_command(text)
+    secret = match[2] if match else None
+    if secret and secret != "[redacted]":
+        return reply.replace(secret, "[redacted]")
+    return reply
+
+
+def run_turn(brain, text: str, channel: str, *, thread_id: int = 0,
+             attachments: list[dict] | None = None) -> dict:
+    global _active_turns
+    text = text.strip()
+    private = private_input(text)
+    with _lock:
+        _active_turns += 1
+    token = active_thread.set(thread_id)
+    try:
+        from .actions import ActionResult, action_result, requires_local_review
+        from .ears import strip_leading_wake_word
+
+        _, command = strip_leading_wake_word(text)
+        if channel == "voice" and (private or requires_local_review(command)):
+            reply = ActionResult("Use the dashboard to review approvals or manage credentials.", "failed")
+        elif attachments and private:
+            reply = ActionResult("Use Connections to manage credentials. The files weren’t sent.", "failed")
+        elif attachments:
+            reply = action_result(brain.chat(text, attachments=attachments))
+        else:
+            reply = action_result(brain.handle(text))
+        outcome = reply.status
+        approval_id = reply.approval_id
+        reply = redact_reply(text, reply)
+        names = [item["name"] for item in attachments or []] if not private else []
+        turn = {"text": "" if private else text, "reply": reply, "channel": channel,
+                "thread_id": thread_id, "attachment_names": names}
+        if outcome:
+            turn.update(status=outcome, approval_id=approval_id)
+        if text and not private:
+            try:
+                turn["id"] = brain.memory.save_turn(text, reply, channel, thread_id=thread_id,
+                                                   status=outcome or "", approval_id=approval_id,
+                                                   attachment_names=names)
+            except sqlite3.Error:
+                # The command may already have taken effect. Keep its reply.
+                logging.getLogger(__name__).exception("Unable to save conversation turn")
+                turn["history_warning"] = "This exchange couldn’t be saved."
+        return turn
+    finally:
+        active_thread.reset(token)
+        with _lock:
+            _active_turns -= 1

@@ -1,4 +1,4 @@
-"""Skill Crucible: forge new runtime tools, sandbox-test them, hot-register.
+"""Generate reviewable Python drafts and run only explicitly approved drafts.
 
 A forged skill is a small Python module in data/skills/ defining
 ``run(query: str) -> str``. Candidates are executed in a subprocess with a
@@ -19,34 +19,7 @@ from .config import DATA_DIR
 
 SKILLS_DIR = DATA_DIR / "skills"
 REGISTRY_FILE = SKILLS_DIR / "registry.json"
-_SANDBOX_TIMEOUT = 25
-
-_TEMPLATE = '''"""Forged skill: {name}."""
-import sqlite3
-from pathlib import Path
-
-
-def run(query: str) -> str:
-    """Fallback skill: search ZENO memory for the query."""
-    db = Path(__file__).resolve().parent.parent / "zeno.db"
-    if not db.exists():
-        return "No memory database yet, Boss."
-    conn = sqlite3.connect(str(db))
-    try:
-        words = [w for w in (query or "").split() if len(w) > 2][:5]
-        if not words:
-            return "Give me something to search, Boss."
-        likes = " OR ".join("text LIKE ?" for _ in words)
-        rows = conn.execute(
-            f"SELECT text, source FROM facts WHERE {likes} ORDER BY created_at DESC LIMIT 5",
-            tuple(f"%{w}%" for w in words)).fetchall()
-    finally:
-        conn.close()
-    if not rows:
-        return "Nothing sourced on that yet, Boss."
-    return "\\n".join(f"\\u2022 {{t}} (source: {{s}})" for t, s in rows)
-'''
-
+_EXECUTION_TIMEOUT = 25
 
 def _slug(name: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "_", (name or "skill").lower()).strip("_")
@@ -65,21 +38,28 @@ def _save_registry(reg: dict) -> None:
     REGISTRY_FILE.write_text(json.dumps(reg, indent=2), encoding="utf-8")
 
 
-def _sandbox_run(path: Path, query: str) -> dict:
-    snippet = (
-        "import importlib.util,sys;"
-        f"spec=importlib.util.spec_from_file_location('skillmod', r'{path}');"
-        "m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);"
-        "print(m.run(sys.argv[1]))"
-    )
+def _run_reviewed_skill(path: Path, query: str, digest: str) -> dict:
+    snippet = """
+import hashlib
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+source = path.read_bytes()
+if hashlib.sha256(source).hexdigest() != sys.argv[2]:
+    sys.exit("The skill draft changed after approval.")
+module = {"__name__": "skillmod", "__file__": str(path)}
+exec(compile(source, str(path), "exec"), module)
+print(module["run"](sys.argv[3]))
+"""
     try:
-        r = subprocess.run([sys.executable, "-c", snippet, query],
-                           capture_output=True, text=True, timeout=_SANDBOX_TIMEOUT,
+        r = subprocess.run([sys.executable, "-c", snippet, str(path), digest, query],
+                           capture_output=True, text=True, timeout=_EXECUTION_TIMEOUT,
                            cwd=str(SKILLS_DIR))
         return {"ok": r.returncode == 0, "output": (r.stdout or "").strip()[:2000],
                 "error": (r.stderr or "").strip()[:500]}
     except subprocess.TimeoutExpired:
-        return {"ok": False, "output": "", "error": "sandbox timed out"}
+        return {"ok": False, "output": "", "error": "skill timed out"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "output": "", "error": str(e)[:300]}
 
@@ -104,51 +84,60 @@ def _generate(name: str, description: str, generate) -> str:
         except Exception:
             code = ""
     if "def run(" not in code:
-        return _TEMPLATE.format(name=name)
+        return ""
     return code
 
 
 def forge_skill(name: str, description: str, generate=None) -> dict:
-    """Generate -> sandbox-test -> register a new runtime skill."""
+    """Save a valid Python draft without importing or running it."""
+    import ast
+
+    if not name.strip() or not description.strip():
+        return {"ok": False, "detail": "Skill name and purpose are required."}
     slug = _slug(name)
-    if not slug:
-        return {"ok": False, "detail": "skill name required"}
-    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     code = _generate(slug, description, generate)
-    candidate = SKILLS_DIR / f".candidate_{slug}.py"
-    candidate.write_text(code, encoding="utf-8")
+    if not code:
+        return {"ok": False, "detail": "The generator returned no skill draft."}
     try:
-        test = _sandbox_run(candidate, description or slug)
-    finally:
-        pass
-    if not test["ok"]:
-        try:
-            candidate.unlink(missing_ok=True)
-        except Exception:
-            pass
-        return {"ok": False, "detail": f"sandbox test failed: {test['error'] or test['output']}"}
+        tree = ast.parse(code)
+    except SyntaxError as error:
+        return {"ok": False, "detail": f"Invalid Python on line {error.lineno}."}
+    if not any(isinstance(node, ast.FunctionDef) and node.name == "run" for node in tree.body):
+        return {"ok": False, "detail": "The draft requires a top-level run(query) function."}
+    SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    if (SKILLS_DIR / f"{slug}.py").exists():
+        return {"ok": False, "detail": "A draft already exists with that name. Choose a new name."}
     dest = SKILLS_DIR / f"{slug}.py"
-    candidate.replace(dest)
+    with dest.open("x", encoding="utf-8") as file:
+        file.write(code)
     registry = _load_registry()
     registry[slug] = {"name": slug, "description": (description or "")[:200],
                       "path": str(dest), "created_at": time.time(),
-                      "test_output": test["output"][:200]}
+                      "status": "draft"}
     _save_registry(registry)
-    return {"ok": True, "skill": slug, "path": str(dest), "test_output": test["output"][:300]}
+    return {"ok": True, "skill": slug, "path": str(dest), "status": "draft"}
 
 
 def list_skills() -> list[dict]:
     return sorted(_load_registry().values(), key=lambda s: s.get("name", ""))
 
 
-def run_skill(name: str, query: str) -> dict:
-    slug = _slug(name)
-    entry = _load_registry().get(slug)
+def draft_for_review(name: str) -> dict | None:
+    import hashlib
+
+    entry = _load_registry().get(_slug(name))
     if not entry:
-        return {"ok": False, "detail": f"no forged skill named {slug}"}
-    path = Path(entry.get("path") or SKILLS_DIR / f"{slug}.py")
-    if not path.exists():
-        return {"ok": False, "detail": f"skill file missing: {path}"}
-    r = _sandbox_run(path, query or "")
-    return {"ok": r["ok"], "skill": slug, "output": r["output"],
+        return None
+    path = SKILLS_DIR / f"{_slug(name)}.py"
+    if not path.is_file() or path.is_symlink():
+        return None
+    return {"path": str(path), "digest": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def run_skill(name: str, query: str, *, approved_digest: str = "") -> dict:
+    approved = draft_for_review(name)
+    if not approved or not approved_digest or approved["digest"] != approved_digest:
+        return {"ok": False, "detail": "Review and approve the current skill draft before running it."}
+    r = _run_reviewed_skill(Path(approved["path"]), query or "", approved_digest)
+    return {"ok": r["ok"], "skill": _slug(name), "output": r["output"],
             "detail": r["error"] if not r["ok"] else ""}

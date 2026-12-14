@@ -4,10 +4,7 @@
 
 ![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-<p align="center"><img src="assets/workspace.png" alt="Zeno operations console with amber geometric core, command composer, and workspace status" width="1100"></p>
-
-A lightweight, local-first personal AI agent — your chief of staff for your
-workstation and your business. Original codebase, written from scratch
+A local-first desktop companion for conversations, reminders, and connected tools. Original codebase, written from scratch
 (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
 
 One-line launch (deps auto-install on first run; first setup also
@@ -26,8 +23,11 @@ company mode, autostart, troubleshooting).
 
 ## What it does
 
-- **Boss-first persona** — a composed personal agent, J.A.R.V.I.S.-style in
-  role (never impersonating any actor/character): "Standing by, Boss."
+- **Companion** — an animated presence that responds to real listening,
+  thinking, and speaking states. Talk or type, continue hands-free after
+  saying “Hey Zeno,” and keep separate conversations you can name, pin, and search.
+- **Files and daily actions** — ask about selected text files, set a reminder
+  from the dashboard, and see action results and approvals in the conversation.
 - **Every brain door** — OpenCode desktop-app service, local `opencode serve`,
   and direct APIs, automatically ordered with a free-model ladder.
 - **Fillable API Keys Hub** — paste keys for Claude, Gemini, OpenAI, Groq,
@@ -36,19 +36,14 @@ company mode, autostart, troubleshooting).
   base URL (`https://api.example.com/v1`) and model name, then **Save
   endpoint** and **Test saved keys** to connect (`keys status`,
   dashboard, or `config/keys.json`).
-- **Screen awareness** — background screen watch keeps a fresh “what am I
-  doing” context (local OCR / vision on window change); ask `what do you
-  see?` or hit **Look now** for a full vision read of your screen (vision
-  via your models, OCR fallback locally) that only reports what is
-  actually visible. Voice commands like “open YouTube search cats” execute
-  instantly in your browser, and “watch and build \<YouTube link\>” learns a
-  video, reads its design from sampled frames, and builds an original
-  website in that style, opening the preview when ready. “Watch and learn
-  \<link\>” goes deeper: native video understanding when the model
-  supports it (frames+captions fallback), saving timestamped notes you can
-  ask about later.
+- **Screen awareness** — Look now requests one screen read. Background
+  capture and sending images to a configured vision provider have separate
+  controls in Privacy. Local OCR requires a local OCR engine.
+- **Video notes and website drafts** — coverage is shown as Metadata only,
+  Captions, Sampled frames, or Video analysis. Website and video jobs have
+  separate IDs. Website drafts report their output type and preview status.
 - **Grounded answers** — factual replies cite memory/screen/tool sources or
-  abstain ("I don't have a source for that, Boss"). Numbers are checked
+  say when a source is missing. Numbers are checked
   against sources before speaking.
 - **Memory that grows** — facts and knowledge items in local SQLite, each
   tagged with its source URL/file and timestamp.
@@ -69,7 +64,7 @@ company mode, autostart, troubleshooting).
   browser hands and macros, Android bridge + official messaging channels,
   gesture/background watching, memory graph + proactive suggestions,
   complete commerce suite (site forge, promo reels, paper-trading
-  simulator), own-network guard + PIN vault, IoT/drone planners,
+  simulator), own-network guard + local network diagnostics, IoT/drone planners,
   operations dashboard, and dev utilities (git/code summary/OpenCode
   delegation, game/flight/bounty watchers).
 
@@ -77,38 +72,32 @@ No Claude/Gemini API subscription? No problem: the OpenCode paths work
 keyless, and a free Google AI Studio key pasted into the Keys Hub unlocks
 Gemini vision. Your consumer subscriptions are never scraped.
 
-## Operations workspace
+## Companion workspace
 
-The dashboard takes visual cues from the engineering screens in JARVIS and
-*Age of Ultron*: dark structural panels, amber wireframe detail, technical
-type, and cool status accents. The original static core artwork keeps GPU use
-low. It is labeled a concept render; the adjacent status indicators show real
-workspace data. References and design tokens live in [`DESIGN.md`](DESIGN.md).
+Tap **Talk** to speak one message, type into the composer, or enable the
+**Wake word** and say “Hey Zeno.” The companion view shows when Zeno is
+listening, working, and speaking. **Voice** controls spoken replies separately
+from the wake word. The default follow-up window is 12 seconds and can be
+adjusted in **Voice Studio**. **Ctrl+K** opens the command palette.
 
-The sidebar separates Operations, Approvals, Memory, Automations, Agent Army,
-Connections, Voice Studio, and Privacy & Activity. The Agent Army view shows
-the six departments with real per-agent status and an autonomy policy panel
-(publish/send/build/deploy/trade: Auto runs when the account is connected,
-Approval queues for your tap). Press **Ctrl+K** (Mac: **⌘K**) to focus
-the command bar. **Enter** runs a directive; **Shift+Enter** adds a line. Views
-and memory searches have direct URLs. Fonts and artwork load locally.
+Choose **New conversation** to give a topic its own thread. Use the sidebar
+to search conversation titles and messages. The **Inbox** contains your
+earlier history and receives background voice and terminal exchanges.
+**Talk** uses the open thread. Ask `what did I say about <topic>?` to look
+across conversations even when the AI provider is offline. **Privacy & activity**
+can clear the conversation log.
 
-Talk to it: **companion mode is on by default**. The desktop app opens the
-system microphone at launch and streams it continuously through offline
-speech-to-text; say **“Hey Zeno”** followed by a directive, and Zeno answers
-aloud. After the wake word a 12-second hands-free window stays open, so you
-can keep talking without repeating it. The command bar has exactly two buttons:
-the **microphone toggle** (ON = always listening, Zeno replies out loud;
-OFF = silent, just type) and **Send**. Voice Studio has the two companion switches
-(always listening / spoken replies), a follow-up-window control, live mic
-level and the last heard phrase. While listening, the status line under the
-command bar shows live feedback — *Listening… I can hear you*, the awake
-state after “Hey Zeno”, and the last heard words — so you always know Zeno
-heard you. Zeno greets you aloud on launch and speaks conversationally
-(asks a short follow-up when it helps); spoken replies are cleaned of
-markdown, bullets and URLs so symbols are never read aloud. The background
-service is independent of the browser speech engine and keeps running while
-Zeno is open.
+Use the paperclip to attach up to three UTF-8 text files (48 KB total). Zeno
+includes their contents in the current AI provider request and saves their
+names with the exchange. Use **Set a reminder** to choose a delay, or review
+the status of a requested action directly in the transcript.
+
+For general questions Zeno uses your configured AI provider. Say
+`look up <topic>` to search the web and receive source links.
+
+The sidebar gives you access to Approvals, saved Memory, Automations,
+Workflows, Connections, Voice Studio, and Privacy & Activity. Each view
+keeps its direct URL.
 
 For the offline ears install the small companion pack once:
 
@@ -124,7 +113,7 @@ also be enabled from Voice Studio.
 **Brain model:** Settings Hub → **Brain model** lists the models exposed by
 your running OpenCode desktop app (`provider/model`), saves the choice on this
 machine, and includes a **Test model** button. The choice applies to chat,
-voice and Agent Army runs. Terminal equivalents: `model`, `model set
+voice and Workflows runs. Terminal equivalents: `model`, `model set
 <provider/model>`, `companion on|off|status`.
 
 Double-click **`Zeno.bat`** (Windows) to open the Zeno desktop app window —
@@ -137,14 +126,14 @@ uses the browser instead, `python main.py chat` is the terminal REPL, and
 ## Quick start
 
 ```text
-hi                                   # chat as Boss
+hi                                   # say hello to Zeno
 what do you see?                     # screen awareness (grounded)
 remember: supplier is Acme GmbH      # sourced memory
 learn youtube <channel-or-video-url> # ingest + extract facts
 watch youtube <channel-url>          # approval-gated account watcher
 watch instagram <handle>             # approval-gated, capped
 approvals                            # review important actions
-objective <goal>                     # Agent Army background job: plan -> assign -> execute -> review
+objective <goal>                     # Workflows background job: plan -> assign -> execute -> review
 objective now <goal>                 # same, synchronously with the full report
 objective status [id] / objectives   # background job progress and history
 plan <goal>                          # dry-run plan for an objective
@@ -155,14 +144,14 @@ trade buy|sell <sym> <qty>           # broker order when configured, else paper 
 leads / lead add / ad insights       # CRM pipeline + real Meta Ads insights
 deploy staging                       # push HEAD to the staging branch
 circuit <components>                 # pinouts + starter Arduino sketch
-forge skill <name> | <purpose>       # Crucible: generate -> sandbox-test -> register a skill
-skills / skill run <name> | <query>  # list/run forged skills
-self heal / heal status              # failure analysis + repair dev tasks
+skill draft <name> | <purpose>        # save generated Python for review
+skill drafts / skill run <name> | <query>  # list drafts or request approval to run one
+repair proposals / heal status       # review recorded failures and proposed repairs
 converse [turns]                     # hands-free voice conversation loop (terminal)
 office doc|sheet|slides|pdf …        # Word/Excel/PowerPoint/PDF generation
 spotify search|play <query>          # Spotify catalog + playback (needs token)
 home list|on|off                     # Home Assistant devices
-route <from> to <to>                 # geocoded route distance
+route <from> to <to>                 # straight-line distance estimate
 calendar add <title> | <when>        # local calendar events
 clipboard sentry                     # analyse clipboard (flags secrets)
 freeze/thaw, brightness, wifi, theme # deeper Windows controls
@@ -185,7 +174,7 @@ wake                                 # listen for the Zeno wake word
 companion on|off|status              # always-listening ears + spoken replies
 model / model set <provider/model>   # OpenCode desktop brain model
 hotkey                               # global Ctrl+Space push-to-talk (pynput)
-voice test                           # hear the warped commander voice
+voice test                           # hear the selected voice
 voice on                             # speak replies (REPL)
 voice list / voice set <profile>     # zeno_prime / _cold / _brief / _natural
 autostart on|off|status              # start ZENO automatically at login
@@ -199,10 +188,10 @@ candidate, you pick by number, and only the chosen engine auto-installs
 Windows voice, setup never breaks). Reopen anytime with `voice setup` or
 the dashboard Voice Studio (with a Preview button for every profile).
 
-- `zeno_villain` (default) — Edge neural `en-GB-RyanNeural` + villain warp v2: pitch 0.78 (floored, never cartoonish), sub-octave weight, subtle comb resonance, peak-only saturation. The deep, calm commander.
+- `zeno_villain` — Edge neural `en-GB-RyanNeural` + villain warp v2: pitch 0.78 (floored, never cartoonish), sub-octave weight, subtle comb resonance, peak-only saturation. The deep, calm commander.
 - `zeno_offline` — Piper deep male (`en_GB-alan-medium`, downloaded once) + warp. Works fully offline.
 - `zeno_villain_sapi` — built-in Windows voice + warp. Zero install.
-- `zeno_natural` — same neural voice, clean/unwarped.
+- `zeno_natural` (default) — natural speech at its original pitch.
 
 Engines are free (Edge neural / Piper / SAPI / espeak-ng) with automatic
 fallback. No voice cloning and no actor samples are used or shipped;

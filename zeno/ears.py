@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from .config import DATA_DIR
+from .conversation import is_thinking, private_input, run_turn
 
 WAKE_WORDS = ("zeno", "aurellius", "hey zeno")
 MEETINGS_DIR = DATA_DIR / "meetings"
@@ -189,7 +190,7 @@ def _listen_mic_whisper(timeout_s: int = 10) -> dict:
             wf.setsampwidth(2)
             wf.setframerate(_STREAM_RATE)
             wf.writeframes(bytes(speech))
-        res = transcribe_file(str(path))
+        res = transcribe_file(str(path), allow_online=False)
         text = (res.get("text") or "").strip() if res.get("ok") else ""
         if text:
             return {"ok": True, "text": text, "engine": str(res.get("engine") or _asr_engine())}
@@ -242,6 +243,21 @@ def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
                       "install vosk+sounddevice+model)"}
 
 
+_manual_mic = threading.Lock()
+_sapi_mic = threading.Lock()
+
+
+def listen_for_turn(timeout_s: int = 10) -> dict:
+    """Give a manual capture priority over the background wake listener."""
+    if not _manual_mic.acquire(blocking=False):
+        return {"ok": False, "detail": "The microphone is already recording a turn."}
+    try:
+        with _sapi_mic:
+            return listen_once(timeout_s=timeout_s)
+    finally:
+        _manual_mic.release()
+
+
 def wake_loop(max_cycles: int = 60, timeout_s: int = 5, culture: str = "en-US",
               on_wake=None, sleep=time.sleep) -> dict:
     """Listen cycles until the wake word is heard or cycles run out."""
@@ -283,7 +299,7 @@ def _whisper_model(name: str):
         return model
 
 
-def transcribe_file(path: str) -> dict:
+def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
     """Transcribe a media file. faster-whisper (offline, ~1-2 s clips) first;
     then Vosk if a model is installed; then Google only when the optional
     speech_recognition package exists. Never uploads unless that last path is
@@ -319,6 +335,8 @@ def transcribe_file(path: str) -> dict:
             chunks.append(t)
         return {"ok": True, "text": " ".join(chunks), "engine": "vosk-file"}
     except Exception as e:  # noqa: BLE001
+        if not allow_online:
+            return {"ok": False, "detail": f"No offline speech engine was able to transcribe this audio: {fw.get('detail') or e}"}
         try:
             import speech_recognition as sr  # type: ignore  # optional online
             r = sr.Recognizer()
@@ -387,9 +405,11 @@ def start_hotkey(brain, combo: str = "ctrl+space") -> dict:
             return
         _hotkey_state["busy"] = True
         try:
-            res = listen_once(timeout_s=12)
+            res = listen_for_turn(timeout_s=12)
             if res.get("ok") and res.get("text"):
-                brain.handle(res["text"])
+                turn = run_turn(brain, res["text"], "voice")
+                if turn["text"]:
+                    _speak_reply(brain, turn["reply"])
         finally:
             _hotkey_state["busy"] = False
 
@@ -432,7 +452,8 @@ _PREROLL_CHUNKS = 8             # keep ~0.5 s before speech so "Hey" is not clip
 def _streaming_available() -> bool:
     import importlib.util
     return (importlib.util.find_spec("sounddevice") is not None
-            and importlib.util.find_spec("numpy") is not None)
+            and importlib.util.find_spec("numpy") is not None
+            and _asr_engine().startswith(("faster-whisper", "vosk")))
 
 
 def _asr_engine() -> str:
@@ -444,10 +465,10 @@ def _asr_engine() -> str:
         model = "base.en"
     if importlib.util.find_spec("faster_whisper") is not None:
         return f"faster-whisper-{model}"
-    if VOSK_MODEL_DIR.exists():
+    if VOSK_MODEL_DIR.exists() and importlib.util.find_spec("vosk") is not None:
         return "vosk"
-    if importlib.util.find_spec("speech_recognition") is not None:
-        return "google-webspeech"
+    if sys.platform == "win32":
+        return "windows-sapi-reco"
     return "none"
 
 
@@ -456,6 +477,8 @@ def streaming_status() -> dict:
     return {"active": bool(thread is not None and thread.is_alive()
                             and _stream_state.get("mode") in ("streaming", "companion", "converse", "sapi-loop")),
             "level": round(float(_stream_state.get("level") or 0.0), 4),
+            "phase": "thinking" if is_thinking() else _speech_state["phase"],
+            "speech_error": _speech_state["error"],
             "segments": int(_stream_state.get("segments") or 0),
             "heard": int(_stream_state.get("heard") or 0),
             "last_text": _stream_state.get("last_text") or "",
@@ -481,6 +504,10 @@ def _should_speak(brain) -> bool:
     return getattr(brain, "voice_on", False) is True
 
 
+_reply_lock = threading.Lock()
+_speech_state = {"phase": "idle", "error": ""}
+
+
 def _speak_reply(brain, text: str) -> None:
     text = " ".join((text or "").split())
     if len(text) > 400:  # cut at a sentence boundary so speech never ends mid-word
@@ -488,12 +515,20 @@ def _speak_reply(brain, text: str) -> None:
         text = text[:cut + 1] if cut > 200 else text[:400]
     if not text or not _should_speak(brain):
         return
-    try:
-        from .voice import speak as _speak
+    with _reply_lock:
+        if not _should_speak(brain):
+            return
+        _speech_state.update(phase="speaking", error="")
+        try:
+            from .voice import speak as _speak
 
-        _speak(text, getattr(brain, "voice_profile", None))
-    except Exception:
-        pass
+            result = _speak(text, getattr(brain, "voice_profile", None))
+            if not result.get("ok") or result.get("played") is False:
+                _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+        except Exception:
+            _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+        finally:
+            _speech_state["phase"] = "idle"
 
 
 def _followup_seconds() -> int:
@@ -505,8 +540,7 @@ def _followup_seconds() -> int:
 
 
 _MAX_FOLLOWUPS = 2            # follow-up commands accepted per wake (then sleep)
-_MAX_AWAKE_SECONDS = 45       # hard cap: background talk can never chain forever
-_FOLLOWUP_MAX_WORDS = 14      # longer follow-ups are room/TV speech, not directives
+_MAX_AWAKE_SECONDS = 45       # time available for input between replies
 _FILLER_WORDS = {"hey", "hi", "hello", "yo", "okay", "ok", "yeah", "yep", "yes",
                  "thanks", "thank you", "great", "cool", "nice", "perfect",
                  "bye", "goodbye", "never mind", "nevermind"}
@@ -516,27 +550,44 @@ def _close_awake_window() -> None:
     _stream_state["awake_until"] = 0.0
     _stream_state["awake_deadline"] = 0.0
     _stream_state["followups_left"] = 0
+    _stream_state["waiting_for_first"] = False
 
 
-def _handle_utterance(brain, text: str) -> None:
+def _resume_awake_window(turn_started: float, deadline: float, follow: int) -> None:
+    if _stream_state["awake_deadline"] != deadline:
+        return  # the listener was stopped or the window was reset during the reply
+    if not _stream_state["followups_left"]:
+        _close_awake_window()
+        return
+    ready = time.time()
+    deadline += max(0.0, ready - turn_started)
+    _stream_state["awake_deadline"] = deadline
+    _stream_state["awake_until"] = min(ready + follow, deadline)
+
+
+def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
     """Companion turn: wake word opens a bounded hands-free window.
 
     Safeguards against background talk (TV, other people): at most
-    _MAX_FOLLOWUPS follow-up commands, a hard _MAX_AWAKE_SECONDS deadline,
-    long/filler follow-ups ignored, and identical repeats not re-run. A new
+    _MAX_FOLLOWUPS follow-up commands, a bounded time for input,
+    filler follow-ups close the window and identical repeats do not re-run. A new
     wake word always resets the window.
     """
+    if _manual_mic.locked() or _speech_state["phase"] == "speaking":
+        return
     woke, directive = split_wake_word(text)
     now = time.time()
     follow = _followup_seconds()
     deadline = float(_stream_state.get("awake_deadline") or 0.0)
     if deadline <= 0:
         deadline = now + _MAX_AWAKE_SECONDS
-    awake = now < float(_stream_state.get("awake_until") or 0) and now < deadline
+    captured = now if heard_at is None else heard_at
+    awake = captured < float(_stream_state.get("awake_until") or 0) and captured < deadline
     if woke:
         _stream_state["heard"] = int(_stream_state.get("heard") or 0) + 1
         _stream_state["last_wake_at"] = now
         _stream_state["followups_left"] = _MAX_FOLLOWUPS
+        _stream_state["waiting_for_first"] = not directive
         deadline = now + _MAX_AWAKE_SECONDS
         _stream_state["awake_deadline"] = deadline
         _stream_state["awake_until"] = now + follow
@@ -546,42 +597,45 @@ def _handle_utterance(brain, text: str) -> None:
         cleaned = directive.lower().strip(" .!?,")
         if cleaned in _FILLER_WORDS:
             _close_awake_window()
-            _stream_state["last_reply"] = "Standing by, Boss."
-            _speak_reply(brain, "Standing by, Boss.")
+            _stream_state["last_reply"] = "I’ll be here."
+            _speak_reply(brain, "I’ll be here.")
             return
-        if len(directive.split()) > _FOLLOWUP_MAX_WORDS:
-            return
-        _stream_state["followups_left"] = int(_stream_state.get("followups_left") or 0) - 1
+        if _stream_state.get("waiting_for_first"):
+            _stream_state["waiting_for_first"] = False
+        else:
+            _stream_state["followups_left"] = int(_stream_state.get("followups_left") or 0) - 1
         _stream_state["awake_until"] = min(now + follow, deadline)
     if not directive:
-        _stream_state["last_reply"] = "Yes, Boss? I'm here and listening. What are we working on?"
-        _speak_reply(brain, "Yes, Boss? I'm here and listening. What are we working on?")
+        _stream_state["last_reply"] = "I’m listening."
+        _speak_reply(brain, "I’m listening.")
+        _resume_awake_window(now, deadline, follow)
         return
     if directive.lower().strip(" .!?,") in ("exit", "quit", "stop", "goodbye", "stand down"):
         _close_awake_window()
-        _stream_state["last_reply"] = "Standing by, Boss."
-        _speak_reply(brain, "Standing by, Boss.")
+        _stream_state["last_reply"] = "I’ll be here."
+        _speak_reply(brain, "I’ll be here.")
         return
     if not woke and directive.lower() == str(_stream_state.get("last_command") or "").lower():
         return  # echo/repeat of the previous command: do not re-run it
-    _stream_state["last_command"] = directive[:200]
+    _stream_state["last_command"] = "" if private_input(directive) else directive[:200]
     reply = ""
     try:
         brain._speaking = True
-        reply = brain.handle(directive)
-    except Exception as e:  # noqa: BLE001
-        reply = f"Boss, that hit a snag: {str(e)[:160]}"
+        reply = run_turn(brain, directive, "voice")["reply"]
+    except Exception:
+        reply = "Something went wrong during that request. Try again from Companion."
     finally:
         try:
             _stream_state["last_reply"] = " ".join((reply or "").split())[:300]
             _stream_state["companion_turns"] = int(_stream_state.get("companion_turns") or 0) + 1
-            _speak_reply(brain, reply)
+            if not private_input(directive):
+                _speak_reply(brain, reply)
         finally:
             brain._speaking = False
-            _stream_state["awake_until"] = min(time.time() + follow, deadline)
+            _resume_awake_window(now, deadline, follow)
 
 
-def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
+def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float) -> None:
     """Transcribe one VAD segment and run the companion/wake turn."""
     import wave as _wave
 
@@ -594,12 +648,10 @@ def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
             wf.setsampwidth(2)
             wf.setframerate(_STREAM_RATE)
             wf.writeframes(pcm_bytes)
-        res = transcribe_file(str(path))
+        res = transcribe_file(str(path), allow_online=False)
         text = (res.get("text") or "").strip() if res.get("ok") else ""
         _stream_state["segments"] += 1
         _stream_state["engine"] = str(res.get("engine") or _stream_state.get("engine") or "")
-        if text:
-            _stream_state["last_text"] = text[:200]
         if not text:
             return
         if _stream_state.get("mode") == "converse":
@@ -610,14 +662,14 @@ def _transcribe_segment(brain, pcm_bytes: bytes) -> None:
             reply = ""
             try:
                 brain._speaking = True
-                reply = brain.handle(text)
+                reply = run_turn(brain, text, "voice")["reply"]
             except Exception:
                 reply = ""
             finally:
                 _speak_reply(brain, reply)
                 brain._speaking = False
             return
-        _handle_utterance(brain, text)
+        _handle_utterance(brain, text, heard_at)
     except Exception:
         pass
     finally:
@@ -633,22 +685,22 @@ def _transcribe_worker(brain, work_queue) -> None:
         try:
             if segment is None:
                 return
-            _transcribe_segment(brain, segment)
+            _transcribe_segment(brain, *segment)
         finally:
             work_queue.task_done()
 
 
-def _enqueue_segment(segment: bytes) -> None:
+def _enqueue_segment(segment: bytes, heard_at: float) -> None:
     work = _wake_service.get("queue")
     if work is None:
         return
     try:
-        work.put_nowait(segment)
+        work.put_nowait((segment, heard_at))
     except Exception:  # full: drop the oldest queued utterance, keep the newest
         try:
             work.get_nowait()
             work.task_done()
-            work.put_nowait(segment)
+            work.put_nowait((segment, heard_at))
         except Exception:
             pass
 
@@ -658,12 +710,17 @@ def _sapi_loop(brain, stop) -> None:
     _stream_state["mode"] = "sapi-loop"
     _stream_state["engine"] = "windows-sapi-reco"
     while not stop.is_set():
-        res = listen_once(timeout_s=5)
+        if _manual_mic.locked() or _speech_state["phase"] == "speaking":
+            stop.wait(0.1)
+            continue
+        with _sapi_mic:
+            if _manual_mic.locked() or stop.is_set():
+                continue
+            res = listen_once(timeout_s=5)
         if stop.is_set():
             break
         text = res.get("text") or ""
         if text:
-            _stream_state["last_text"] = text[:200]
             _stream_state["segments"] += 1
             _handle_utterance(brain, text)
         else:
@@ -688,6 +745,7 @@ def _stream_thread(brain, stop) -> None:
     preroll: collections.deque = collections.deque(maxlen=_PREROLL_CHUNKS)
     silence = 0
     active = False
+    heard_at = 0.0
 
     def _flush():
         nonlocal active, silence
@@ -697,15 +755,16 @@ def _stream_thread(brain, stop) -> None:
         active = False
         silence = 0
         if len(segment) > _STREAM_RATE * 2 * 0.35:
-            _enqueue_segment(segment)
+            _enqueue_segment(segment, heard_at)
 
     def _callback(indata, frames, _time_info, _status):
-        nonlocal silence, active
+        nonlocal silence, active, heard_at
         if stop.is_set():
             return
         level = float(np.sqrt(np.mean(np.square(indata.astype(np.float32)))) / 32768.0) if len(indata) else 0.0
         _stream_state["level"] = level
-        if getattr(brain, "_speaking", False):
+        if (getattr(brain, "_speaking", False) or _manual_mic.locked()
+                or _speech_state["phase"] == "speaking"):
             speech.clear()
             preroll.clear()
             active = False
@@ -713,6 +772,7 @@ def _stream_thread(brain, stop) -> None:
         chunk = indata.tobytes()
         if level > _LEVEL_THRESHOLD:
             if not active:
+                heard_at = time.time()
                 speech.extend(b"".join(preroll))
                 preroll.clear()
             speech.extend(chunk)
@@ -764,6 +824,9 @@ def start_wake_service(brain, mode: str | None = None) -> dict:
         if mode and _stream_state.get("mode") == "converse":
             _stream_state["mode"] = mode
         return {"ok": True, "detail": "companion already listening"}
+    streaming = _streaming_available()
+    if not streaming and sys.platform != "win32":
+        return {"ok": False, "detail": "Install the offline companion audio dependencies to enable the wake word."}
     stop = threading.Event()
     _wake_service["stop"] = stop
     _wake_service["brain"] = brain
@@ -776,8 +839,9 @@ def start_wake_service(brain, mode: str | None = None) -> dict:
                           "last_wake_at": None, "error": "", "awake_until": 0.0,
                           "last_command": "", "last_reply": "",
                           "followups_left": 0, "awake_deadline": 0.0, "companion_turns": 0,
-                          "mode": target_mode if _streaming_available() else "sapi-loop"})
-    target = _stream_thread if _streaming_available() else _sapi_loop
+                          "waiting_for_first": False,
+                          "mode": target_mode if streaming else "sapi-loop"})
+    target = _stream_thread if streaming else _sapi_loop
     thread = threading.Thread(target=target, args=(brain, stop), daemon=True, name="zeno-wake-service")
     _wake_service["thread"] = thread
     thread.start()
@@ -832,8 +896,9 @@ def stop_wake_service() -> dict:
 
 def wake_service_status() -> dict:
     thread = _wake_service.get("thread")
-    return {"active": bool(thread is not None and thread.is_alive()),
-            "mode": _stream_state.get("mode") or "off"}
+    stop = _wake_service.get("stop")
+    active = bool(thread is not None and thread.is_alive() and stop is not None and not stop.is_set())
+    return {"active": active, "mode": (_stream_state.get("mode") or "off") if active else "off"}
 
 
 def streaming_converse(brain, max_turns: int = 10, timeout_s: float = 180) -> dict:
@@ -883,7 +948,7 @@ def converse_loop(brain, max_turns: int = 10, listen_fn=None, speak_fn=None) -> 
         heard_any = True
         if text.lower() in ("exit", "quit", "stop", "goodbye"):
             break
-        reply = brain.handle(text)
+        reply = run_turn(brain, text, "voice")["reply"]
         turns += 1
         if getattr(brain, "voice_on", False):
             try:

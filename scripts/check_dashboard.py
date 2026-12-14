@@ -13,17 +13,24 @@ OUT = ROOT / "data" / "ui-check"
 
 
 def main():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
     from zeno.brain import Brain
     from zeno.browser_profile import chrome_executable
     from zeno import ears as zeno_ears
     from zeno import config as zeno_config
+    from zeno import workstation
     from zeno.dashboard import serve_async
     from zeno.memory import Memory
 
     OUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+         patch.object(zeno_config, "CONFIG_DIR", Path(tmp) / "config"), \
+         patch.object(workstation, "REMINDERS_FILE", Path(tmp) / "reminders.json"):
         memory = Memory(Path(tmp) / "test.db")
+        zeno_config.set_companion(always_listening=False, voice_replies=False,
+                                  screen_watch=False, cloud_vision=False)
+        workstation.add_reminder("Review the prototype", 0)
+        memory.save_turn("I found another supplier in Seattle.", "I’ll remember.", "text")
         memory.remember('A supplier note with <script>window.INJECTED=true</script> and "quotes".', source="https://example.org/source?name=O'Reilly", topic="supplier")
         watcher = memory.add_watcher("youtube", "https://youtube.com/@example")
         _, approval = memory.request_action("watch_enable", "Enable the example account watcher", json.dumps({"watcher_id": watcher}))
@@ -43,22 +50,22 @@ def main():
                 page.locator("#connection-status").get_by_text("Zeno is connected", exact=True).wait_for()
                 page.locator("#memory-used").filter(has_text="%").wait_for()
                 page.evaluate("document.fonts.ready")
-                page.locator("#dismiss-star").click()
+                expect(page.locator("#command-form")).to_be_in_viewport()
                 page.screenshot(path=str(OUT / "desktop.png"), full_page=True)
                 results["layout_shift"] = page.evaluate("window.__shifts")
                 assert results["layout_shift"] <= .1
                 for width,height in [(1440,1000),(1366,768),(1024,768),(768,1024),(390,844),(320,740)]:
                     page.set_viewport_size({"width":width,"height":height})
-                    for view in ["home","approvals","memory","automation","army","devices","settings","connections","voice","privacy"]:
+                    for view in ["home","approvals","memory","automation","army","tools","devices","settings","connections","voice","privacy"]:
                         page.goto(base+"/#"+view)
                         page.locator("#view-"+view).wait_for(state="visible")
                         # Wait for view data, rather than arbitrary screenshot sleeps.
-                        selector={"home":"#brief .brief-item","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
+                        selector={"home":"#presence-core","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","tools":"#tool-list .item-row","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
                         page.locator(selector).first.wait_for()
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"),f"Overflow: {width}/{view}"
                         assert page.locator("h1:visible").count()==1
                         if width in [1440,390]:page.screenshot(path=str(OUT/f"{view}-{width}.png"),full_page=True)
-                    results["viewports"].append({"width":width,"height":height,"views":10,"overflow":False})
+                    results["viewports"].append({"width":width,"height":height,"views":11,"overflow":False})
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#menu-toggle").click()
                 page.locator('a[data-view="memory"]').click()
@@ -68,13 +75,16 @@ def main():
                 page.locator("#memory-query").fill("supplier")
                 page.locator('#memory-search button').click()
                 page.wait_for_url("**/#memory?q=supplier")
+                page.locator("#memory-turns").get_by_text("I found another supplier in Seattle.").wait_for()
                 results["interactions"].append("Mobile menu, source escaping, deep-linked memory search")
                 page.goto(base+"/#approvals")
                 page.get_by_role("button",name="Approve & execute").click()
-                page.locator("#approval-result").filter(has_text="Approved and enabled").wait_for()
+                page.locator("#approval-result").filter(has_text=f"Watcher #{watcher} enabled").wait_for()
                 assert memory.list_watchers()[0]["approved"]==1
                 results["interactions"].append("Real Brain approval execution enables a temporary local watcher")
                 page.goto(base+"/#home")
+                page.locator("#due-reminders").get_by_role("button", name="Dismiss").click()
+                page.locator("#due-reminders").wait_for(state="hidden")
                 page.keyboard.press("Control+k")
                 assert page.locator("#palette-input").evaluate("el=>el===document.activeElement")
                 page.keyboard.press("Escape")
@@ -84,13 +94,13 @@ def main():
                 page.locator("#q").press("Shift+Enter")
                 assert "\n" in page.locator("#q").input_value()
                 page.locator("#q").press("Enter")
-                page.locator(".message.assistant").filter(has_text="Stored, Boss").wait_for()
+                page.locator("#latest-reply").filter(has_text="remember that").wait_for()
                 assert memory.recall("verification fact")
                 results["interactions"].append("Command shortcut, multiline input and real sourced-memory command")
                 page.route("**/api/chat",lambda route:route.fulfill(status=503,content_type="application/json",body=json.dumps({"error":"Provider unavailable. Check your connection."})))
                 page.locator("#q").fill("test failure")
                 page.locator("#q").press("Enter")
-                page.locator(".message.failed").wait_for()
+                page.locator("#command-error").filter(has_text="Provider unavailable").wait_for()
                 assert page.locator("#q").input_value()=="test failure"
                 page.locator("#q").fill("")
                 page.unroute("**/api/chat")
@@ -141,8 +151,6 @@ def main():
                 assert memory.fact_count()==1
                 results["interactions"].append("Source deletion confirmation cancels safely and deletes selected source on acceptance")
                 page.goto(base+"/?mic-check#home")
-                cfg_path = ROOT / "config" / "config.json"
-                cfg_before = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else None
                 page.locator("#mic-button").wait_for()
                 assert page.locator("#mic-button").get_attribute("aria-pressed")=="false"
                 assert page.locator("#wake-toggle").count()==0
@@ -150,30 +158,26 @@ def main():
                 page.wait_for_function("() => document.getElementById('mic-button').getAttribute('aria-pressed')==='true'", timeout=15000)
                 brain.voice_on=False
                 zeno_ears._handle_utterance(brain, "hey zeno briefing")
-                page.locator(".message.assistant").filter(has_text="Morning briefing").wait_for(timeout=30000)
+                page.locator("#latest-reply").filter(has_text="Daily briefing").wait_for(timeout=30000)
                 page.locator("#mic-button").click()
                 page.wait_for_function("() => document.getElementById('mic-button').getAttribute('aria-pressed')==='false'", timeout=15000)
-                if cfg_before is None:
-                    cfg_path.unlink(missing_ok=True)
-                else:
-                    cfg_path.write_text(cfg_before, encoding="utf-8")
-                results["interactions"].append("Microphone toggle (only mic + send in chatbox) starts companion ears; heard Hey Zeno turn runs real Brain directive and appears in Operations log; toggling off stops listening")
+                results["interactions"].append("Wake word toggle starts companion ears, a Hey Zeno turn runs the directive, and the reply appears in Companion.")
                 page.set_viewport_size({"width":1440,"height":1000})
-                page.route("**/api/screen/look",lambda route:route.fulfill(content_type="application/json",body=json.dumps({"ok":True,"text":"You are watching a video page on screen.","via":"service-session"})))
-                page.locator("#screen-look").click()
-                page.locator(".message.assistant").filter(has_text="video page on screen").wait_for(timeout=15000)
-                page.unroute("**/api/screen/look")
-                results["interactions"].append("On your screen rail card: Look now captures the screen through vision and answers in the Operations log")
+                with patch("zeno.brain.describe_screen",
+                           return_value={"via": "ocr", "text": "You are watching a video page on screen."}):
+                    page.locator("#screen-look").click()
+                    page.locator("#latest-reply").filter(has_text="video page on screen").wait_for(timeout=15000)
+                results["interactions"].append("Look now shows an OCR fixture through the real Companion command")
                 page.goto(base+"/?army-check#army")
                 page.locator("#army-departments .dept-card").first.wait_for()
                 assert page.locator("#army-departments .dept-card").count()==7
                 page.locator("#army-departments .agent-row button").first.click()
                 assert page.locator("#q").input_value()=="objective "
-                results["interactions"].append("Agent Army renders six departments plus central staff; Assign focuses an objective directive")
+                results["interactions"].append("Workflows renders six departments plus shared staff and Assign fills the objective command")
                 page.keyboard.press("Control+k")
-                page.locator("#palette-input").fill("agent army")
+                page.locator("#palette-input").fill("workflows")
                 page.keyboard.press("Enter")
-                page.wait_for_function("() => location.hash === '#army'", timeout=10000)
+                page.wait_for_function("() => location.hash === '#workflows'", timeout=10000)
                 assert page.locator("#palette-scrim").is_hidden()
                 page.set_viewport_size({"width":1440,"height":1000})
                 page.locator("#left-toggle").click()
@@ -184,6 +188,7 @@ def main():
                 results["interactions"].append("Command palette (Ctrl+K) navigates; sidebar collapse toggles and restores")
                 page.route("**/api/status",lambda route:route.abort())
                 page.goto(base+"/#home")
+                page.reload()
                 page.wait_for_function("() => document.getElementById('sidebar-status').textContent.includes('Service unavailable')")
                 assert page.locator("#approval-count").evaluate("el => el.textContent")=="–"
                 results["interactions"].append("Offline status does not claim zero pending approvals")
@@ -191,13 +196,14 @@ def main():
                 page.emulate_media(reduced_motion="reduce")
                 page.goto(base)
                 assert page.locator("#send").evaluate("el=>getComputedStyle(el).transitionDuration")=="0s"
-                assert page.locator("canvas").count()==2  # top waveform + spectrum only; no WebGL loop
+                assert page.locator("#presence-core").is_visible()
                 external=page.evaluate("performance.getEntriesByType('resource').filter(r=>!r.name.startsWith(location.origin)).map(r=>r.name)")
                 assert not external,external
-                results["interactions"].append("Reduced-motion, no canvas loop, and no external UI resource requests")
+                results["interactions"].append("Reduced-motion preference and no external UI resource requests")
                 assert not results["errors"],results["errors"]
                 browser.close()
         finally:
+            zeno_ears.stop_wake_service()
             server.shutdown();server.server_close();memory.close()
     (OUT/"results.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
     print(json.dumps(results,indent=2))

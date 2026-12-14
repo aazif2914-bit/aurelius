@@ -29,7 +29,7 @@ class VideoBuildTests(unittest.TestCase):
         deadline = time.time() + timeout
         while time.time() < deadline:
             job = video_build.last_job()
-            if job["status"] in ("done", "failed"):
+            if job["status"] in ("done", "failed", "partial"):
                 return job
             time.sleep(0.05)
         return video_build.last_job()
@@ -83,18 +83,20 @@ class VideoBuildTests(unittest.TestCase):
         self.assertTrue(Path(result["path"]).is_file())
 
     def test_brain_watch_and_build_ack_opens_preview(self):
+        (self.root / "index.html").write_text("<html>Preview</html>", encoding="utf-8")
         with mock.patch.object(video_build, "watch_and_build",
                                return_value={"ok": True, "path": str(self.root / "index.html"),
                                              "url": (self.root / "index.html").as_uri(),
                                              "title": "My Cafe Tour", "detail": "ready"}), \
              mock.patch("webbrowser.open", return_value=True) as opener:
             out = self.brain.handle(f"watch and build {URL}")
-            self.assertIn("On it, Boss", out)
+            self.assertIn("Website draft job", out)
             job = self._wait_job_done()
         self.assertEqual(job["status"], "done")
         opener.assert_called_once()
 
     def test_brain_build_website_ack(self):
+        (self.root / "index.html").write_text("<html>Preview</html>", encoding="utf-8")
         with mock.patch.object(video_build, "build_website",
                                return_value={"ok": True, "path": str(self.root / "index.html"),
                                              "url": (self.root / "index.html").as_uri(),
@@ -155,7 +157,7 @@ class VideoBuildTests(unittest.TestCase):
                                              "detail": "learned via frames",
                                              "speak": "Learned, Boss: Python Loops."}):
             out = self.brain.handle(f"watch and learn {URL}")
-            self.assertIn("On it, Boss", out)
+            self.assertIn("Video notes job", out)
             job = self._wait_job_done()
         self.assertEqual(job["status"], "done")
         self.assertEqual(job["kind"], "watch-and-learn")

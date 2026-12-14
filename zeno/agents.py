@@ -1,9 +1,9 @@
-"""Agent Army registry: twelve specialist roles in six departments.
+"""Workflow registry: twelve specialist roles in six departments.
 
 Original role definitions for ZENO. Each agent names the existing Brain
 commands it may use; the orchestrator (orchestrator.py) assigns tasks to
 agents and records every run in the audit log, which is what the dashboard
-Agent Army view displays. Nothing here invents activity: an agent with no
+Workflows view displays. An agent with no
 audit rows simply shows as idle.
 """
 from __future__ import annotations

@@ -5,7 +5,7 @@ import time
 
 
 def build_briefing(memory, store_fn=None) -> str:
-    lines = [f"Morning briefing, Boss — {time.strftime('%A %d %B, %H:%M')}"]
+    lines = [f"Daily briefing — {time.strftime('%A %d %B, %H:%M')}"]
     # Store
     try:
         fn = store_fn
@@ -15,8 +15,8 @@ def build_briefing(memory, store_fn=None) -> str:
         lines.append(f"• Store: {st['open_orders']} open orders, {st['low_stock']} low-stock items.")
         for o in (st.get("orders") or [])[:5]:
             lines.append(f"  - order #{o.get('id')} total {o.get('total')} {o.get('currency')}")
-    except Exception as e:  # noqa: BLE001
-        lines.append(f"• Store: not reachable ({str(e)[:160]}) — check WooCommerce config.")
+    except Exception:
+        lines.append("• Store unavailable. Check the WooCommerce connection.")
     # Memory & learning
     lines.append(f"• Memory: {memory.fact_count()} sourced facts, "
                  f"{memory.knowledge_count()} learned items.")
@@ -30,5 +30,4 @@ def build_briefing(memory, store_fn=None) -> str:
             lines.append(f"  - #{a['id']} [{a['kind']}] {a['detail'][:140]}")
     else:
         lines.append("• Approvals: none waiting.")
-    lines.append("Standing by, Boss.")
     return "\n".join(lines)

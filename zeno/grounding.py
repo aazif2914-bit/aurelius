@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-ABSTAIN = "I don't have a source for that, Boss. Say the word and I'll go fetch one."
+ABSTAIN = "I don't have a source for that yet."
 
 _NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d+")
 
@@ -79,6 +79,6 @@ def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
             ok, _ = verify(text, sources_block(sources) + "\n" + "\n".join(
                 str(s.get("text") or "") for s in sources))
             if not ok and _NUMBER_RE.search(text):
-                return text + "\n\n(Boss — some numbers above aren't in my sources; verify before relying on them.)"
+                return text + "\n\nSome numbers above aren't in my sources. Verify them before relying on them."
         return text
     return text

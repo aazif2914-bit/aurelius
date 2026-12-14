@@ -37,6 +37,21 @@ def broker_status() -> dict:
             "environment": "paper" if cfg["paper"] else "live"}
 
 
+def test_broker_connection() -> dict:
+    cfg = _cfg()
+    if not cfg["key"] or not cfg["secret"]:
+        return {"ok": False, "detail": "Needs setup · add Alpaca credentials."}
+    try:
+        response = requests.get(f"{_base(cfg)}/v2/account", timeout=8, allow_redirects=False,
+                                headers={"APCA-API-KEY-ID": cfg["key"],
+                                         "APCA-API-SECRET-KEY": cfg["secret"]})
+        if response.status_code == 200 and response.json().get("id"):
+            return {"ok": True, "detail": f"{'Paper' if cfg['paper'] else 'Live'} account is readable."}
+        return {"ok": False, "detail": f"Unverified · Alpaca returned HTTP {response.status_code}."}
+    except (requests.RequestException, ValueError, AttributeError):
+        return {"ok": False, "detail": "Unverified · unable to read the Alpaca account."}
+
+
 def place_order(symbol: str, qty: float, side: str) -> dict:
     cfg = _cfg()
     if not (cfg["key"] and cfg["secret"]):

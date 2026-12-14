@@ -1,5 +1,7 @@
 """Phase A–J tests: pure logic + brain commands (heavy effects mocked)."""
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -182,11 +184,18 @@ class TestDevtools(unittest.TestCase):
         self.assertIn("MAA", r["url"])
         self.assertIn("DXB", r["url"])
 
-    def test_git_check_self_repo(self):
-        from zeno.config import ROOT
-        r = devtools.git_check(str(ROOT))
-        self.assertTrue(r["ok"])
-        self.assertEqual(r["branch"], "main")
+    @unittest.skipUnless(shutil.which("git"), "Git is not installed")
+    def test_git_check_includes_branch_and_status(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
+            subprocess.run(["git", "init", "--initial-branch=main", root],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", root, "-c", "user.name=Zeno Test", "-c",
+                            "user.email=zeno@example.test", "-c", "commit.gpgsign=false",
+                            "commit", "--allow-empty", "-m", "Initial commit"],
+                           check=True, capture_output=True)
+            result = devtools.git_check(root)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["branch"], "main")
 
 
 class TestBrainPhases(unittest.TestCase):
@@ -235,9 +244,10 @@ class TestBrainPhases(unittest.TestCase):
                 out = self.brain.handle("paper portfolio")
                 self.assertIn("ACME", out)
                 out = self.brain.handle("vault set 1234")
-                self.assertIn("sealed", out)
+                self.assertIn("PIN entry is disabled", out)
                 out = self.brain.handle("vault unlock 0000")
-                self.assertIn("Wrong PIN", out)
+                self.assertIn("PIN entry is disabled", out)
+                self.assertFalse((Path(td) / "pin.json").exists())
 
     def test_supplier_and_proactive_commands(self):
         self.brain.handle("supplier add Acme | a@x.test | Net30")
@@ -294,11 +304,11 @@ class TestTierUpgrades(unittest.TestCase):
         self.assertTrue(ears.looks_tanglish("epdi iruka machi super"))
         self.assertFalse(ears.looks_hindi("the quick brown fox jumps"))
 
-    def test_star_notice_markup(self):
+    def test_companion_markup(self):
         from zeno.dashboard import PAGE
-        self.assertIn('id="starnotice"', PAGE)
-        self.assertIn("10000", PAGE)
-        self.assertIn("zeno_star_notice", PAGE)
+        self.assertIn('id="presence-core"', PAGE)
+        self.assertIn('id="speak-now"', PAGE)
+        self.assertIn('id="clear-history"', PAGE)
         self.assertIn("github.com/aazif2914/zeno", PAGE)
         # Regression: a literal newline inside a JS single-quoted join() killed
         # the whole page script once (Python \n escaping). Runtime PAGE must

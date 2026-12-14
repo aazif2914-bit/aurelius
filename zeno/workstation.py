@@ -11,12 +11,15 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
 
 from .config import DATA_DIR
 
 REMINDERS_FILE = DATA_DIR / "reminders.json"
+_reminder_lock = threading.RLock()
 
 
 # ── apps ───────────────────────────────────────────────────────────────────
@@ -402,23 +405,33 @@ def open_with_default_player(path: str) -> dict:
 
 def _load_reminders() -> list[dict]:
     try:
-        return json.loads(REMINDERS_FILE.read_text(encoding="utf-8")) \
+        items = json.loads(REMINDERS_FILE.read_text(encoding="utf-8")) \
             if REMINDERS_FILE.exists() else []
+        for reminder in items:
+            if "id" not in reminder:
+                reminder["id"] = uuid.uuid5(uuid.NAMESPACE_OID, json.dumps(reminder, sort_keys=True)).hex
+        return items
     except Exception:
         return []
 
 
 def _save_reminders(items: list[dict]) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    REMINDERS_FILE.write_text(json.dumps(items, indent=2), encoding="utf-8")
+    REMINDERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    pending = REMINDERS_FILE.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        pending.write_text(json.dumps(items, indent=2), encoding="utf-8")
+        pending.replace(REMINDERS_FILE)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def add_reminder(text: str, due_in_seconds: float) -> dict:
-    items = _load_reminders()
-    item = {"text": text, "due_at": time.time() + max(0, due_in_seconds),
-            "created_at": time.time(), "done": False}
-    items.append(item)
-    _save_reminders(items)
+    with _reminder_lock:
+        items = _load_reminders()
+        item = {"text": text, "id": uuid.uuid4().hex, "due_at": time.time() + max(0, due_in_seconds),
+                "created_at": time.time(), "done": False}
+        items.append(item)
+        _save_reminders(items)
     return item
 
 
@@ -428,12 +441,13 @@ def due_reminders(now: float | None = None) -> list[dict]:
 
 
 def mark_reminders_done(items: list[dict]) -> None:
-    all_items = _load_reminders()
-    stamps = {(r["created_at"], r["text"]) for r in items}
-    for r in all_items:
-        if (r.get("created_at"), r.get("text")) in stamps:
-            r["done"] = True
-    _save_reminders(all_items)
+    ids = {r["id"] for r in items}
+    with _reminder_lock:
+        all_items = _load_reminders()
+        for item in all_items:
+            if item["id"] in ids:
+                item["done"] = True
+        _save_reminders(all_items)
 
 
 def list_reminders() -> list[dict]:

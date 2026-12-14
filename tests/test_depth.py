@@ -118,7 +118,7 @@ class VisionTests(unittest.TestCase):
 
 
 class SkillDiscoveryHealTests(unittest.TestCase):
-    def test_plan_picks_up_matching_forged_skill(self):
+    def test_plan_excludes_matching_unexecuted_skill_drafts(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             with patch.object(skills_mod, "SKILLS_DIR", root / "skills"), \
@@ -127,7 +127,7 @@ class SkillDiscoveryHealTests(unittest.TestCase):
                                        generate=lambda n, d: "def run(q):\n    return 'hi'\n")
                 plan = build_plan("a welcome message for guests")
             commands = [t["command"] or "" for t in plan]
-            self.assertTrue(any(c.startswith("skill run greeter") for c in commands), commands)
+        self.assertFalse(any(c.startswith("skill run greeter") for c in commands), commands)
 
     def test_heal_sentry_records_thread_exceptions(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
