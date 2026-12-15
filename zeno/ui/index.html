@@ -85,6 +85,7 @@
         </div>
         <div class="voice-options">
           <button type="button" id="speech-toggle" class="wake-button" aria-label="Toggle spoken replies" aria-pressed="true"><span data-icon="wave"></span><span id="speech-label">Voice on</span></button>
+          <button type="button" class="wake-button" id="mic-power" aria-pressed="false"><span data-icon="mic"></span><span id="mic-power-label">Mic on</span></button>
           <button type="button" id="mic-button" class="wake-button" aria-label="Toggle Hey Zeno wake word" aria-pressed="false"><span data-icon="mic"></span><span id="wake-label">Wake word off</span></button>
         </div>
         <dialog class="drawer right-drawer" id="quick-panel" aria-labelledby="quick-heading">
@@ -159,7 +160,6 @@
       </section>
       <section class="view" id="view-automation" aria-labelledby="automation-heading" hidden>
         <div class="page-heading"><h1 id="automation-heading">Automations</h1><p>Keep Zeno ready and see the accounts you’ve asked it to watch.</p></div>
-        <div class="setting-row"><div><h2>Start at login</h2><p id="autostart-status">Checking your startup preference…</p></div><label class="switch"><input type="checkbox" id="autostart-switch" aria-label="Start Zeno at login"><span></span></label></div><p class="inline-error" id="autostart-error" role="alert" hidden></p>
         <div class="section-heading"><h2>Scheduled commands</h2><button class="text-button" data-compose="schedule every morning at 8am briefing">Add a schedule<span aria-hidden="true">↗</span></button></div><div id="schedule-list" class="item-list" aria-live="polite"></div>
         <div class="section-heading"><h2>Account watchers</h2><button class="text-button" data-compose="watch youtube ">Add a watcher<span aria-hidden="true">↗</span></button></div><div id="watchers" class="item-list"></div>
         <p class="muted">Watchers and scheduled commands run while Zeno’s service is running.</p>
@@ -185,6 +185,7 @@
           <a class="hub-card" href="#connections"><span class="hub-icon" data-icon="sliders"></span><strong>System &amp; Connect</strong><span>Providers, API keys and service tests</span></a>
           <a class="hub-card" href="#voice"><span class="hub-icon" data-icon="mic"></span><strong>Voice &amp; Audio</strong><span>Microphone, companion mode and voice profiles</span></a>
         </div>
+        <div class="setting-row"><div><h2>Start Zeno at sign-in</h2><p id="autostart-status">Checking your startup preference…</p></div><label class="switch"><input type="checkbox" id="autostart-switch" aria-label="Start Zeno at login"><span></span></label></div><p class="inline-error" id="autostart-error" role="alert" hidden></p>
         <section class="model-panel" aria-labelledby="model-heading">
           <div class="section-heading"><h2 id="model-heading">Brain model</h2><span class="muted" id="model-source">OpenCode desktop</span></div>
           <p class="muted model-copy">Choose the OpenCode model Zeno tries for conversation and workflow planning.</p>
@@ -199,8 +200,18 @@
         </section>
       </section>
       <section class="view" id="view-devices" aria-labelledby="devices-heading" hidden>
-        <div class="page-heading"><h1 id="devices-heading">Devices</h1><p>Check your Android phone and control supported Home Assistant devices.</p></div>
+        <div class="page-heading"><h1 id="devices-heading">Devices</h1><p>Pair your phone over Wi‑Fi or check your smart home.</p><button class="primary" type="button" id="phone-add">Add device</button></div>
         <div class="section-heading"><h2>Connected devices</h2><span class="view-toggle"><button type="button" id="devices-grid-btn" class="secondary" aria-pressed="true">Grid</button><button type="button" id="devices-list-btn" class="secondary" aria-pressed="false">List</button><button id="refresh-devices" class="text-button"><span data-icon="refresh"></span>Refresh</button></span></div>
+        <dialog id="phone-dialog" class="drawer right-drawer" aria-labelledby="phone-heading">
+          <header class="drawer-heading"><h2 id="phone-heading">Pair a phone</h2><button type="button" class="icon-button" data-close="phone-dialog" aria-label="Close pairing"><span data-icon="close"></span></button></header>
+          <p>Connect both devices to the same trusted Wi‑Fi. Scan the QR code with your phone’s Camera app, then tap Pair.</p>
+          <label>PC network address <select id="phone-address"></select></label>
+          <button type="button" class="primary" id="phone-qr-create">Generate QR code</button>
+          <figure id="phone-code" hidden><img id="phone-qr" width="224" height="224" alt="Scan with your phone camera to pair"><figcaption><a class="text-link" id="phone-link" target="_blank" rel="noopener">Open pairing link</a> · Code expires after 3 minutes.</figcaption></figure>
+          <p id="phone-feedback" role="status"></p>
+          <div id="phone-devices" class="item-list"></div>
+          <button type="button" class="secondary" id="phone-stop" hidden>Stop phone access</button>
+        </dialog>
         <div id="devices-grid" class="device-grid" aria-live="polite"></div>
         <div class="section-heading"><h2>Circuit advisor</h2><span class="muted">Pinouts + starter sketch</span></div>
         <form id="circuit-form" class="search-form"><span data-icon="search"></span><label class="sr-only" for="circuit-q">Circuit components</label><input type="text" id="circuit-q" name="circuit" placeholder="e.g. DHT11 to Arduino Uno…" autocomplete="off"><button type="submit" class="secondary">Advise</button></form>
@@ -215,7 +226,7 @@
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
-        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Zeno listens in the background through your system microphone — no tab or browser speech engine needed. Say “Hey Zeno”, then your directive; Zeno answers aloud when spoken replies are on. Push-to-talk in the command bar stays available for one-shot directives.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><canvas id="spectrum" width="260" height="48" aria-hidden="true"></canvas><button id="spectrum-toggle" class="secondary" type="button">Show live spectrum</button><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Start background ears</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>
+        <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Test input locally without running a command. Wake word listens in the background when enabled. Mic off in Companion stops capture.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Start background ears</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>
         <div class="section-heading"><h2>Your voice collection</h2><span class="muted">Free engines · Original profiles</span></div><div id="voices" class="item-list"></div><p id="voice-error" class="inline-error" role="alert" hidden></p>
       </section>
       <section class="view" id="view-privacy" aria-labelledby="privacy-heading" hidden>
@@ -230,12 +241,14 @@
     </main>
     <dialog class="drawer right-drawer context-rail" id="context-rail" aria-label="System overview">
       <header class="drawer-heading"><h2>System overview</h2><button type="button" class="icon-button" data-close="context-rail" aria-label="Close system overview"><span data-icon="close"></span></button></header>
+      <div class="overview-scroll" tabindex="0" role="region" aria-label="System overview content">
       <div class="connection-status"><span class="status-dot" id="connection-dot"></span><strong id="connection-status">Connecting…</strong></div><p class="rail-description" id="connection-description">Checking the local workspace.</p>
       <div class="rail-section"><div class="rail-heading"><h2>Your workspace</h2><span data-icon="layers"></span></div><a href="#memory" class="metric-row"><span>Saved facts</span><strong id="facts-count">–</strong></a><div class="metric-row"><span>Learned items</span><strong id="knowledge-count">–</strong></div><a href="#automation" class="metric-row"><span>Active watchers</span><strong id="watcher-count">–</strong></a></div>
       <div class="rail-section"><div class="rail-heading"><h2>Services</h2><span data-icon="plug"></span></div><div id="rail-services"><p class="muted">Checking services…</p></div></div>
       <div class="rail-section screen-section"><div class="rail-heading"><h2>On your screen</h2><span data-icon="screen"></span></div><p id="screen-now" class="screen-now">Checking screen awareness…</p><div class="screen-actions"><button id="screen-look" class="secondary" type="button">Look now</button><button id="screen-watch-toggle" class="secondary" type="button" aria-pressed="false">Screen watch</button></div><p id="screen-error" class="inline-error" role="alert" hidden></p></div>
       <div class="rail-section review-section"><span class="review-icon" data-icon="inbox"></span><h2 id="review-title">Your approval inbox</h2><p id="review-description">Important actions wait here for your review.</p><a href="#approvals" class="text-link">Open inbox<span aria-hidden="true">↗</span></a></div>
       <div class="rail-section"><div class="rail-heading"><h2>This machine</h2><span data-icon="screen"></span></div><div class="metric-row"><span>Memory in use</span><strong id="memory-used">–</strong></div><div class="usage-track" role="meter" aria-label="System memory usage" aria-valuemin="0" aria-valuemax="100" id="memory-meter"><span id="memory-bar"></span></div><div class="metric-row"><span>Free disk space</span><strong id="disk-free">–</strong></div><p class="rail-footnote" id="system-note">Waiting for system information…</p></div>
+      </div>
     </dialog>
   </div>
 </div>

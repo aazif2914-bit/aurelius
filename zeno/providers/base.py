@@ -1,6 +1,39 @@
 """Shared provider plumbing."""
 from __future__ import annotations
 
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_reply_deadline = ContextVar("reply_deadline", default=None)
+
+
+@contextmanager
+def reply_budget(seconds):
+    if seconds is None:
+        yield
+        return
+    token = _reply_deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _reply_deadline.reset(token)
+
+
+def request_timeout(default: float, interactive: float | None = None) -> float:
+    deadline = _reply_deadline.get()
+    if deadline is None:
+        return default
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ProviderError("timeout", "Interactive reply timed out.")
+    return min(default, interactive or default, remaining)
+
+
+def cleanup_timeout(default: float) -> float:
+    return min(default, 1) if _reply_deadline.get() is not None else default
+
+
 
 class ProviderError(RuntimeError):
     def __init__(self, kind: str, message: str, retry_after_s: float | None = None):

@@ -276,7 +276,10 @@ def clipboard_set(text: str) -> bool:
 # ── system status / settings / volume ──────────────────────────────────────
 
 def system_status(include_battery: bool = True) -> dict:
-    disk = shutil.disk_usage(str(Path.home()))
+    try:
+        disk = shutil.disk_usage(str(Path.home()))
+    except OSError:
+        disk = None
     mem = {"total": None, "used_pct": None}
     if sys.platform == "win32":
         try:
@@ -313,8 +316,8 @@ def system_status(include_battery: bool = True) -> dict:
             battery = ""
     return {"platform": platform.platform(), "python": sys.version.split()[0],
             "cpu_count": os.cpu_count(),
-            "disk_total_gb": round(disk.total / 1e9, 1),
-            "disk_free_gb": round(disk.free / 1e9, 1),
+            "disk_total_gb": round(disk.total / 1e9, 1) if disk else None,
+            "disk_free_gb": round(disk.free / 1e9, 1) if disk else None,
             "memory": mem, "battery": battery or "unknown"}
 
 

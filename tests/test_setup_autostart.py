@@ -88,7 +88,7 @@ class TestAutostartPaths(unittest.TestCase):
             fake_path = Path(td) / "Startup" / "ZENO.bat"
             cfgdir = Path(td) / "config"
             with mock.patch.object(autostart, "autostart_path", return_value=fake_path), \
-                 mock.patch.object(autostart, "CONFIG_DIR", cfgdir), \
+                 mock.patch("zeno.config.CONFIG_DIR", cfgdir), \
                  mock.patch.object(autostart.sys, "platform", "win32"):
                 ok, _ = autostart.set_autostart(True, out=lambda *a: None)
                 self.assertTrue(ok)

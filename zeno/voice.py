@@ -354,7 +354,7 @@ def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
              "-OutFile", str(out_wav),
              "-VoiceName", str(profile.get("sapi_voice") or ""),
              "-Rate", str(int(profile.get("rate", -1)))],
-            capture_output=True, text=True, timeout=120)
+            capture_output=True, text=True, timeout=8)
         return r.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
     except Exception:
         return False
@@ -382,7 +382,7 @@ def _mp3_to_wav_samples(mp3_path: Path) -> list[float] | None:
         tmp = mp3_path.with_suffix(".ff.wav")
         r = subprocess.run(["ffmpeg", "-y", "-i", str(mp3_path),
                             "-ar", str(TARGET_SR), "-ac", "1", str(tmp)],
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, timeout=5)
         if r.returncode == 0 and tmp.exists():
             samples, _ = read_wav_mono(tmp)
             tmp.unlink(missing_ok=True)
@@ -404,7 +404,7 @@ def _synth_edge(text: str, profile: dict, out_wav: Path) -> bool:
                 text, str(profile.get("edge_voice") or "en-GB-RyanNeural"),
                 **kwargs).save(str(out_wav) + ".mp3")
 
-        asyncio.run(_run())
+        asyncio.run(asyncio.wait_for(_run(), timeout=5))
         mp3 = Path(str(out_wav) + ".mp3")
         samples = _mp3_to_wav_samples(mp3)
         mp3.unlink(missing_ok=True)
@@ -438,7 +438,7 @@ def _synth_piper(text: str, profile: dict, out_wav: Path) -> bool:
             r = subprocess.run(base + ["--model", str(model_path),
                                        "--output_file", str(out_wav)],
                                input=text.encode("utf-8"), capture_output=True,
-                               timeout=300)
+                               timeout=10)
             if r.returncode == 0 and out_wav.exists():
                 return True
         except Exception:
@@ -450,7 +450,7 @@ def _synth_espeak(text: str, profile: dict, out_wav: Path) -> bool:
     if not shutil.which("espeak-ng"):
         return False
     r = subprocess.run(["espeak-ng", "-w", str(out_wav), text],
-                       capture_output=True, timeout=120)
+                       capture_output=True, timeout=6)
     return r.returncode == 0 and out_wav.exists()
 
 
@@ -538,6 +538,8 @@ def synthesize(text: str, profile_name: str | None = None,
                out_wav: Path | None = None) -> dict:
     """Synthesize + warp. Returns {ok, engine, profile, wav, seconds}."""
     name, profile = get_profile(profile_name or current_profile())
+    if sys.platform == "win32" and name == DEFAULT_PROFILE:
+        profile = {**profile, "engine": "sapi"}
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     out_wav = out_wav or (DATA_DIR / "voice_out.wav")
     with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:

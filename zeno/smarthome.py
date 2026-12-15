@@ -69,7 +69,9 @@ def tuya_set(device_id: str, on: bool) -> dict:
         return {"ok": False, "detail": "tinytuya not installed — pip install tinytuya"}
     try:
         device = tinytuya.Device(str(dev["id"]), dev.get("ip", ""), str(dev.get("key") or ""))
-        device.set_status(on)
+        result = device.set_status(on)
+        if not isinstance(result, dict) or result.get("Error") or result.get("Err") or not result:
+            return {"ok": False, "detail": "Tuya did not confirm the requested state change."}
         return {"ok": True, "device": device_id, "on": bool(on)}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": f"Tuya control failed: {str(e)[:250]}"}

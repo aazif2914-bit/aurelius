@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 import requests
 
 from ..persona import frame_for_service, is_persona_leak
-from .base import ProviderError, finish, is_free_limit_text
+from .base import request_timeout, cleanup_timeout, ProviderError, finish, is_free_limit_text
 
 TIMEOUT = 90
 
@@ -38,11 +38,12 @@ def _find_opencode_exe() -> str:
 def ensure_server(base_url: str) -> str:
     base = (base_url or "http://127.0.0.1:4099").rstrip("/")
     try:
-        r = requests.get(f"{base}/global/health", timeout=3)
+        r = requests.get(f"{base}/global/health", timeout=request_timeout(3))
         if r.status_code < 400:
             return base
     except Exception:
         pass
+    request_timeout(1)
     exe = _find_opencode_exe()
     if not exe:
         raise ProviderError("unavailable", "opencode CLI not on PATH and no server running")
@@ -50,9 +51,9 @@ def ensure_server(base_url: str) -> str:
         [exe, "serve", "--hostname", "127.0.0.1", "--port", str(_port_of(base))],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(20):
-        time.sleep(0.75)
+        time.sleep(request_timeout(0.75))
         try:
-            r = requests.get(f"{base}/global/health", timeout=3)
+            r = requests.get(f"{base}/global/health", timeout=request_timeout(3))
             if r.status_code < 400:
                 return base
         except Exception:
@@ -64,12 +65,12 @@ def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
     headers = {"x-opencode-directory": "."}
     r = requests.post(f"{base}/session",
                       json={"model": {"providerID": "opencode", "id": model_id}},
-                      headers=headers, timeout=25)
+                      headers=headers, timeout=request_timeout(25, 12))
     if r.status_code >= 400:
         # Older/newer API variant: /api/session
         r = requests.post(f"{base}/api/session",
                           json={"model": {"providerID": "opencode", "id": model_id}},
-                          headers=headers, timeout=25)
+                          headers=headers, timeout=request_timeout(25, 12))
     r.raise_for_status()
     sid = ((r.json() or {}).get("data") or r.json() or {}).get("id")
     if not sid:
@@ -78,16 +79,16 @@ def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
     try:
         pr = requests.post(f"{base}{prefix}/session/{sid}/message",
                            json={"parts": [{"type": "text", "text": framed}]},
-                           headers=headers, timeout=25)
+                           headers=headers, timeout=request_timeout(25, 12))
         if pr.status_code >= 400:
             pr = requests.post(f"{base}{prefix}/session/{sid}/prompt",
-                               json={"text": framed}, headers=headers, timeout=25)
+                               json={"text": framed}, headers=headers, timeout=request_timeout(25, 12))
         pr.raise_for_status()
         text = ""
         while time.time() < deadline:
-            time.sleep(1.5)
+            time.sleep(request_timeout(1.5))
             got = requests.get(f"{base}{prefix}/session/{sid}/message",
-                               headers=headers, timeout=20)
+                               headers=headers, timeout=request_timeout(20, 5))
             if got.status_code >= 400:
                 break
             payload_json = got.json()
@@ -108,7 +109,7 @@ def _prompt_once(base: str, model_id: str, framed: str, deadline: float) -> str:
         return text
     finally:
         try:
-            requests.delete(f"{base}{prefix}/session/{sid}", headers=headers, timeout=10)
+            requests.delete(f"{base}{prefix}/session/{sid}", headers=headers, timeout=cleanup_timeout(10))
         except Exception:
             pass
 

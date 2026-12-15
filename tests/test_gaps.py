@@ -215,7 +215,10 @@ class WorkstationGapTests(unittest.TestCase):
         with patch("zeno.workstation.subprocess.run", return_value=done):
             self.assertTrue(set_brightness(50)["ok"])
             self.assertTrue(wifi_set(False)["ok"])
-        self.assertTrue(set_theme(True)["ok"])
+        with patch("winreg.CreateKey"), patch("winreg.SetValueEx") as set_value, \
+             patch("winreg.CloseKey"), patch("ctypes.windll.user32.SendMessageTimeoutW"):
+            self.assertTrue(set_theme(True)["ok"])
+        self.assertEqual(set_value.call_count, 2)
 
 
 class McpDiscordUpdaterTests(unittest.TestCase):

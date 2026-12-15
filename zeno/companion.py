@@ -43,7 +43,7 @@ def stop() -> dict:
 def ensure_started(brain) -> dict:
     """Start if always_listening is enabled; never raises."""
     try:
-        if not companion_settings().get("always_listening", True):
+        if not companion_settings().get("always_listening", False):
             return {"ok": False, "detail": "companion listening is off in settings"}
         return start(brain)
     except Exception as e:  # noqa: BLE001 - companion must never stop the app

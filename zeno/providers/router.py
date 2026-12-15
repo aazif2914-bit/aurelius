@@ -31,7 +31,7 @@ def routing_purpose(text: str) -> str:
 def call_brain(prompt: str, system: str | None = None, tools=None,
                image_b64: str | None = None, model: str | None = None,
                provider: str | None = None, mode: str | None = None,
-               purpose: str | None = None) -> dict:
+               purpose: str | None = None, *, text_only: bool = False) -> dict:
     cfg = load_settings()
     mode = (mode or cfg.get("mode") or "auto").lower()
     system = system if system is not None else SYSTEM_PROMPT
@@ -76,14 +76,18 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         if mode == "direct":
             raise ProviderError("unavailable", "Direct mode: no configured key worked. " + "; ".join(errors))
 
+    if text_only and (tools or image_b64):
+        raise ProviderError("unavailable", "This surface supports text generation only.")
     if mode in ("auto", "service"):
         try:
+            if text_only:
+                return call_service(prompt, system, model_id, text_only=True)
             return call_service(prompt, system, model_id, image_b64=image_b64, tools=tools)
         except Exception as error:
             errors.append(f"OpenCode desktop: {error}")
             if mode == "service":
                 raise ProviderError("unavailable", errors[-1]) from error
-    if mode in ("auto", "local") and not image_b64:
+    if mode in ("auto", "local") and not image_b64 and not text_only:
         try:
             return call_local(prompt, system, cfg.get("free_models") or [model_id],
                               cfg.get("local_url") or "", tools=tools)

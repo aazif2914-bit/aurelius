@@ -44,6 +44,8 @@ def make_handler(brain):
     # present it. Other local processes cannot drive approvals/mic/etc.
     _token = secrets.token_hex(16)
     _page = PAGE.replace("__ZENO_TOKEN__", _token)
+    from .phone_companion import PhoneCompanion
+    companion_phone = PhoneCompanion()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -179,43 +181,30 @@ def make_handler(brain):
                 from .tools_catalog import catalog
 
                 return self._json({"tools": catalog()})
+            if u.path == "/api/phone-companion":
+                return self._json(companion_phone.status())
             if u.path == "/api/devices":
-                from .smarthome import home_status, list_entities, tuya_devices
-                try:
-                    home = list_entities()
-                except Exception:
-                    home = {"ok": False, "detail": "The device states could not be read."}
-                phone_devices = []
-                try:
-                    from .phone import devices as _phone_devices
-
-                    phone_devices = _phone_devices()
-                except Exception:
-                    phone_devices = []
-                from .broker import broker_status
-                from .discord_bot import discord_status
-                from .spotify import spotify_status
-                return self._json({
-                    "smart_home": {"status": home_status(), "entities": home.get("entities") or [],
-                                   "detail": home.get("detail") if not home.get("ok") else ""},
-                    "tuya": {"devices": [{"id": device["id"]} for device in tuya_devices()]},
-                    "phone": {"devices": phone_devices},
-                    "spotify": spotify_status(),
-                    "discord": discord_status(),
-                    "broker": broker_status(),
-                })
+                from .service_setup import probe, statuses
+                from .smarthome import list_entities, tuya_devices
+                services = statuses()
+                services["android"] = probe("android")
+                entities = []
+                if services["smart_home"]["configured"]:
+                    try:
+                        home = list_entities()
+                        if home.get("ok"):
+                            entities = home.get("entities", [])
+                    except Exception:
+                        pass
+                ids = [str(device["id"]) for device in tuya_devices()]
+                return self._json({"services": services, "entities": entities, "tuya_ids": ids,
+                                   "smart_home": {"status": services["smart_home"], "entities": entities},
+                                   "tuya": {"devices": [{"id": device} for device in ids]},
+                                   "phone": {"devices": services["android"].get("devices", [])},
+                                   **{key: services[key] for key in ("spotify", "discord", "broker")}})
             if u.path == "/api/services/status":
-                from .broker import broker_status
-                from .discord_bot import discord_status
-                from .ecommerce import store_connection
-                from .gmail import gmail_status
-                from .smarthome import home_status
-                from .spotify import spotify_status
-                return self._json({
-                    "spotify": spotify_status(), "smart_home": home_status(),
-                    "gmail": gmail_status(), "broker": broker_status(),
-                    "discord": discord_status(), "woocommerce": store_connection(),
-                })
+                from .service_setup import statuses
+                return self._json(statuses())
             if u.path == "/api/audio/devices":
                 from .config import load_settings
 
@@ -263,12 +252,11 @@ def make_handler(brain):
                 from .ears import streaming_status
                 return self._json(streaming_status())
             if u.path == "/api/mic/status":
-                from .ears import audio_capabilities, hotkey_status
-                caps = audio_capabilities()
-                engine = ("windows-sapi-reco" if caps.get("windows-sapi-reco")
-                          else "vosk" if caps.get("vosk") else "none")
+                from .ears import _asr_engine, _input_device, audio_capabilities, hotkey_status, mic_enabled
+                engine = _asr_engine()
                 return self._json({"backend_listen": engine != "none", "engine": engine,
-                                   "capabilities": caps, "hotkey": hotkey_status()})
+                                   "mic_enabled": mic_enabled(), "input_device": _input_device(),
+                                   "capabilities": audio_capabilities(), "hotkey": hotkey_status()})
             if u.path == "/api/screen/status":
                 from .screen import watch_status
 
@@ -297,6 +285,20 @@ def make_handler(brain):
                     pass
 
         def _post(self, path, body):
+            if path == "/api/phone-companion/start":
+                try:
+                    return self._json(companion_phone.start(body.get("address")))
+                except ImportError:
+                    return self._json({"error": "The QR dependency is missing. Install the project requirements and restart Zeno."}, 503)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/phone-companion/stop":
+                companion_phone.stop()
+                return self._json(companion_phone.status())
+            if path == "/api/phone-companion/forget":
+                companion_phone.forget(str(body.get("id") or ""))
+                return self._json(companion_phone.status())
+
             if path == "/api/reminders/ack":
                 from .workstation import due_reminders, mark_reminders_done
 
@@ -367,11 +369,16 @@ def make_handler(brain):
                 turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments)
                 self._speak_turn(text, turn["reply"])
                 return self._json(turn)
+            if path == "/api/mic/set":
+                from .ears import set_mic_enabled
+                if type(body.get("enabled")) is not bool:
+                    return self._json({"error": "Enabled must be true or false."}, 400)
+                return self._json(set_mic_enabled(body["enabled"], brain))
             if path == "/api/listen":
                 # System-microphone push-to-talk (Windows SAPI, or Vosk when a
                 # model is installed). Heard speech runs through the Brain only
                 # when the operator explicitly asks to execute it.
-                from .ears import listen_for_turn
+                from .ears import capture_is_current, listen_for_turn
                 execute = body.get("execute", True)
                 if not isinstance(execute, bool):
                     return self._json({"error": "Execute must be true or false."}, 400)
@@ -385,6 +392,8 @@ def make_handler(brain):
                 if not result.get("ok") or not (result.get("text") or "").strip():
                     return self._json({"error": result.get("detail") or "No speech recognized. Check the microphone and try again.",
                                        "engine": result.get("engine", "none")}, 503)
+                if not capture_is_current(result["epoch"]):
+                    return self._json({"error": "Microphone capture cancelled."}, 409)
                 heard = result["text"]
                 turn = {"text": "" if private_input(heard) else heard, "reply": None}
                 if execute:
@@ -398,35 +407,9 @@ def make_handler(brain):
                                           str(body.get("output_device") or ""))
                 return self._json({"ok": True, "audio": audio})
             if path == "/api/services/test":
-                service = str(body.get("service") or "")
-                if service == "spotify":
-                    from .spotify import search_tracks
-
-                    r = search_tracks("test", limit=1)
-                    detail = (f"found {len(r.get('tracks') or [])} track(s)" if r.get("ok") else r.get("detail", "failed"))
-                    return self._json({"ok": bool(r.get("ok")), "detail": detail})
-                if service == "smart_home":
-                    from .smarthome import list_entities
-
-                    r = list_entities()
-                    detail = (f"{len(r.get('entities') or [])} entit(y/ies) visible" if r.get("ok") else r.get("detail", "failed"))
-                    return self._json({"ok": bool(r.get("ok")), "detail": detail})
-                if service == "gmail":
-                    from .gmail import inbox as mail_inbox
-
-                    r = mail_inbox(limit=1)
-                    detail = (f"{len(r.get('messages') or [])} message(s) visible" if r.get("ok") else r.get("detail", "failed"))
-                    return self._json({"ok": bool(r.get("ok")), "detail": detail})
-                if service == "broker":
-                    from .broker import test_broker_connection
-                    return self._json(test_broker_connection())
-                if service == "discord":
-                    from .discord_bot import test_discord_connection
-                    return self._json(test_discord_connection())
-                if service == "woocommerce":
-                    from .ecommerce import test_store_connection
-                    return self._json(test_store_connection())
-                return self._json({"error": f"unknown service {service!r}"}, 400)
+                from .service_setup import probe
+                result = probe(str(body.get("service") or ""))
+                return self._json(result) if result is not None else self._json({"error": "Unknown service."}, 400)
             if path == "/api/autonomy/set":
                 from .config import AUTONOMY_ACTIONS, get_autonomy, set_autonomy
                 policy = body.get("policy") if isinstance(body.get("policy"), dict) else None
@@ -549,8 +532,13 @@ def make_handler(brain):
                 from .autostart import set_autostart, status
                 if not isinstance(body.get("enabled"), bool):
                     return self._json({"error": "Enabled must be true or false."}, 400)
-                ok, message = set_autostart(body["enabled"])
-                return self._json({"ok": ok, "message": message, "status": status()}, 200 if ok else 500)
+                try:
+                    _, message = set_autostart(body["enabled"])
+                    current = status()
+                except OSError:
+                    return self._json({"error": "Windows startup settings could not be updated."}, 503)
+                ok = current["registered"] == body["enabled"]
+                return self._json({"ok": ok, "message": message, "status": current}, 200 if ok else 503)
             if path == "/api/voice/set":
                 from .voice import set_default_profile
                 ok = set_default_profile(str(body.get("profile") or ""))

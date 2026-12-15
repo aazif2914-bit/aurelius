@@ -436,3 +436,17 @@ missing credentials and **Unverified** until you run a connection test.
 | Connections | **Test connections** for each configured service | Spotify uses a track search, Gmail checks one inbox item, Home Assistant reads states, Alpaca checks account access, and Discord checks the bot identity. |
 | Skill drafts | `skill draft <name> \| <purpose>` | Inspect the saved Python and approve the exact version before executing it under Zeno’s local permissions. |
 | Repair proposals | `repair proposals` | Recorded failures can produce a proposal for approval. |
+
+## Phone companion over Wi-Fi
+
+Open **Devices → Add device → Generate QR code**. Use the phone's Camera app
+to scan it and confirm the pairing in the browser. Both devices must be on
+the same trusted Wi-Fi, and Windows must allow Zeno on the private network.
+The one-use code expires after three minutes. The phone can chat through a
+keyed provider or OpenCode Desktop text generation. Its view has no access to
+desktop actions, approvals, files, or saved conversations.
+
+Phone access uses local HTTP. Use it only on a trusted network and keep
+sensitive messages out of the phone view. Pairings last until Zeno closes
+or you stop phone access. To remove a single paired phone, use **Forget
+device** in the pairing panel. The USB integration remains available separately.

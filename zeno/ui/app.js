@@ -81,7 +81,7 @@ async function busy(button, label, fn) {
 }
 const titles={home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>loadModels(),connections:()=>{loadKeys();loadServices();},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -116,7 +116,6 @@ function route() {
   document.querySelectorAll('[data-view]').forEach(el=>{if(el.dataset.view===activeView)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
   $('view-title').textContent=titles[activeView];document.title=`Zeno · ${titles[activeView]}`;closeMenu();
   if(activeView!=='home')for(const id of ['transcript-panel','quick-panel','context-rail'])if($(id).open)$(id).close();
-  if (typeof stopSpectrum === 'function') stopSpectrum();
   if(activeView==='memory') $('memory-query').value=new URLSearchParams(params).get('q')||'';
   if(activeView==='home'){
     const id=Number(new URLSearchParams(params).get('thread'));
@@ -161,14 +160,14 @@ function refreshAppState(){
     speaking:['Speaking',''],
     thinking:['One moment','I’m working on your request.'],
     listening:['I’m listening','Go ahead.'],
-    online:['I’m here.',serverWakeActive?'Say “Hey Zeno”.':'Press Talk to start.']
+    online:['I’m here.',companionSettings.mic_enabled===false?'Microphone off. You can type to me.':serverWakeActive?'Say “Hey Zeno”.':'Press Talk to start.']
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
   $('presence-detail').textContent=presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail;
   $('state-badge-text').textContent={offline:'OFFLINE',speaking:'SPEAKING',thinking:'WORKING',listening:'LISTENING',online:'LOCAL'}[state];
   $('presence-link').textContent=appConnected?'Connected locally':'Disconnected';
   $('wake-label').textContent=serverWakeActive?'Wake word on':'Wake word off';
-  $('speak-now').disabled=backendListening||chatBusy;
+  $('speak-now').disabled=backendListening||chatBusy||companionSettings.mic_enabled===false;
   $('speak-now').setAttribute('aria-busy',String(backendListening));
   $('send').disabled=chatBusy||backendListening||readingFiles;
   $('attach-file').disabled=chatBusy||backendListening||readingFiles;
@@ -281,6 +280,8 @@ function renderWatchers(watchers) {
 async function loadAutomation() {
   loadStatus();
   loadSchedules();
+}
+async function loadStartup(){
   try{const state=await api('/api/autostart');$('autostart-switch').checked=!!state.registered;$('autostart-status').textContent=state.registered?`Enabled · Starts at your next login (${state.platform}).`:`Disabled · Start Zeno manually (${state.platform||'this machine'}).`;}
   catch(error){setError('autostart-error',error.message);}
 }
@@ -302,7 +303,7 @@ async function loadSchedules() {
     if(!schedules.length)list.append(node('p','muted','No commands scheduled.'));
   } catch(error){errorIn(list,error,loadSchedules);}
 }
-$('autostart-switch').addEventListener('change',async e=>{const input=e.currentTarget,enabled=input.checked;input.disabled=true;setError('autostart-error');try{await api('/api/autostart/set',{enabled});notify(enabled?'Zeno will start at your next login.':'Startup disabled.');await loadAutomation();}catch(error){input.checked=!enabled;setError('autostart-error',error.message);}finally{input.disabled=false;}});
+$('autostart-switch').addEventListener('change',async e=>{const input=e.currentTarget,enabled=input.checked;input.disabled=true;setError('autostart-error');try{await api('/api/autostart/set',{enabled});notify(enabled?'Zeno will start at your next login.':'Startup disabled.');await loadStartup();}catch(error){await loadStartup();setError('autostart-error',error.message);}finally{input.disabled=false;}});
 const providerNames={gemini:'Google Gemini',openai:'OpenAI',claude:'Anthropic Claude',groq:'Groq',deepseek:'DeepSeek',openrouter:'OpenRouter',nvidia:'NVIDIA',opencode:'OpenCode',meta:'Meta / Instagram',custom:'Custom endpoint'};
 async function loadKeys() {
   // Keep in-progress key edits intact when navigating within the workspace.
@@ -343,17 +344,17 @@ $('test-keys').addEventListener('click',async e=>{const output=$('key-result');o
 function voiceName(profile){return String(profile).replace(/^zeno_/, '').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());}
 async function loadVoice() {
   try {
-    const data=await api('/api/voice');$('selected-voice').textContent=voiceName(data.current||'No voice selected');$('voice-engines').textContent=data.engines||'No engines detected';$('voices').replaceChildren();
+    loadMicStatus(); loadAudioDevices(); loadCompanion();
+    const data=await api('/api/voice',undefined,7000);$('selected-voice').textContent=voiceName(data.current||'No voice selected');$('voice-engines').textContent=data.engines||'No engines detected';$('voices').replaceChildren();
     for(const [index,profile] of (data.profiles||[]).entries()) {
       const selected=profile===data.current,row=node('article','item-row voice-row'+(selected?' selected':'')),body=node('div','item-body'),title=node('h3','',voiceName(profile)),actions=node('div','item-actions');
       if(selected)title.append(node('span','selected-label','Selected'));
       body.append(title,node('p','',profile.includes('natural')?'Clean delivery, without the voice effect.':profile.includes('sapi')?'Built-in Windows voice with a deeper tone.':profile.includes('offline')?'Local synthesis with a deeper tone.':'Original voice profile · Engine fallback enabled'));
-      actions.append(action('Preview',async button=>{setError('voice-error');if(audio){audio.pause();audio=null;}try{await busy(button,'Preparing…',async()=>{const result=await api('/api/voice/preview',{profile},120000);if(!result.wav_b64)throw new Error('No audio was returned. Check the voice engine setup.');audio=new Audio('data:audio/wav;base64,'+result.wav_b64);try{await audio.play();}catch(error){throw new Error('Playback was blocked. Press Preview again to retry.');}notify('Playing '+voiceName(profile));});}catch(error){setError('voice-error',error.message);}},'secondary','play'));
+      actions.append(action('Preview',async button=>{setError('voice-error');if(audio){audio.pause();audio=null;}try{await busy(button,'Preparing…',async()=>{const result=await api('/api/voice/preview',{profile},35000);if(!result.wav_b64)throw new Error('No audio was returned. Check the voice engine setup.');audio=new Audio('data:audio/wav;base64,'+result.wav_b64);try{await audio.play();}catch(error){throw new Error('Playback was blocked. Press Preview again to retry.');}notify('Playing '+voiceName(profile));});}catch(error){setError('voice-error',error.message);}},'secondary','play'));
       if(!selected)actions.append(action('Use voice',async button=>{setError('voice-error');try{await busy(button,'Selecting…',()=>api('/api/voice/set',{profile}));await loadVoice();notify('Voice selected: '+voiceName(profile));}catch(error){setError('voice-error',error.message);}}));
       row.append(node('span','voice-number',String(index+1).padStart(2,'0')),body,actions);$('voices').append(row);
     }
     if(!data.profiles?.length)empty($('voices'),'No voice profiles found','Run voice setup from the terminal to install a voice.','wave');
-    loadMicStatus(); loadAudioDevices(); loadCompanion();
   }catch(error){errorIn($('voices'),error,loadVoice);}
 }
 async function loadAutonomy() {
@@ -755,7 +756,7 @@ async function backendListen(){
   backendListening=true;setError('command-error');refreshAppState();
   showExchange(null);
   try{
-    const result=await api('/api/listen',{timeout_s:10,execute:true,thread_id:id},120000);
+    const result=await api('/api/listen',{timeout_s:10,execute:true,thread_id:id},55000);
     if(id===currentThread){
       const saved=result.id&&activeView==='home' ? (await loadConversation())?.some(turn=>turn.id===result.id) : false;
       if(id===currentThread){
@@ -779,14 +780,21 @@ async function toggleMic(){
     if(next&&!serverWakeActive)throw new Error(result.detail||'Could not start the wake word listener. Open Voice Studio to check the microphone.');
     notify(serverWakeActive?'Wake word on. Say “Hey Zeno”.':'Wake word off.');
   }catch(error){setError('command-error',error.message);notify(error.message);}
-  finally{$('mic-button').disabled=false;}
+  finally{$('mic-button').disabled=companionSettings.mic_enabled===false;}
 }
 $('mic-button').addEventListener('click',toggleMic);
+$('mic-power').addEventListener('click',async e=>{
+  const button=e.currentTarget, enabled=companionSettings.mic_enabled===false;
+  button.disabled=true;
+  try{await api('/api/mic/set',{enabled}); await loadCompanion(); loadMicStatus();}
+  catch(error){await loadCompanion();notify(error.message);}
+  finally{button.disabled=false;}
+});
 async function loadMicStatus(){
   try{
     const status=await api('/api/mic/status');
     const parts=[];
-    parts.push(status.backend_listen?`system mic (${status.engine}) ready`:'no system mic engine');
+    parts.push(status.mic_enabled===false?'Microphone off':status.backend_listen?`${status.input_device} · ${status.engine}`:'No local speech recognizer available');
     parts.push(status.hotkey?.active?'Ctrl+Space hotkey active':status.hotkey?.available?'Ctrl+Space hotkey available':'Ctrl+Space hotkey needs pynput');
     if($('mic-panel-status'))$('mic-panel-status').textContent=parts.join(' · ');
     const hotkeyButton=$('hotkey-start');
@@ -801,8 +809,12 @@ $('system-listen').addEventListener('click',async e=>{
   }catch(error){setError('mic-panel-error',error.message);}
 });
 $('hotkey-start').addEventListener('click',async e=>{setError('mic-panel-error');try{await busy(e.currentTarget,'Enabling…',()=>api('/api/hotkey/start',{combo:'ctrl+space'}));notify('Ctrl+Space voice hotkey active.');loadMicStatus();}catch(error){setError('mic-panel-error',error.message);}});
-let companionSettings={always_listening:true,voice_replies:true,followup_seconds:12};
+let companionSettings={mic_enabled:true,always_listening:false,voice_replies:true,followup_seconds:12};
 function syncCompanionButtons(){
+  const off=companionSettings.mic_enabled===false;
+  $('mic-power-label').textContent=off?'Mic off':'Mic on';
+  $('mic-power').setAttribute('aria-pressed',String(off));
+  for(const id of ['system-listen','mic-button','wake-service-toggle','companion-listen'])$(id).disabled=off;
   const listen=$('companion-listen'), voice=$('companion-voice'), follow=$('companion-followup');
   if(listen){listen.textContent='Always listening: '+(companionSettings.always_listening?'ON':'OFF');listen.setAttribute('aria-pressed',String(!!companionSettings.always_listening));}
   if(voice){voice.textContent='Spoken replies: '+(companionSettings.voice_replies?'ON':'OFF');voice.setAttribute('aria-pressed',String(!!companionSettings.voice_replies));}
@@ -819,7 +831,7 @@ async function loadCompanion(){
     syncCompanionButtons();
     const stream=status.streaming||{};
     if(activeView!=='home')presenceStream=stream;
-    if($('companion-status'))$('companion-status').textContent=status.active
+    if($('companion-status'))$('companion-status').textContent=companionSettings.mic_enabled===false?'Microphone off.':status.active
       ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
       : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
     if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
@@ -938,48 +950,14 @@ async function loadMicLevel(){
     const status = await api('/api/mic/level');
     const pct = Math.min(100, Math.round((status.level || 0) * 300));
     bar.style.width = pct + '%';
-    text.textContent = status.active
+    text.textContent = companionSettings.mic_enabled===false?'Microphone off.':status.active
       ? `Microphone level: ${pct}% · ${status.awake ? 'awake — listening for your directive' : pct > 5 ? 'hearing you' : 'streaming, waiting for speech'} · ${status.engine || 'asr'}`
       : (status.available ? 'Microphone level: companion is paused — turn Always listening on' : 'Microphone level: streaming unavailable (install sounddevice)');
-    if (status.error) text.textContent = 'Microphone stream error: ' + status.error;
+    if (status.mic_enabled===false) text.textContent='Microphone off.';
+    else if (status.error) text.textContent = 'Microphone stream error: ' + status.error;
   } catch (error) { text.textContent = 'Microphone level unavailable — check the local service.'; }
 }
-let spectrumStream = null, spectrumCtx = null, spectrumRAF = 0;
-function stopSpectrum() {
-  cancelAnimationFrame(spectrumRAF);
-  if (spectrumStream) spectrumStream.getTracks().forEach(track => track.stop());
-  spectrumStream = null; spectrumCtx = null;
-  const button = $('spectrum-toggle');
-  if (button) button.textContent = 'Show live spectrum';
-}
-$('spectrum-toggle').addEventListener('click', async e => {
-  if (spectrumStream) { stopSpectrum(); return; }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-    spectrumStream = stream;
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    spectrumCtx = ctx;
-    const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 64;
-    source.connect(analyser);
-    const canvas = $('spectrum'), g = canvas.getContext('2d');
-    const data = new Uint8Array(analyser.frequencyBinCount);
-    const draw = () => {
-      analyser.getByteFrequencyData(data);
-      g.clearRect(0, 0, canvas.width, canvas.height);
-      g.fillStyle = '#d9ad76';
-      for (let i = 0; i < 9; i++) {
-        const v = data[Math.floor(i * data.length / 9)] / 255;
-        const h = Math.max(2, v * canvas.height);
-        g.fillRect(i * 29 + 2, canvas.height - h, 22, h);
-      }
-      spectrumRAF = requestAnimationFrame(draw);
-    };
-    draw();
-    e.currentTarget.textContent = 'Hide live spectrum';
-  } catch (error) { setError('mic-panel-error', 'Microphone spectrum unavailable: ' + error.message); }
-});
+
 $('wake-service-toggle').addEventListener('click', async e => {
   setError('mic-panel-error');
   try {
@@ -1065,7 +1043,7 @@ async function loadRailServices() {
     for (const [key, label] of Object.entries(SERVICE_LABELS)) {
       const st = data[key] || {};
       const row = node('div', 'metric-row');
-      row.append(node('span', '', label), node('strong', '', st.configured ? 'Unverified' : 'Needs setup'));
+      row.append(node('span', '', label), serviceLink(key,st,st.state||'Unverified'));
       wrap.append(row);
     }
   } catch (error) { wrap.replaceChildren(node('p', 'muted', 'Services unavailable')); }
@@ -1090,16 +1068,61 @@ function deviceCard(title, lines) {
   for (const line of lines) card.append(node('p', '', line));
   return card;
 }
+const phoneDialog=$('phone-dialog');
+let phonePoll=0;
+async function refreshPhoneCompanion(){
+  const state=await api('/api/phone-companion');
+  const address=$('phone-address'), chosen=address.value;
+  if(address.dataset.choices!==(state.addresses||[]).join(',')){
+    address.dataset.choices=(state.addresses||[]).join(',');
+    address.replaceChildren(...(state.addresses||[]).map(ip=>{
+      const option=node('option','',ip);option.value=ip;return option;
+    }));
+    if((state.addresses||[]).includes(chosen))address.value=chosen;
+  }
+  $('phone-qr-create').disabled=!address.options.length;
+  $('phone-stop').hidden=!state.active;
+  const devices=$('phone-devices');devices.replaceChildren();
+  if(state.devices?.length&&$('phone-feedback').textContent==='Waiting for phone confirmation…'){
+    $('phone-feedback').textContent='Phone paired.';
+  }
+  for(const dev of state.devices||[]){
+    const row=node('div','item-row');
+    row.append(node('strong','',dev.name),action('Forget device',async()=>{
+      await api('/api/phone-companion/forget',{id:dev.id}); await refreshPhoneCompanion();
+    }));
+    devices.append(row);
+  }
+}
+$('phone-add').addEventListener('click',async()=>{
+  phoneDialog.showModal();
+  try{await refreshPhoneCompanion();}catch(error){$('phone-feedback').textContent=error.message;}
+  phonePoll=setInterval(()=>refreshPhoneCompanion().catch(()=>{}),2500);
+});
+phoneDialog.addEventListener('close',()=>{clearInterval(phonePoll);loadDevices();});
+$('phone-qr-create').addEventListener('click',async e=>{
+  try{
+    const result=await busy(e.currentTarget,'Generating…',()=>api('/api/phone-companion/start',{address:$('phone-address').value}));
+    $('phone-qr').src='data:image/png;base64,'+result.qr;
+    $('phone-link').href=result.url;$('phone-code').hidden=false;
+    $('phone-feedback').textContent='Waiting for phone confirmation…';
+    await refreshPhoneCompanion();
+  }catch(error){$('phone-feedback').textContent=error.message;}
+});
+$('phone-stop').addEventListener('click',async e=>{
+  try{
+    await busy(e.currentTarget,'Stopping…',()=>api('/api/phone-companion/stop',{}));
+    $('phone-code').hidden=true;$('phone-feedback').textContent='Phone access stopped.';
+    await refreshPhoneCompanion();
+  }catch(error){$('phone-feedback').textContent=error.message;}
+});
 async function loadDevices() {
   const wrap = $('devices-grid');
   try {
     const d = await api('/api/devices');
     wrap.replaceChildren();
-    const entities = d.smart_home?.entities || [];
-    const homeStatus = d.smart_home?.status?.configured ?
-      (d.smart_home.detail ? 'Unverified · '+d.smart_home.detail : 'No device states returned') : 'Needs setup';
-    const tuya = (d.tuya?.devices || []).map(device=>device.id);
-    const home=deviceCard('Home Assistant',entities.length?[]:[homeStatus]);
+    const entities = d.entities || [];
+    const home = deviceServiceCard('smart_home',d.services?.smart_home);
     for(const entity of entities){
       const row=node('div','device-entity');
       const detail=node('div');
@@ -1112,17 +1135,22 @@ async function loadDevices() {
       home.append(row);
     }
     wrap.append(home);
-    wrap.append(deviceCard('Tuya LAN', tuya.length ? ['Unverified',...tuya] : ['Needs setup']));
-    const phones = d.phone?.devices || [];
-    const authorized=phones.some(phone=>phone.state==='device');
-    const android=deviceCard('Android phone', phones.length ? phones.map(x => `${x.serial || x.id || ''} ${x.state || ''}`.trim()) : ['Needs setup · No authorized Android device found']);
-    if(authorized){
+    const tuya=deviceServiceCard('tuya',d.services?.tuya);
+    for(const id of d.tuya_ids||[])tuya.append(node('p','',id));
+    wrap.append(tuya);
+    const phones=d.services?.android?.devices||[];
+    const android=deviceServiceCard('android',d.services?.android);
+    for(const phone of phones)android.append(node('p','',`${phone.serial} · ${phone.state}`));
+    if(phones.some(phone=>phone.state==='device')){
       const controls=node('div','device-actions');
       controls.append(action('Phone status',()=>compose('phone status')),action('Read notifications',()=>compose('phone notifications')));
       android.append(controls);
     }
+    const wifi=deviceCard('Phone companion over Wi‑Fi',['Pair from your phone’s Camera app. No ADB needed.']);
+    wifi.append(action('Pair a phone',()=>$('phone-add').click()));
+    wrap.prepend(wifi);
     wrap.append(android);
-    for(const key of ['spotify','discord','broker'])wrap.append(deviceCard(SERVICE_LABELS[key],[serviceDetail(key,d[key])]));
+    for(const key of ['spotify','discord','broker'])wrap.append(deviceServiceCard(key,d.services?.[key]));
   } catch (error) { errorIn(wrap, error, loadDevices); }
 }
 $('refresh-devices').addEventListener('click', e => busy(e.currentTarget, 'Refreshing…', loadDevices));
@@ -1152,34 +1180,62 @@ $('circuit-form').addEventListener('submit', async e => {
     out.append(pre);
   } catch (error) { out.replaceChildren(node('p', 'inline-error', error.message)); }
 });
-const SERVICE_LABELS = {spotify: 'Spotify', smart_home: 'Smart Home', gmail: 'Gmail', broker: 'Broker (Alpaca)', discord: 'Discord', woocommerce: 'WooCommerce'};
-function serviceDetail(key, st) {
-  if (!st) return 'Unverified';
-  if (!st.configured) return 'Needs setup' + (st.detail ? ' · ' + st.detail : '');
-  if (key === 'broker') return `Unverified · ${st.environment} broker credentials saved`;
-  if (key === 'discord') return 'Unverified · bot token saved' + (st.installed ? '' : ' · discord.py missing');
-  return 'Unverified · configuration saved';
+const SERVICE_LABELS = {
+  spotify:'Spotify',smart_home:'Home Assistant',tuya:'Tuya LAN',android:'Android USB (ADB)',
+  gmail:'Gmail',broker:'Broker (Alpaca)',discord:'Discord',woocommerce:'WooCommerce'
+};
+const SERVICE_SETUP = {
+  spotify:'In the Spotify developer dashboard, create an app. Set spotify.client_id and spotify.client_secret for search, or spotify.access_token for playback with the appropriate scopes.',
+  smart_home:'Create a long-lived token from your Home Assistant profile. Set smarthome.base_url to your instance URL and smarthome.token to the token.',
+  tuya:'Set smarthome.tuya_devices to an array of objects with id, ip, and key. Install the optional tinytuya package in the Python environment running Zeno.',
+  android:'Install Android platform-tools (ADB), enable USB debugging in Android developer options, connect with a data cable, and accept the prompt on the unlocked phone.',
+  gmail:'Create a Google app password if your account supports it. Set gmail.username to your email and gmail.password to the app password.',
+  broker:'Create an Alpaca paper API key. Set broker.api_key_id, broker.api_secret_key and broker.paper to true.',
+  discord:'Create a Discord bot and invite it to your server. Set discord.token and install discord.py in the environment running Zeno.',
+  woocommerce:'In WooCommerce settings create a read-only REST API key. Set store.site_url, store.consumer_key and store.consumer_secret.'
+};
+function serviceDetail(st){
+  const state=st?.state||'Unverified';
+  return st?.detail?`${state} · ${st.detail}`:state;
 }
-async function loadServices() {
-  const wrap = $('service-cards'); if (!wrap) return;
-  try {
-    const data = await api('/api/services/status');
+function serviceLink(key,st,label){
+  const link=node('a','text-link',label||(st?.state==='Needs setup'?'Set up':st?.state==='Connected'?'View connection':'Fix connection'));
+  link.href=`#connections?service=${key}`;
+  link.setAttribute('aria-label',`${link.textContent}: ${SERVICE_LABELS[key]}`);
+  return link;
+}
+function deviceServiceCard(key,st){
+  const card=deviceCard(SERVICE_LABELS[key],[serviceDetail(st)]);
+  card.append(serviceLink(key,st));
+  return card;
+}
+async function loadServices(selected){
+  const wrap=$('service-cards');
+  try{
+    const data=await api('/api/services/status');
     wrap.replaceChildren();
-    for (const [key, label] of Object.entries(SERVICE_LABELS)) {
-      const card = node('article', 'device-card');
-      const result = node('p', 'service-result', serviceDetail(key, data[key]));
-      const test = action('Test Connection', async btn => {
-        try {
-          const report = await busy(btn, 'Testing…', () => api('/api/services/test', {service: key}));
-          result.textContent = 'OK · ' + report.detail;
-        } catch (error) {
-          result.textContent = error.message;
-        }
+    let target;
+    for(const [key,label] of Object.entries(SERVICE_LABELS)){
+      const card=node('article','device-card');
+      if(key===selected){target=card;card.tabIndex=-1;}
+      const result=node('p','service-result',serviceDetail(data[key]));
+      result.setAttribute('role','status');
+      const setup=node('details');
+      setup.open=key===selected;
+      setup.append(node('summary','','Setup instructions'),node('p','',SERVICE_SETUP[key]));
+      if(key!=='android')setup.append(node('p','','Edit config/config.json beside the Zeno launcher. Use config/config.example.json as a template. Keep credentials out of chat.'));
+      const test=action('Test connection',async btn=>{
+        try{
+          const report=await busy(btn,'Testing…',()=>api('/api/services/test',{service:key},40000));
+          result.textContent=serviceDetail(report);
+          loadRailServices();
+        }catch(error){result.textContent=error.message;}
       });
-      card.append(node('h3', '', label), result, test);
+      card.append(node('h3','',label),result,setup,test);
       wrap.append(card);
     }
-  } catch (error) { errorIn(wrap, error, loadServices); }
+    if(target&&activeView==='connections'){target.focus({preventScroll:true});target.scrollIntoView({block:'center'});}
+  }catch(error){errorIn(wrap,error,()=>loadServices(selected));}
 }
 async function loadAudioDevices() {
   const inSel = $('audio-in'), outSel = $('audio-out');

@@ -128,12 +128,16 @@ class Brain:
         from .conversation import active_thread
 
         thread_id = active_thread.get()
-        sources = self.memory.recall(user_text, limit=10)
+        from .memory import _CONVERSATION_STOP_WORDS
+
+        terms = [word for word in dict.fromkeys(re.findall(r"[^\W_]{3,}", user_text.lower()))
+                 if word not in _CONVERSATION_STOP_WORDS][:8]
+        sources = self.memory.recall(" ".join(terms), limit=5) if terms else []
         older_turns = self.memory.recall_turns(user_text, thread_id=thread_id)
         recent_turns = self.memory.recent_turns(limit=4, thread_id=thread_id)
         sources.extend({"text": item["text"], "source": f"Attachment: {item['name']}"}
                        for item in attachments or [])
-        context_turns = {turn["id"]: turn for turn in older_turns + recent_turns}
+        context_turns = {turn["id"]: turn for turn in older_turns}
         sources.extend({"text": turn["text"][:1200], "source": f"conversation #{turn['id']}"}
                        for turn in context_turns.values())
         context = "\n".join(
@@ -173,23 +177,20 @@ class Brain:
         if context:
             user_prompt = (
                 "RECENT CONVERSATION (context only, earlier assistant replies are not sources):\n"
-                f"{context}\n\nCURRENT REQUEST:\n{user_prompt}"
+                f"{context}\n\nBACKGROUND FOR THIS TURN:\n{user_prompt}"
             )
+        user_prompt += ("\n\nCURRENT REQUEST (answer this directly; earlier material is context only):\n"
+                        + user_text)
         try:
-            res = call_brain(user_prompt, system=system, purpose=routing_purpose(user_text))
+            from .providers.base import reply_budget
+
+            with reply_budget(32 if routing_purpose(user_text) == "chat" else None):
+                res = call_brain(user_prompt, system=system, purpose=routing_purpose(user_text))
             raw = res.get("content") or ""
         except ProviderError as e:
             self.memory.audit("zeno", "chat_failed", str(e)[:200])
             if attachments:
                 return ActionResult("The AI connection didn’t answer, so I couldn’t review the files.", "failed")
-            if older_turns:
-                turn = older_turns[0]
-                return ActionResult(f"The AI connection didn’t answer. I found this in our "
-                                    f"conversation: “{turn['text'][:600]}” (turn #{turn['id']}).", "partial")
-            if sources:
-                top = sources[0]
-                return ActionResult(f"The AI connection didn’t answer. From memory: "
-                                    f"{top['text']} (source: {top['source']})", "partial")
             return ActionResult("I can still help with local tools and memory. The AI connection "
                                 "didn’t answer. You can check it in Connections.", "failed")
         return compose_grounded_reply(raw, sources)
@@ -646,9 +647,9 @@ class Brain:
         if low == "system status":
             from .workstation import system_status
             st = system_status()
+            disk = "unavailable" if st["disk_free_gb"] is None else f"{st['disk_free_gb']}/{st['disk_total_gb']} GB free"
             return (f"System, Boss: {st['platform']} · Python {st['python']} · "
-                    f"CPU cores {st['cpu_count']} · disk {st['disk_free_gb']}/"
-                    f"{st['disk_total_gb']} GB free · memory {st['memory']} · "
+                    f"CPU cores {st['cpu_count']} · disk {disk} · memory {st['memory']} · "
                     f"battery {st['battery']}")
         if low == "processes":
             from .workstation import list_processes

@@ -102,7 +102,9 @@ def _start_companion(brain: Brain) -> None:
     """Always-listening companion ears when the config enables it."""
     try:
         from zeno.companion import ensure_started
+        from zeno.ears import warm_recognizer
 
+        warm_recognizer()
         result = ensure_started(brain)
         print(f"[companion] {result.get('detail', 'status unknown')}")
     except Exception as exc:  # noqa: BLE001 - never block the app window

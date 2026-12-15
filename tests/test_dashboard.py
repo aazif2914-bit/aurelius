@@ -52,7 +52,8 @@ class DashboardHTTPTests(unittest.TestCase):
         with patch("zeno.smarthome.list_entities", return_value={"ok": True, "entities": [{"entity_id": "light.kitchen", "state": "on"}]}), \
              patch("zeno.smarthome.home_status", return_value={"configured": True, "detail": "ok"}), \
              patch("zeno.smarthome.tuya_devices", return_value=[{"id": "dev1"}]), \
-             patch("zeno.phone.devices", return_value=[{"serial": "abc"}]), \
+             patch("zeno.phone.adb_path", return_value="adb"), \
+             patch("zeno.phone._adb", return_value=(0, "List of devices attached\nabc\tdevice\n")), \
              patch("zeno.spotify.spotify_status", return_value={"configured": True, "detail": "ok"}), \
              patch("zeno.discord_bot.discord_status", return_value={"configured": False, "installed": False}), \
              patch("zeno.broker.broker_status", return_value={"configured": False, "environment": "paper"}), \
@@ -74,11 +75,12 @@ class DashboardHTTPTests(unittest.TestCase):
     def test_service_test_and_autonomy_endpoints(self):
         import zeno.config as cfg
 
-        with patch("zeno.spotify.search_tracks",
+        with patch("zeno.spotify.spotify_status", return_value={"configured": True}), \
+             patch("zeno.spotify.search_tracks",
                    return_value={"ok": True, "tracks": [{"name": "Song"}]}):
             status, _, body = self.request("/api/services/test", {"service": "spotify"})
             self.assertEqual(status, 200)
-            self.assertIn("found 1", json.loads(body)["detail"])
+            self.assertEqual(json.loads(body)["state"], "Connected")
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             with patch.object(cfg, "CONFIG_DIR", Path(td)):
                 status, _, body = self.request("/api/autonomy/set", {"action": "publish", "mode": "approval"})
@@ -97,7 +99,7 @@ class DashboardHTTPTests(unittest.TestCase):
                 data = json.loads(body)
                 self.assertIn("settings", data)
                 self.assertIn("streaming", data)
-                self.assertTrue(data["settings"]["always_listening"])
+                self.assertFalse(data["settings"]["always_listening"])
                 status, _, body = self.request("/api/companion/set", {
                     "always_listening": False, "voice_replies": False,
                     "followup_seconds": 20,
@@ -230,7 +232,8 @@ class DashboardHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(body), {"ok": False, "report": "Gemini: unavailable"})
 
     def test_mic_status_reports_engine_and_hotkey(self):
-        with patch("zeno.ears.audio_capabilities", return_value={"windows-sapi-reco": True, "vosk": False, "ffmpeg": False}), \
+        with patch("zeno.ears._asr_engine", return_value="windows-sapi-reco"), \
+             patch("zeno.ears.audio_capabilities", return_value={"windows-sapi-reco": True, "vosk": False, "ffmpeg": False}), \
              patch("zeno.ears.hotkey_status", return_value={"active": False, "available": True, "combo": "ctrl+space"}):
             status, _, body = self.request("/api/mic/status")
         self.assertEqual(status, 200)
@@ -239,9 +242,35 @@ class DashboardHTTPTests(unittest.TestCase):
         self.assertEqual(payload["engine"], "windows-sapi-reco")
         self.assertTrue(payload["hotkey"]["available"])
 
+    def test_mic_off_persists_and_blocks_voice_studio_and_wake(self):
+        from zeno import config, ears
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, \
+             patch.object(config, "CONFIG_DIR", Path(td)), \
+             patch.object(ears, "_capture_turn") as capture:
+            status, _, body = self.request("/api/mic/set", {"enabled": False})
+            self.assertEqual(status, 200)
+            self.assertFalse(config.companion_settings()["mic_enabled"])
+            status, _, body = self.request("/api/listen", {"execute": False})
+            self.assertEqual(status, 503)
+            self.assertIn("off", json.loads(body)["error"])
+            self.assertFalse(ears.start_wake_service(self.brain)["ok"])
+            capture.assert_not_called()
+
+    def test_autostart_disable_reports_success_when_already_off(self):
+        from zeno import config
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, \
+             patch.object(config, "CONFIG_DIR", Path(td)), \
+             patch("zeno.autostart.autostart_path", return_value=Path(td) / "ZENO.bat"):
+            status, _, body = self.request("/api/autostart/set", {"enabled": False})
+            self.assertEqual(status, 200)
+            self.assertFalse(json.loads(body)["status"]["registered"])
+
     def test_system_listen_executes_heard_speech_through_brain(self):
-        heard = {"ok": True, "text": "system status", "engine": "windows-sapi-reco"}
-        with patch("zeno.ears.listen_once", return_value=heard) as listen:
+        from zeno.ears import _mic_epoch
+        heard = {"ok": True, "text": "system status", "engine": "windows-sapi-reco", "epoch": _mic_epoch}
+        with patch("zeno.ears.mic_enabled", return_value=True), \
+             patch("zeno.ears.listen_once", return_value=heard) as listen:
             status, _, body = self.request("/api/listen", {"timeout_s": 10, "execute": True})
         self.assertEqual(status, 200)
         listen.assert_called_once_with(timeout_s=10)

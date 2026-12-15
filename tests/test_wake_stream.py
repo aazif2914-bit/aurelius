@@ -30,6 +30,11 @@ class _FakeStream:
 
 class StreamingWakeTests(unittest.TestCase):
     def setUp(self):
+        from zeno import config
+
+        temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temporary.cleanup)
+        self.enterContext(patch.object(config, "CONFIG_DIR", Path(temporary.name)))
         _FakeStream.instances = []
         self.fake_sd = types.ModuleType("sounddevice")
         self.fake_sd.InputStream = _FakeStream
@@ -161,7 +166,7 @@ class StreamingWakeTests(unittest.TestCase):
              patch.object(ears, "_listen_mic_whisper",
                           return_value={"ok": True, "text": "system status",
                                         "engine": "faster-whisper-tiny.en"}) as whisper, \
-             patch.object(ears, "_listen_sapi", return_value="sapi words") as sapi:
+             patch.object(ears, "_listen_sapi", return_value={"ok": True, "text": "sapi words", "engine": "windows-sapi-reco"}) as sapi:
             res = ears.listen_once(timeout_s=5)
         whisper.assert_called_once()
         sapi.assert_not_called()
@@ -169,10 +174,36 @@ class StreamingWakeTests(unittest.TestCase):
         self.assertEqual(res["text"], "system status")
         with patch.object(ears, "_asr_engine", return_value="none"), \
              patch.object(sys, "platform", "win32"), \
-             patch.object(ears, "_listen_sapi", return_value="sapi words") as sapi:
+             patch.object(ears, "_listen_sapi", return_value={"ok": True, "text": "sapi words", "engine": "windows-sapi-reco"}) as sapi:
             res = ears.listen_once(timeout_s=5)
         sapi.assert_called_once()
         self.assertEqual(res["engine"], "windows-sapi-reco")
+
+    def test_mic_off_discards_a_turn_already_in_capture(self):
+        import threading
+        from zeno import config
+
+        started = threading.Event()
+        results = []
+
+        def capture(timeout, culture, cancelled):
+            started.set()
+            deadline = time.monotonic() + 3
+            while not cancelled() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return {"ok": True, "text": "never dispatch this"}
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, \
+             patch.object(config, "CONFIG_DIR", Path(td)), \
+             patch.object(ears, "_capture_turn", side_effect=capture):
+            thread = threading.Thread(target=lambda: results.append(ears.listen_once()))
+            thread.start()
+            self.assertTrue(started.wait(2))
+            ears.set_mic_enabled(False, Mock())
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+            self.assertFalse(results[0]["ok"])
+            self.assertNotIn("text", results[0])
 
     @unittest.skipUnless(__import__("importlib.util", fromlist=["find_spec"]).find_spec("numpy"),
                          "numpy not installed (optional streaming dependency)")

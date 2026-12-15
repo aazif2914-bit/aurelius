@@ -53,6 +53,7 @@ class StreamingConverseTests(unittest.TestCase):
         brain.handle.return_value = "hi boss"
         result = {}
         with patch.dict(sys.modules, {"sounddevice": self.fake_sd}), \
+             patch("zeno.ears.mic_enabled", return_value=True), \
              patch.object(ears, "_streaming_available", return_value=True), \
              patch.object(ears, "transcribe_file", return_value={"ok": True, "text": "hello there"}), \
              patch("zeno.voice.speak", return_value={"ok": True}) as speak:
@@ -275,13 +276,17 @@ class IntegrationDepthTests(unittest.TestCase):
 
             def set_status(self, on):
                 calls["on"] = on
+                return {"dps": {"1": on}}
 
         fake.Device = FakeDevice
         with patch.dict(sys.modules, {"tinytuya": fake}), \
              patch.object(smarthome, "tuya_devices",
                           return_value=[{"id": "dev1", "key": "k", "ip": "1.2.3.4"}]):
             r = smarthome.tuya_set("dev1", True)
+            with patch.object(FakeDevice, "set_status", return_value={"Error": "offline", "Err": "901"}):
+                failed = smarthome.tuya_set("dev1", True)
         self.assertTrue(r["ok"], r)
+        self.assertFalse(failed["ok"])
         self.assertEqual(calls, {"id": "dev1", "on": True})
 
     def test_phone_call_state_and_answer(self):

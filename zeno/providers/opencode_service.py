@@ -20,7 +20,7 @@ from pathlib import Path
 import requests
 
 from ..persona import frame_for_service, is_persona_leak
-from .base import ProviderError, finish, is_free_limit_text
+from .base import request_timeout, cleanup_timeout, ProviderError, finish, is_free_limit_text
 
 TIMEOUT = 90
 _MODEL_CACHE: dict = {"at": 0.0, "models": []}
@@ -78,7 +78,7 @@ def discover_service_url() -> str:
         return ""
     try:
         out = subprocess.run([cli, "api", "get", "/api/info"],
-                             capture_output=True, text=True, timeout=20)
+                             capture_output=True, text=True, timeout=request_timeout(20, 5))
         data = json.loads(out.stdout or "{}")
         inner = data.get("data") if isinstance(data, dict) else None
         for src in (inner or {}, data if isinstance(data, dict) else {}):
@@ -126,7 +126,7 @@ def _session_call(base: str, auth, prompt: str, model_id: str,
         provider_id, bare_id = split_model_id(model_id)
         create_body = {"model": {"providerID": provider_id, "id": bare_id}}
     r = requests.post(f"{base}/api/session", auth=auth, headers=_headers(),
-                      json=create_body, timeout=25)
+                      json=create_body, timeout=request_timeout(25, 12))
     r.raise_for_status()
     sid = ((r.json() or {}).get("data") or {}).get("id") or (r.json() or {}).get("id")
     if not sid:
@@ -144,13 +144,13 @@ def _session_call(base: str, auth, prompt: str, model_id: str,
         else:
             payload = {"text": prompt}
         r = requests.post(f"{base}/api/session/{sid}/prompt", auth=auth,
-                          headers=_headers(), json=payload, timeout=25)
+                          headers=_headers(), json=payload, timeout=request_timeout(25, 12))
         r.raise_for_status()
         text = ""
         while time.time() < deadline:
-            time.sleep(1.5)
+            time.sleep(request_timeout(1.5))
             msgs = requests.get(f"{base}/api/session/{sid}/message", auth=auth,
-                                headers=_headers(), timeout=20).json()
+                                headers=_headers(), timeout=request_timeout(20, 5)).json()
             if isinstance(msgs, dict):
                 items = msgs.get("data") or msgs.get("messages") or []
             elif isinstance(msgs, list):
@@ -170,7 +170,7 @@ def _session_call(base: str, auth, prompt: str, model_id: str,
     finally:
         try:
             requests.delete(f"{base}/api/session/{sid}", auth=auth,
-                            headers=_headers(), timeout=15)
+                            headers=_headers(), timeout=cleanup_timeout(15))
         except Exception:
             pass
 
@@ -180,7 +180,7 @@ def _generate_call(base: str, auth, prompt: str, model_id: str,
     provider, name = split_model_id(model_id)
     model = {"providerID": provider, "id": name} if name else None
     r = requests.post(f"{base}/api/experimental/generate/text", auth=auth,
-                      headers=_headers(), timeout=timeout,
+                      headers=_headers(), timeout=request_timeout(timeout, 12),
                       json={"prompt": prompt, "model": model})
     if r.status_code >= 400:
         raise ProviderError(
@@ -193,7 +193,7 @@ def _generate_call(base: str, auth, prompt: str, model_id: str,
 def call_service(prompt: str, system: str | None, model_id: str,
                  image_b64: str | None = None, tools=None,
                  video_b64: str | None = None, video_mime: str = "video/mp4",
-                 deadline_s: float | None = None, *, allow_default: bool = True) -> dict:
+                 deadline_s: float | None = None, *, allow_default: bool = True, text_only: bool = False) -> dict:
     base = discover_service_url()
     if not base:
         raise ProviderError("unavailable", "desktop service not discovered")
@@ -213,6 +213,9 @@ def call_service(prompt: str, system: str | None, model_id: str,
                 errors.append("generate returned empty")
             except (ProviderError, requests.RequestException, ValueError) as error:
                 errors.append(f"{candidate or 'default'}: {error}")
+
+    if text_only:
+        raise ProviderError("unavailable", "No text generation route answered.")
 
     # Sessions support attachments and service versions without generation.
     if model_id:

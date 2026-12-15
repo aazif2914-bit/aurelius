@@ -11,13 +11,13 @@ is per-user: no admin rights, removable anytime with `autostart off`.
 """
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-from .config import CONFIG_DIR, DATA_DIR, ROOT
+from . import config
+from .config import DATA_DIR, ROOT, _mutates_settings, _read_json, _write_settings
 
 SERVICE_NAME = "zeno"
 
@@ -119,23 +119,13 @@ WantedBy=default.target
 
 
 def _setting_enabled() -> bool:
-    try:
-        cfg = json.loads((CONFIG_DIR / "config.json").read_text(encoding="utf-8"))
-        return bool(cfg.get("autostart"))
-    except Exception:
-        return False
+    return _read_json(config.CONFIG_DIR / "config.json").get("autostart") is True
 
 
 def _write_setting(enabled: bool) -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    path = CONFIG_DIR / "config.json"
-    cfg = {}
-    try:
-        cfg = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    except Exception:
-        cfg = {}
-    cfg["autostart"] = bool(enabled)
-    path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    cfg = _read_json(config.CONFIG_DIR / "config.json")
+    cfg["autostart"] = enabled
+    _write_settings(cfg)
 
 
 def status() -> dict:
@@ -146,6 +136,7 @@ def status() -> dict:
             "setting_enabled": _setting_enabled()}
 
 
+@_mutates_settings
 def set_autostart(enabled: bool, out=print) -> tuple[bool, str]:
     """Enable/disable login autostart. Returns (registered_now, message)."""
     path = autostart_path()
@@ -153,7 +144,7 @@ def set_autostart(enabled: bool, out=print) -> tuple[bool, str]:
     if enabled:
         path.parent.mkdir(parents=True, exist_ok=True)
         if system.startswith("win"):
-            path.write_text(_win_bat_content(), encoding="utf-8")
+            path.write_bytes(_win_bat_content().encode("utf-8"))
         elif system == "darwin":
             path.write_text(_plist_content(), encoding="utf-8")
         else:
@@ -171,13 +162,8 @@ def set_autostart(enabled: bool, out=print) -> tuple[bool, str]:
         out(f"[autostart] {msg}")
         return path.exists(), msg
     # disable
-    removed = False
-    try:
-        if path.exists():
-            path.unlink()
-            removed = True
-    except OSError:
-        pass
+    removed = path.exists()
+    path.unlink(missing_ok=True)
     if not system.startswith("win") and system != "darwin":
         try:
             subprocess.run(["systemctl", "--user", "disable", "zeno.service"],

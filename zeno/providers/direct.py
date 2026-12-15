@@ -12,7 +12,7 @@ from email.utils import parsedate_to_datetime
 import requests
 
 from ..config import custom_endpoint, resolve_key
-from .base import ProviderError, finish
+from .base import request_timeout, ProviderError, finish
 
 OPENAI_COMPAT = {
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
@@ -78,7 +78,7 @@ def _openai_compat(provider: str, prompt: str, system: str | None,
         ]
     r = requests.post(f"{base}/chat/completions",
                       headers={"Authorization": f"Bearer {key}"},
-                      json=payload, timeout=90)
+                      json=payload, timeout=request_timeout(90, 15))
     _check_status(r, provider)
     msg = ((r.json() or {}).get("choices") or [{}])[0].get("message") or {}
     tool_calls = []
@@ -117,7 +117,7 @@ def _claude(prompt: str, system: str | None, tools=None,
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": key, "anthropic-version": "2023-06-01",
                  "content-type": "application/json"},
-        json=payload, timeout=90)
+        json=payload, timeout=request_timeout(90, 15))
     _check_status(r, 'claude')
     blocks = (r.json() or {}).get("content") or []
     text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
@@ -143,7 +143,7 @@ def _gemini(prompt: str, system: str | None,
         payload["systemInstruction"] = {"parts": [{"text": system}]}
     r = requests.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        params={"key": key}, json=payload, timeout=90)
+        params={"key": key}, json=payload, timeout=request_timeout(90, 15))
     _check_status(r, 'gemini')
     try:
         text = r.json()["candidates"][0]["content"]["parts"][0]["text"]

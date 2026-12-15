@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zeno Companion</title><style>
+:root{color-scheme:dark;font:16px system-ui;background:#08101a;color:#e5f2ff}
+[hidden]{display:none!important}
+body{max-width:34rem;margin:auto;padding:clamp(1rem,5vw,2rem)}
+h1{letter-spacing:-.05em;font-size:2.65rem;margin:1rem 0 .45rem}
+p{line-height:1.5} .muted{color:#a0b8cb} .mark{display:block;color:#69e5ef;font-size:1.8rem}
+form{display:grid;gap:.7rem;margin-top:1rem} label{font-weight:600}
+button,input,textarea{font:inherit;padding:.75rem;border:1px solid #365472;border-radius:.55rem;background:#111f30;color:inherit}
+button{background:#143644;color:#b6fcff;min-height:44px} button:disabled{opacity:.6}
+textarea{resize:vertical} article{padding:.75rem 1rem;background:#101c2a;border:1px solid #263e55;border-radius:.6rem;margin:.65rem 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#chat button[type=button]{margin-top:.9rem;background:transparent} #status{min-height:1.5em;color:#afdeec}
+</style></head><body><span class="mark" aria-hidden="true">◈</span>
+<h1>Zeno Companion</h1>
+<p class="muted">Use your own trusted Wi‑Fi. This local page uses HTTP, so keep passwords and sensitive messages out of it.</p>
+<p id="status" role="status" aria-live="polite">Checking connection…</p>
+<form id="pair" hidden><label for="name">Name this phone</label><input id="name" maxlength="48" value="My phone" autocomplete="off"><button>Pair with Zeno</button></form>
+<section id="chat" hidden aria-label="Phone conversation">
+<div id="messages" role="log" aria-live="polite"></div>
+<form id="ask"><label for="question">Ask Zeno</label><textarea id="question" rows="3" maxlength="1500" required></textarea><button>Send</button></form>
+<button id="disconnect" type="button">Disconnect this phone</button>
+</section>
+<script>
+const el=id=>document.getElementById(id), key='zeno-phone-session';
+const code=new URLSearchParams(location.hash.slice(1)).get('pair');
+if(code)history.replaceState(null,'',location.pathname);
+let token=localStorage.getItem(key)||'';
+const status=text=>el('status').textContent=text;
+async function post(path,data){
+  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+token},body:JSON.stringify(data),signal:AbortSignal.timeout(39000)});
+  const result=await res.json();
+  if(!res.ok){if(res.status===401){localStorage.removeItem(key);token='';el('chat').hidden=true;}throw new Error(result.error);}
+  return result;
+}
+function ready(name){el('pair').hidden=true;el('chat').hidden=false;status('Connected as '+name);}
+el('pair').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=event.currentTarget.querySelector('button');
+  button.disabled=true;
+  try{
+    const result=await post('/pair',{code,name:el('name').value});
+    token=result.token;localStorage.setItem(key,token);ready(el('name').value||'Phone');
+  }catch(error){status(error.message);}finally{button.disabled=false;}
+});
+el('ask').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=event.currentTarget.querySelector('button'), message=el('question').value.trim();
+  if(!message)return;
+  button.disabled=true;status('Waiting for Zeno…');
+  try{
+    const result=await post('/chat',{message});
+    for(const [name,text] of [['You',message],['Zeno',result.reply]]){
+      const card=document.createElement('article');card.textContent=name+' · '+text;el('messages').append(card);
+    }
+    el('question').value='';status('Connected');
+  }catch(error){status(error.message);}finally{button.disabled=false;}
+});
+el('disconnect').addEventListener('click',async()=>{
+  try{await post('/disconnect',{});}catch(error){status(error.message);}
+  finally{localStorage.removeItem(key);token='';el('chat').hidden=true;el('messages').replaceChildren();status('Open Add device on your PC and scan a new code to reconnect.');}
+});
+if(code){el('pair').hidden=false;status('Confirm this phone to finish pairing.');}
+else if(token)post('/status',{}).then(result=>ready(result.name)).catch(error=>status(error.message));
+else status('Open Add device on your PC and scan the QR code.');
+</script></body></html>

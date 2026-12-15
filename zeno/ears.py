@@ -8,6 +8,7 @@ short listens checking for the keyword. Nothing is uploaded by default.
 from __future__ import annotations
 
 import os
+import queue
 import re
 import shutil
 import subprocess
@@ -75,54 +76,76 @@ def _clean_reco_output(out: str) -> str:
     return " ".join(lines).strip()
 
 
-def _listen_sapi(timeout_s: int, culture: str = "en-US") -> str:
+def mic_enabled() -> bool:
+    from .config import companion_settings
+
+    return not _mic_paused.is_set() and companion_settings()["mic_enabled"]
+
+
+def _input_device() -> str:
+    from .config import load_settings
+
+    return str((load_settings().get("audio") or {}).get("input_device") or "Default")
+
+
+def _listen_sapi(timeout_s: int, culture: str, cancelled) -> dict:
     script = Path(__file__).parent / "sapi_reco.ps1"
+    engine = "windows-sapi-reco"
     if not script.exists():
-        return ""
+        return {"ok": False, "engine": engine, "detail": "Windows Speech Recognition helper is missing."}
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy",
-                            "Bypass", "-File", str(script),
-                            "-TimeoutSeconds", str(timeout_s),
-                            "-Culture", culture],
-                           capture_output=True, text=True, timeout=timeout_s + 30)
-        out = _clean_reco_output(r.stdout or "")
-        return "" if out == "__NO_SPEECH__" else out
-    except Exception:
-        return ""
+        with subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+             "-TimeoutSeconds", str(timeout_s), "-Culture", culture],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ) as process:
+            deadline = time.monotonic() + timeout_s + 8
+            while not cancelled() and time.monotonic() < deadline:
+                try:
+                    out, _ = process.communicate(timeout=0.1)
+                    text = _clean_reco_output(out)
+                    if (process.returncode and text != "__NO_SPEECH__") or text.startswith("__ERROR__"):
+                        return {"ok": False, "engine": engine, "detail": "Windows Speech Recognition failed. Check Windows microphone access and installed speech languages."}
+                    if text and text != "__NO_SPEECH__":
+                        return {"ok": True, "text": text, "engine": engine}
+                    return {"ok": False, "engine": engine, "detail": "No speech detected."}
+                except subprocess.TimeoutExpired:
+                    continue
+            process.kill()
+            process.communicate()
+    except OSError:
+        return {"ok": False, "engine": engine, "detail": "Windows Speech Recognition could not start."}
+    return {"ok": False, "engine": engine, "detail": "Microphone capture cancelled or timed out."}
 
 
-def _listen_vosk(timeout_s: int) -> str:
-    """Microphone Vosk if sounddevice+vosk+model are present (optional)."""
-    try:
-        import json as _json
+def _stream_input(sd, np):
+    """Open the chosen input at a supported rate and normalize to 16 kHz PCM."""
+    wanted = _input_device()
+    device = None if wanted.lower() == "default" else int(wanted) if wanted.isdigit() else wanted
+    rate = _STREAM_RATE
+    if hasattr(sd, "check_input_settings"):
+        try:
+            sd.check_input_settings(device=device, channels=1, dtype="int16", samplerate=rate)
+        except sd.PortAudioError:
+            rate = int(sd.query_devices(device, kind="input")["default_samplerate"])
+    blocksize = round(_STREAM_BLOCK * rate / _STREAM_RATE)
 
-        import sounddevice as sd  # type: ignore
-        import vosk  # type: ignore
+    def pcm(indata):
+        if rate == _STREAM_RATE:
+            return indata.tobytes()
+        samples = indata.reshape(-1)
+        positions = np.linspace(0, len(samples), max(1, round(len(samples) * _STREAM_RATE / rate)),
+                                endpoint=False)
+        return np.interp(positions, np.arange(len(samples)), samples).astype(np.int16).tobytes()
 
-        if not VOSK_MODEL_DIR.exists():
-            return ""
-        model = vosk.Model(str(VOSK_MODEL_DIR))
-        rec = vosk.KaldiRecognizer(model, 16000)
-        heard = []
-
-        def cb(indata, frames, t, status):
-            if rec.AcceptWaveform(bytes(indata)):
-                res = _json.loads(rec.Result())
-                if res.get("text"):
-                    heard.append(res["text"])
-
-        with sd.RawInputStream(samplerate=16000, blocksize=8000,
-                               dtype="int16", channels=1, callback=cb):
-            time.sleep(timeout_s)
-        final = _json.loads(rec.FinalResult())
-        if final.get("text"):
-            heard.append(final["text"])
-        return " ".join(heard)
-    except Exception:
-        return ""
+    options = {"samplerate": rate, "blocksize": blocksize, "channels": 1, "dtype": "int16"}
+    if device is not None:
+        options["device"] = device
+    return options, pcm
 
 
-def _listen_mic_whisper(timeout_s: int = 10) -> dict:
+def _listen_mic_whisper(timeout_s: int, cancelled=lambda: False) -> dict:
     """Push-to-talk through the companion ASR (Whisper/Vosk via sounddevice).
 
     Records one VAD utterance (pre-roll kept, ends on ~0.75 s silence or at
@@ -147,7 +170,7 @@ def _listen_mic_whisper(timeout_s: int = 10) -> dict:
         level = float(np.sqrt(np.mean(np.square(indata.astype(np.float32))))) / 32768.0 \
             if len(indata) else 0.0
         _manual_level = level
-        chunk = indata.tobytes()
+        chunk = pcm(indata)
         if level > _LEVEL_THRESHOLD:
             if not state["active"]:
                 speech.extend(b"".join(preroll))
@@ -164,25 +187,26 @@ def _listen_mic_whisper(timeout_s: int = 10) -> dict:
         else:
             preroll.append(chunk)
 
-    stream_kwargs: dict = {}
     try:
-        from .config import load_settings as _ls
-
-        wanted = str((_ls().get("audio") or {}).get("input_device") or "")
-        if wanted and wanted.lower() != "default":
-            stream_kwargs["device"] = int(wanted) if wanted.isdigit() else wanted
-    except Exception:
-        pass
-    try:
-        with sd.InputStream(samplerate=_STREAM_RATE, channels=1, dtype="int16",
-                            blocksize=_STREAM_BLOCK, callback=_cb, **stream_kwargs):
-            state["done"].wait(timeout=max(3, int(timeout_s)))
+        with _capture_device:
+            if cancelled() or not mic_enabled():
+                return {"ok": False, "detail": "Microphone capture cancelled."}
+            stream_kwargs, pcm = _stream_input(sd, np)
+            with sd.InputStream(callback=_cb, **stream_kwargs) as stream:
+                deadline = time.monotonic() + max(3, int(timeout_s))
+                while not cancelled() and time.monotonic() < deadline:
+                    if state["done"].wait(0.05):
+                        break
+                    if not getattr(stream, "active", True):
+                        raise RuntimeError("Microphone disconnected or stopped.")
     except Exception as e:  # noqa: BLE001 - caller falls back to SAPI
         return {"ok": False, "text": "", "engine": _asr_engine(),
                 "error": f"microphone capture failed: {str(e)[:160]}"}
+    if cancelled():
+        return {"ok": False, "detail": "Microphone capture cancelled."}
     if not state["heard"] or len(speech) < _STREAM_RATE * 2 * 0.35:
         return {"ok": False, "text": "", "engine": _asr_engine(),
-                "detail": "no speech recognized (mic muted, too quiet, or timed out)"}
+                "detail": "No speech detected."}
     seg_dir = DATA_DIR / "wake_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
     path = seg_dir / f"push_{int(time.time() * 1000)}.wav"
@@ -197,7 +221,7 @@ def _listen_mic_whisper(timeout_s: int = 10) -> dict:
         if text:
             return {"ok": True, "text": text, "engine": str(res.get("engine") or _asr_engine())}
         return {"ok": False, "text": "", "engine": str(res.get("engine") or _asr_engine()),
-                "detail": "no speech recognized (mic muted, too quiet, or timed out)"}
+                "detail": res.get("detail") or "No speech recognized by the local engine."}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "text": "", "engine": _asr_engine(),
                 "error": f"speech transcription failed: {str(e)[:160]}"}
@@ -208,59 +232,89 @@ def _listen_mic_whisper(timeout_s: int = 10) -> dict:
             pass
 
 
-def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
-    """One push-to-talk window. Returns {ok, text, engine}.
-
-    Prefer the companion offline ASR (Whisper/Vosk over the sounddevice
-    stream) when installed — far more accurate than the Windows SAPI
-    recognizer; SAPI remains the zero-install fallback.
-    """
-    try:
-        engine = _asr_engine()
-    except Exception:
-        engine = "none"
-    if engine.startswith(("faster-whisper", "vosk")) and _streaming_available():
-        try:
-            res = _listen_mic_whisper(timeout_s)
-        except Exception as e:  # noqa: BLE001
-            res = {"ok": False, "error": str(e)[:160]}
-        if res.get("ok") and res.get("text"):
-            return {"ok": True, "text": res["text"], "engine": res.get("engine") or engine}
-        if not res.get("error"):
-            # Captured cleanly but heard nothing: do not re-listen via SAPI.
-            return {"ok": False, "text": "", "engine": res.get("engine") or engine,
-                    "detail": res.get("detail") or "no speech recognized (mic muted, too quiet, or timed out)"}
-        # else: device/engine failure -> fall through to the fallback below
-    if sys.platform == "win32":
-        text = _listen_sapi(timeout_s, culture)
-        if text:
-            return {"ok": True, "text": text, "engine": "windows-sapi-reco"}
-        return {"ok": False, "text": "", "engine": "windows-sapi-reco",
-                "detail": "no speech recognized (mic muted, too quiet, or timed out)"}
-    text = _listen_vosk(timeout_s)
-    if text:
-        return {"ok": True, "text": text, "engine": "vosk"}
-    return {"ok": False, "text": "", "engine": "none",
-            "detail": "no offline recognizer available (Windows SAPI, or "
-                      "install vosk+sounddevice+model)"}
-
-
 _manual_mic = threading.Lock()
+_capture_device = threading.Lock()
 _manual_level = 0.0
-_sapi_mic = threading.Lock()
+_mic_epoch = 0
+_mic_paused = threading.Event()
+_mic_setting_lock = threading.Lock()
 
 
-def listen_for_turn(timeout_s: int = 10) -> dict:
-    """Give a manual capture priority over the background wake listener."""
-    global _manual_level
+def _capture_turn(timeout_s, culture, cancelled) -> dict:
+    if _streaming_available():
+        try:
+            result = _listen_mic_whisper(timeout_s, cancelled)
+        except Exception as error:
+            result = {"ok": False, "error": str(error)[:160]}
+        if result.get("error"):
+            result["detail"] = result["error"]
+        return result
+    if sys.platform == "win32" and _input_device().lower() == "default":
+        with _capture_device:
+            if cancelled() or not mic_enabled():
+                return {"ok": False, "detail": "Microphone capture cancelled."}
+            return _listen_sapi(timeout_s, culture, cancelled)
+    return {"ok": False, "detail": "Install the offline speech dependencies to use the selected microphone, or select Default for Windows Speech Recognition."}
+
+
+def capture_is_current(epoch: int) -> bool:
+    return epoch == _mic_epoch and mic_enabled()
+
+
+def listen_once(timeout_s: int = 10, culture: str = "en-US") -> dict:
+    """Capture a manual turn and give it priority over wake listening."""
+    global _manual_level, _mic_epoch
+    epoch = _mic_epoch
+    if not capture_is_current(epoch):
+        return {"ok": False, "detail": "Microphone is off."}
+    if is_thinking() or _speech_state["phase"] == "speaking":
+        return {"ok": False, "detail": "Wait for Zeno to finish responding."}
     if not _manual_mic.acquire(blocking=False):
         return {"ok": False, "detail": "The microphone is already recording a turn."}
     try:
-        with _sapi_mic:
-            return listen_once(timeout_s=timeout_s)
+        with _mic_setting_lock:
+            if not capture_is_current(epoch):
+                return {"ok": False, "detail": "Microphone capture cancelled."}
+            _mic_epoch += 1
+            epoch = _mic_epoch
+        def cancelled():
+            return epoch != _mic_epoch or _speech_state["phase"] == "speaking"
+
+        result = _capture_turn(timeout_s, culture, cancelled)
+        if cancelled() or not capture_is_current(epoch):
+            return {"ok": False, "detail": "Microphone capture cancelled."}
+        return {**result, "epoch": epoch}
     finally:
         _manual_level = 0.0
         _manual_mic.release()
+
+
+def listen_for_turn(timeout_s: int = 10) -> dict:
+    return listen_once(timeout_s=timeout_s)
+
+
+def set_mic_enabled(enabled: bool, brain) -> dict:
+    from .config import companion_settings, set_companion
+
+    global _mic_epoch
+    with _mic_setting_lock:
+        if not enabled:
+            _mic_paused.set()
+            _mic_epoch += 1
+        try:
+            settings = set_companion(mic_enabled=enabled)
+        finally:
+            _mic_paused.clear()
+        if not enabled:
+            stop_wake_service()
+            with _capture_device:
+                pass  # Capture has cancelled and released the input.
+            _stream_state.update(level=0.0, last_text="")
+        else:
+            warm_recognizer()
+            if settings["always_listening"]:
+                start_wake_service(brain, mode="companion")
+        return {"ok": True, "settings": companion_settings()}
 
 
 def wake_loop(max_cycles: int = 60, timeout_s: int = 5, culture: str = "en-US",
@@ -290,7 +344,7 @@ def _clean_asr(text: str) -> str:
     return t
 
 
-def _whisper_model(name: str):
+def _whisper_model(name: str, *, local_only: bool = False):
     """Load one Whisper model and keep it resident (tiny.en ~1 s per clip)."""
     with _whisper_lock:
         model = _whisper_models.get(name)
@@ -299,9 +353,32 @@ def _whisper_model(name: str):
 
             os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
             model = WhisperModel(name, device="cpu", compute_type="int8",
-                                 download_root=str(DATA_DIR / "whisper_models"))
+                                 download_root=str(DATA_DIR / "whisper_models"),
+                                 local_files_only=local_only)
             _whisper_models[name] = model
         return model
+
+
+_warm_lock = threading.Lock()
+
+
+def warm_recognizer() -> None:
+    """Load an installed Whisper model off the UI thread without recording."""
+    if not mic_enabled() or not _warm_lock.acquire(blocking=False):
+        return
+
+    def load() -> None:
+        try:
+            engine = _asr_engine()
+            if engine.startswith("faster-whisper-"):
+                _whisper_model(engine.removeprefix("faster-whisper-"), local_only=True)
+        except Exception:
+            # Live recognition reports the actual engine error if loading still fails.
+            pass
+        finally:
+            _warm_lock.release()
+
+    threading.Thread(target=load, name="zeno-asr-warmup", daemon=True).start()
 
 
 def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
@@ -312,7 +389,7 @@ def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
     p = Path(path).expanduser()
     if not p.is_file():
         return {"ok": False, "detail": f"no such file: {p}"}
-    fw = _faster_whisper_transcribe(p)
+    fw = _faster_whisper_transcribe(p, local_only=not allow_online)
     if fw.get("ok"):
         return fw
     try:
@@ -358,7 +435,7 @@ def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
                                        "or use live `listen` (Windows SAPI)"}
 
 
-def _faster_whisper_transcribe(path: Path) -> dict:
+def _faster_whisper_transcribe(path: Path, *, local_only: bool = False) -> dict:
     try:
         from faster_whisper import WhisperModel  # type: ignore  # noqa: F401
     except Exception:
@@ -367,12 +444,12 @@ def _faster_whisper_transcribe(path: Path) -> dict:
         from .config import companion_settings
 
         name = str(companion_settings().get("asr_model") or "base.en")
-        model = _whisper_model(name)
+        model = _whisper_model(name, local_only=local_only)
         # Beam 5 + a Zeno-biased prompt/hotwords noticeably improves wake-word
         # and name accuracy over beam 1 (benchmarked on this class of laptop);
         # fall back gracefully on faster-whisper builds without hotwords.
         kwargs = dict(
-            vad_filter=True, beam_size=5,
+            vad_filter=True, beam_size=2 if local_only else 5,
             initial_prompt="Hey Zeno. Voice commands and questions for an "
                            "assistant named Zeno, who addresses the user as Boss.",
             hotwords="Hey Zeno",
@@ -411,7 +488,7 @@ def start_hotkey(brain, combo: str = "ctrl+space") -> dict:
         _hotkey_state["busy"] = True
         try:
             res = listen_for_turn(timeout_s=12)
-            if res.get("ok") and res.get("text"):
+            if res.get("ok") and res.get("text") and capture_is_current(res["epoch"]):
                 turn = run_turn(brain, res["text"], "voice")
                 if turn["text"]:
                     _speak_reply(brain, turn["reply"])
@@ -469,7 +546,10 @@ def _asr_engine() -> str:
     except Exception:
         model = "base.en"
     if importlib.util.find_spec("faster_whisper") is not None:
-        return f"faster-whisper-{model}"
+        cache = DATA_DIR / "whisper_models"
+        models = (cache / f"models--Systran--faster-whisper-{model}").glob("snapshots/*/model.bin")
+        if model in _whisper_models or Path(model, "model.bin").is_file() or next(models, None):
+            return f"faster-whisper-{model}"
     if VOSK_MODEL_DIR.exists() and importlib.util.find_spec("vosk") is not None:
         return "vosk"
     if sys.platform == "win32":
@@ -490,6 +570,7 @@ def streaming_status() -> dict:
             "level": round(_manual_level if _manual_mic.locked() else
                            float(_stream_state.get("level") or 0.0), 4),
             "phase": phase,
+            "mic_enabled": mic_enabled(),
             "speech_level": speech_level,
             "speech_error": _speech_state["error"],
             "segments": int(_stream_state.get("segments") or 0),
@@ -502,7 +583,7 @@ def streaming_status() -> dict:
             "followups_left": int(_stream_state.get("followups_left") or 0),
             "companion_turns": int(_stream_state.get("companion_turns") or 0),
             "mode": _stream_state.get("mode") or "off",
-            "engine": _asr_engine(),
+            "engine": _stream_state.get("engine") or _asr_engine(),
             "error": _stream_state.get("error") or "",
             "available": _streaming_available()}
 
@@ -596,7 +677,7 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
     filler follow-ups close the window and identical repeats do not re-run. A new
     wake word always resets the window.
     """
-    if _manual_mic.locked() or _speech_state["phase"] == "speaking":
+    if not mic_enabled() or _manual_mic.locked() or _speech_state["phase"] == "speaking":
         return
     woke, directive = split_wake_word(text)
     now = time.time()
@@ -658,7 +739,7 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
             _resume_awake_window(now, deadline, follow)
 
 
-def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float) -> None:
+def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, stop) -> None:
     """Transcribe one VAD segment and run the companion/wake turn."""
     import wave as _wave
 
@@ -673,6 +754,8 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float) -> None:
             wf.writeframes(pcm_bytes)
         res = transcribe_file(str(path), allow_online=False)
         text = (res.get("text") or "").strip() if res.get("ok") else ""
+        if stop.is_set() or not capture_is_current(epoch) or _manual_mic.locked():
+            return
         _stream_state["segments"] += 1
         _stream_state["engine"] = str(res.get("engine") or _stream_state.get("engine") or "")
         if not text:
@@ -702,13 +785,20 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float) -> None:
             pass
 
 
-def _transcribe_worker(brain, work_queue) -> None:
+def _transcribe_worker(brain, work_queue, stop) -> None:
     while True:
-        segment = work_queue.get()
         try:
-            if segment is None:
+            segment = work_queue.get(timeout=0.25)
+        except queue.Empty:
+            if stop.is_set():
                 return
-            _transcribe_segment(brain, *segment)
+            continue
+        try:
+            if segment is None or stop.is_set():
+                return
+            if not capture_is_current(segment[2]) or _manual_mic.locked():
+                continue
+            _transcribe_segment(brain, *segment, stop)
         finally:
             work_queue.task_done()
 
@@ -718,12 +808,12 @@ def _enqueue_segment(segment: bytes, heard_at: float) -> None:
     if work is None:
         return
     try:
-        work.put_nowait((segment, heard_at))
+        work.put_nowait((segment, heard_at, _mic_epoch))
     except Exception:  # full: drop the oldest queued utterance, keep the newest
         try:
             work.get_nowait()
             work.task_done()
-            work.put_nowait((segment, heard_at))
+            work.put_nowait((segment, heard_at, _mic_epoch))
         except Exception:
             pass
 
@@ -736,12 +826,14 @@ def _sapi_loop(brain, stop) -> None:
         if _manual_mic.locked() or _speech_state["phase"] == "speaking":
             stop.wait(0.1)
             continue
-        with _sapi_mic:
-            if _manual_mic.locked() or stop.is_set():
-                continue
-            res = listen_once(timeout_s=5)
-        if stop.is_set():
+        res = _capture_turn(5, "en-US", lambda: stop.is_set() or _manual_mic.locked()
+                            or _speech_state["phase"] == "speaking")
+        if _manual_mic.locked() or _speech_state["phase"] == "speaking":
+            continue
+        if stop.is_set() or not mic_enabled():
             break
+        if res.get("detail") and res["detail"] != "No speech detected.":
+            _stream_state["error"] = res["detail"]
         text = res.get("text") or ""
         if text:
             _stream_state["segments"] += 1
@@ -763,6 +855,7 @@ def _stream_thread(brain, stop) -> None:
 
     if _stream_state.get("mode") not in ("converse", "companion"):
         _stream_state["mode"] = "companion"
+    _stream_state["engine"] = _asr_engine()
     _stream_state["error"] = ""
     speech = bytearray()
     preroll: collections.deque = collections.deque(maxlen=_PREROLL_CHUNKS)
@@ -792,7 +885,7 @@ def _stream_thread(brain, stop) -> None:
             preroll.clear()
             active = False
             return
-        chunk = indata.tobytes()
+        chunk = pcm(indata)
         if level > _LEVEL_THRESHOLD:
             if not active:
                 heard_at = time.time()
@@ -811,24 +904,30 @@ def _stream_thread(brain, stop) -> None:
         else:
             preroll.append(chunk)
 
-    stream_kwargs: dict = {}
     try:
-        from .config import load_settings as _ls
-
-        wanted = str((_ls().get("audio") or {}).get("input_device") or "")
-        if wanted and wanted.lower() != "default":
-            stream_kwargs["device"] = int(wanted) if wanted.isdigit() else wanted
-    except Exception:
-        pass
-    try:
-        with sd.InputStream(samplerate=_STREAM_RATE, channels=1, dtype="int16",
-                            blocksize=_STREAM_BLOCK, callback=_callback, **stream_kwargs):
-            while not stop.wait(0.2):
-                pass
-    except Exception as e:  # noqa: BLE001 - fall back to the SAPI loop
-        _stream_state["error"] = str(e)[:200]
-        if not stop.is_set():
-            _sapi_loop(brain, stop)
+        while not stop.is_set() and mic_enabled():
+            if _manual_mic.locked() or _speech_state["phase"] == "speaking":
+                stop.wait(0.05)
+                continue
+            with _capture_device:
+                if stop.is_set() or _manual_mic.locked() or not mic_enabled():
+                    continue
+                stream_kwargs, pcm = _stream_input(sd, np)
+                with sd.InputStream(callback=_callback, **stream_kwargs) as stream:
+                    while not stop.wait(0.05):
+                        if not getattr(stream, "active", True):
+                            raise RuntimeError("Microphone disconnected or stopped.")
+                        if _manual_mic.locked() or _speech_state["phase"] == "speaking":
+                            break
+            speech.clear()
+            preroll.clear()
+            active = False
+            _stream_state["level"] = 0.0
+    except Exception as error:
+        _stream_state["error"] = f"Microphone capture failed: {str(error)[:160]}"
+    finally:
+        _stream_state["level"] = 0.0
+        stop.set()
 
 
 def start_wake_service(brain, mode: str | None = None) -> dict:
@@ -840,9 +939,12 @@ def start_wake_service(brain, mode: str | None = None) -> dict:
     hands-free window, the command runs through the Brain, and the reply is
     spoken when companion voice is on.
     """
-    import queue
     import threading
 
+    if not mic_enabled():
+        return {"ok": False, "detail": "Microphone is off."}
+    if not _streaming_available() and _input_device().lower() != "default":
+        return {"ok": False, "detail": "The selected input needs offline speech dependencies."}
     if _wake_service["thread"] is not None and _wake_service["thread"].is_alive():
         if mode and _stream_state.get("mode") == "converse":
             _stream_state["mode"] = mode
@@ -855,7 +957,7 @@ def start_wake_service(brain, mode: str | None = None) -> dict:
     _wake_service["brain"] = brain
     work_queue: queue.Queue = queue.Queue(maxsize=4)
     _wake_service["queue"] = work_queue
-    threading.Thread(target=_transcribe_worker, args=(brain, work_queue),
+    threading.Thread(target=_transcribe_worker, args=(brain, work_queue, stop),
                      daemon=True, name="zeno-wake-transcribe").start()
     target_mode = mode or ("converse" if _stream_state.get("mode") == "converse" else "companion")
     _stream_state.update({"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
@@ -876,7 +978,7 @@ def start_companion(brain) -> dict:
     """Start always-listening companion ears when the config enables it."""
     try:
         from .config import companion_settings
-        enabled = bool(companion_settings().get("always_listening", True))
+        enabled = bool(companion_settings().get("always_listening", False))
     except Exception:
         enabled = True
     if not enabled:
@@ -920,7 +1022,7 @@ def stop_wake_service() -> dict:
 def wake_service_status() -> dict:
     thread = _wake_service.get("thread")
     stop = _wake_service.get("stop")
-    active = bool(thread is not None and thread.is_alive() and stop is not None and not stop.is_set())
+    active = bool(mic_enabled() and thread is not None and thread.is_alive() and stop is not None and not stop.is_set())
     return {"active": active, "mode": (_stream_state.get("mode") or "off") if active else "off"}
 
 

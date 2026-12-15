@@ -92,10 +92,10 @@ def load_settings() -> dict:
     merged.setdefault("morning_voice", False)
     merged.setdefault("boot_greeting", True)
     merged.setdefault("autonomy", {})
-    # Companion mode: background ears on by default, spoken replies on by
+    # Companion mode: background ears off by default, spoken replies on by
     # default. followup_seconds is the hands-free window after the wake word.
     merged.setdefault("companion", {
-        "always_listening": True, "voice_replies": True, "screen_watch": False,
+        "always_listening": False, "voice_replies": True, "screen_watch": False,
         "followup_seconds": 12, "asr_model": "base.en",
     })
     merged.setdefault("planner", "keyword")
@@ -143,7 +143,8 @@ def companion_settings() -> dict:
     except (TypeError, ValueError):
         followup = 12
     return {
-        "always_listening": bool(raw.get("always_listening", True)),
+        "always_listening": raw.get("always_listening") is True,
+        "mic_enabled": raw.get("mic_enabled", True) is True,
         "voice_replies": bool(raw.get("voice_replies", True)),
         "screen_watch": raw.get("screen_watch_opt_in") is True,
         "cloud_vision": raw.get("cloud_vision") is True,
@@ -158,7 +159,7 @@ def set_companion(**changes) -> dict:
     cfg = _read_json(CONFIG_DIR / "config.json")
     raw = cfg.get("companion")
     block = dict(raw) if isinstance(raw, dict) else {}
-    for key in ("always_listening", "voice_replies", "screen_watch", "cloud_vision"):
+    for key in ("always_listening", "mic_enabled", "voice_replies", "screen_watch", "cloud_vision"):
         if key in changes and changes[key] is not None:
             if not isinstance(changes[key], bool):
                 raise ValueError(f"{key} must be true or false.")

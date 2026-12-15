@@ -37,12 +37,18 @@ def inbox(limit: int = 10) -> dict:
     mail = imaplib.IMAP4_SSL(cfg["host"], timeout=30)
     try:
         mail.login(cfg["user"], cfg["password"])
-        mail.select("INBOX", readonly=True)
-        _typ, data = mail.search(None, "ALL")
+        selected, _ = mail.select("INBOX", readonly=True)
+        if selected != "OK":
+            return {"ok": False, "detail": "IMAP authorization failed for INBOX."}
+        searched, data = mail.search(None, "ALL")
+        if searched != "OK":
+            return {"ok": False, "detail": "IMAP could not read the inbox."}
         ids = (data[0].split() if data and data[0] else [])[-max(1, int(limit)):]
         messages = []
         for mid in reversed(ids):
-            _t, fetched = mail.fetch(mid, "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])")
+            fetched_status, fetched = mail.fetch(mid, "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])")
+            if fetched_status != "OK":
+                return {"ok": False, "detail": "IMAP could not read message headers."}
             raw = b""
             for part in fetched or []:
                 if isinstance(part, tuple):

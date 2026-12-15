@@ -119,14 +119,15 @@ class WakeServiceTests(unittest.TestCase):
         brain.handle.return_value = "done"
         calls = {"n": 0}
 
-        def fake_listen(timeout_s=5):
+        def fake_listen(*args):
             calls["n"] += 1
             if calls["n"] == 1:
                 return {"ok": True, "text": "hey zeno briefing", "engine": "fake"}
             ears._wake_service["stop"].set()
             return {"ok": False, "text": "", "engine": "fake"}
 
-        with patch("zeno.ears.listen_once", side_effect=fake_listen), \
+        with patch("zeno.ears._capture_turn", side_effect=fake_listen), \
+             patch("zeno.ears.mic_enabled", return_value=True), \
              patch("zeno.ears._streaming_available", return_value=False):
             r = ears.start_wake_service(brain)
             self.assertTrue(r["ok"])
