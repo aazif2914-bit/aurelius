@@ -17,7 +17,7 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 PAGE = (UI_DIR / "index.html").read_text(encoding="utf-8").replace(
     "__ZENO_STYLE__", (UI_DIR / "interface.css").read_text(encoding="utf-8")
 ).replace("__ZENO_SCRIPT__", "\n".join((UI_DIR / name).read_text(encoding="utf-8")
-                                       for name in ("app.js", "presence.js")))
+                                       for name in ("app.js", "studio.js", "presence.js")))
 
 # Exact allowlist: never expose config, state, or arbitrary filesystem paths.
 ASSETS = {
@@ -64,6 +64,13 @@ def make_handler(brain):
         def _json(self, body, code=200):
             return self._send(json.dumps(body), code)
 
+        def _studio_allowed(self) -> bool:
+            host = self.headers.get("Host", "")
+            port = self.server.server_port
+            origin = self.headers.get("Origin")
+            return (host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+                    and (origin is None or origin == f"http://{host}"))
+
         def do_GET(self):
             try:
                 return self._get()
@@ -88,6 +95,17 @@ def make_handler(brain):
             if u.path == "/favicon.ico":
                 return self._send(b"", 204, "image/x-icon")
             m = brain.memory
+            if u.path.startswith("/api/studio") and not self._studio_allowed():
+                return self._json({"error": "Open Workspace from the local Zeno dashboard."}, 403)
+            if u.path == "/api/studio/appearance":
+                items = m.workspace_items("appearance")
+                return self._json({"theme": items[0]["value"] if items else "original"})
+            if u.path == "/api/studio":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to view your workspace."}, 401)
+                from .studio import summary
+
+                return self._json(summary(m))
             if u.path == "/api/status":
                 return self._json({"facts": m.fact_count(), "knowledge": m.knowledge_count(),
                                    "pending_approvals": len(m.pending_approvals()), "watchers": m.list_watchers()})
@@ -289,6 +307,15 @@ def make_handler(brain):
                     pass
 
         def _post(self, path, body):
+            if path.startswith("/api/studio/"):
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Workspace from the local Zeno dashboard."}, 403)
+                from .studio import operate
+
+                try:
+                    return self._json(operate(brain.memory, path.removeprefix("/api/studio/"), body))
+                except (ValueError, OSError) as error:
+                    return self._json({"error": str(error)}, 400)
             if path == "/api/phone-companion/start":
                 try:
                     return self._json(companion_phone.start(body.get("address")))

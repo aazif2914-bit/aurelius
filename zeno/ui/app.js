@@ -79,9 +79,9 @@ async function busy(button, label, fn) {
   const saved=Array.from(button.childNodes);button.disabled=true;button.setAttribute('aria-busy','true');button.textContent=label;
   try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
 }
-const titles={home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
+const titles={overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -116,6 +116,7 @@ function route() {
   document.querySelectorAll('[data-view]').forEach(el=>{if(el.dataset.view===activeView)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
   $('view-title').textContent=titles[activeView];document.title=`Zeno · ${titles[activeView]}`;closeMenu();
   if(activeView!=='home')for(const id of ['transcript-panel','quick-panel','context-rail'])if($(id).open)$(id).close();
+  if(activeView!=='studio'){clearStudioPreview();stopGesture();}
   if(activeView==='memory') $('memory-query').value=new URLSearchParams(params).get('q')||'';
   if(activeView==='home'){
     openHomeConversation(params);
@@ -1371,7 +1372,7 @@ $('cloud-vision').addEventListener('change',async event=>{
   finally{input.disabled=false;}
 });
 
-route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();
+queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();});
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);
 setInterval(()=>{if(!document.hidden){loadStatus();if(activeView==='home')loadReminders();}},30000);
 setInterval(()=>{if(!document.hidden&&activeView==='tools')loadJobs();},4000);

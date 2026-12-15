@@ -12,6 +12,7 @@ import re
 import sqlite3
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,14 @@ from .config import DATA_DIR, ROOT
 from .conversation import private_input, redact_command, redact_reply
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS workspace_items (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    value TEXT NOT NULL,
+    saved_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workspace_kind ON workspace_items(kind,saved_at);
 CREATE TABLE IF NOT EXISTS facts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
@@ -200,6 +209,8 @@ class Memory:
                       "list_threads", "get_thread", "create_thread", "update_thread",
                       "delete_thread", "thread_turns", "active_conversation", "set_active_conversation",
                       "save_companion_detail", "companion_details",
+                      "workspace_items", "workspace_item", "save_workspace_item", "remove_workspace_item",
+                      "resolve_app_alias", "set_workspace_schedule", "merge_sync_items",
                       "knowledge_seen", "knowledge_count", "youtube_captions_known", "save_youtube", "add_watcher",
                       "list_watchers", "approve_watcher", "touch_watcher",
                       "request_action", "pending_approvals", "decide", "get_approval",
@@ -229,6 +240,65 @@ class Memory:
             "WHERE text <> redact_command(text)"
         )
         self.conn.execute("UPDATE audit SET detail=redact_command(detail) WHERE detail <> redact_command(detail)")
+
+    def workspace_items(self, kind: str) -> list[dict]:
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM workspace_items WHERE kind=? ORDER BY saved_at DESC, id LIMIT 100", (kind,)
+        )]
+
+    def workspace_item(self, kind: str, id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM workspace_items WHERE kind=? AND id=?", (kind, id)).fetchone()
+        return dict(row) if row else None
+
+    def save_workspace_item(self, kind: str, name: str, value: str, id: str = "") -> dict:
+        if id and self.workspace_item(kind, id) is None:
+            raise ValueError("This saved item no longer exists.")
+        id = id or uuid.uuid4().hex
+        with self.conn:
+            if kind == "alias":
+                self.conn.execute("DELETE FROM workspace_items WHERE kind='alias' AND lower(name)=lower(?) AND id<>?",
+                                  (name, id))
+            self.conn.execute(
+                "INSERT INTO workspace_items VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "name=excluded.name,value=excluded.value,saved_at=excluded.saved_at", (id, kind, name, value, time.time())
+            )
+            if kind == "clip":
+                self.conn.execute("DELETE FROM workspace_items WHERE kind='clip' AND id NOT IN "
+                                  "(SELECT id FROM workspace_items WHERE kind='clip' ORDER BY saved_at DESC, id LIMIT 30)")
+        return self.workspace_item(kind, id)
+
+    def remove_workspace_item(self, kind: str, id: str) -> bool:
+        with self.conn:
+            result = self.conn.execute("DELETE FROM workspace_items WHERE kind=? AND id=?", (kind, id))
+        return bool(result.rowcount)
+
+    def resolve_app_alias(self, name: str) -> str:
+        row = self.conn.execute("SELECT value FROM workspace_items WHERE kind='alias' AND lower(name)=lower(?)",
+                                (name,)).fetchone()
+        return row[0] if row else name
+
+    def merge_sync_items(self, items: list, profile: list) -> dict:
+        added = skipped = 0
+        with self.conn:
+            for kind, name, value in items:
+                existing = self.conn.execute(
+                    "SELECT value FROM workspace_items WHERE kind=? AND lower(name)=lower(?)", (kind, name)
+                ).fetchone()
+                if existing is not None:
+                    skipped += 1
+                    continue
+                self.conn.execute("INSERT INTO workspace_items VALUES (?,?,?,?,?)",
+                                  (uuid.uuid4().hex, kind, name, value, time.time()))
+                added += 1
+            for topic, value in profile:
+                source, text = "companion profile", f"My {topic} is {value}."
+                if self.conn.execute("SELECT 1 FROM facts WHERE source=? AND topic=?", (source, topic)).fetchone():
+                    skipped += 1
+                    continue
+                self.conn.execute("INSERT OR IGNORE INTO facts(text,source,topic,hash,created_at) VALUES (?,?,?,?,?)",
+                                  (text, source, topic, _hash(text, source), time.time()))
+                added += 1
+        return {"added": added, "skipped": skipped}
 
     # -- facts ------------------------------------------------------------
     def remember(self, text: str, source: str = "boss", topic: str = "") -> int:
@@ -561,6 +631,18 @@ class Memory:
         self.update_objective(objective_id, status, report or row["report"])
 
     # -- jobs / audit --------------------------------------------------------
+    def set_workspace_schedule(self, command: str, local_time: str) -> int | None:
+        name = f"cmd:{command}"
+        with self.conn:
+            self.conn.execute("DELETE FROM jobs WHERE kind='scheduled_command' AND name=?", (name,))
+            if local_time:
+                result = self.conn.execute(
+                    "INSERT INTO jobs(kind,name,every_seconds,local_time,last_run) VALUES (?,?,?,?,?)",
+                    ("scheduled_command", name, 86400, local_time, time.time()),
+                )
+                return result.lastrowid
+        return None
+
     def add_job(self, command: str, interval: int, local_time: str = "") -> int:
         cur = self.conn.execute(
             "INSERT INTO jobs(kind, name, every_seconds, local_time, last_run) VALUES (?,?,?,?,?)",

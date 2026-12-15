@@ -16,3 +16,5 @@ reportlab>=4.0                # PDF generation (`office pdf …`)
 discord.py>=2.3               # Discord bot (`discord on`, token from env/config)
 pypdf>=4.0                    # PDF merge/extract (`office merge-pdf …`)
 tinytuya>=1.13                # Tuya LAN smart-home control (`home tuya …`)
+# Direct TP-Link local device integration
+python-kasa>=0.13,<0.14

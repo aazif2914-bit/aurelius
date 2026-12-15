@@ -26,8 +26,17 @@ ROOT = _base_root()
 # Bundled read-only assets (fonts, artwork): repo assets/ normally,
 # PyInstaller's _internal/assets when frozen.
 ASSET_ROOT = Path(getattr(sys, "_MEIPASS", ROOT)) if getattr(sys, "frozen", False) else ROOT
-CONFIG_DIR = ROOT / "config"
-DATA_DIR = ROOT / "data"
+def _state_root() -> Path:
+    installed = ROOT.parent.parent
+    if (getattr(sys, "frozen", False) and ROOT.parent.name == "versions"
+            and (installed / "install.marker").is_file()):
+        return installed
+    return ROOT
+
+
+STATE_ROOT = _state_root()
+CONFIG_DIR = STATE_ROOT / "config"
+DATA_DIR = STATE_ROOT / "data"
 
 KEY_PROVIDERS = (
     # hub name, env vars (first hit wins)

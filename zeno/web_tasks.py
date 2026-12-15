@@ -87,7 +87,9 @@ def _launch(pw, headless: bool = True):
 
 
 def run_steps(steps: list[dict], headless: bool = True) -> dict:
-    """Execute approved browser steps: goto/click/fill/wait/extract_text."""
+    """Execute reviewed steps in order and stop on the first failure."""
+    if not steps or len(steps) > 12:
+        return {"ok": False, "detail": "Use 1–12 browser steps.", "results": []}
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -102,14 +104,21 @@ def run_steps(steps: list[dict], headless: bool = True) -> dict:
                 do = str(step.get("do") or "").lower()
                 try:
                     if do == "goto":
-                        page.goto(str(step.get("url") or ""), timeout=60000)
+                        from .studio import website
+
+                        response = page.goto(website(str(step.get("url") or "")), timeout=25000)
+                        if response is not None and response.status >= 400:
+                            raise ValueError(f"Page returned HTTP {response.status}.")
                     elif do == "click":
                         page.click(str(step.get("selector") or ""), timeout=15000)
                     elif do == "fill":
                         page.fill(str(step.get("selector") or ""),
                                   str(step.get("text") or ""), timeout=15000)
                     elif do == "wait":
-                        page.wait_for_timeout(int(float(step.get("seconds", 1)) * 1000))
+                        seconds = float(step.get("seconds", 1))
+                        if not 0 <= seconds <= 15:
+                            raise ValueError("Wait must be between 0 and 15 seconds.")
+                        page.wait_for_timeout(int(seconds * 1000))
                     elif do == "extract_text":
                         got = extract_text(page.content())
                         results.append({"step": step, "ok": True,
@@ -117,17 +126,20 @@ def run_steps(steps: list[dict], headless: bool = True) -> dict:
                                         "text": got["text"][:2000]})
                         continue
                     else:
-                        results.append({"step": step, "ok": False,
-                                        "detail": f"unknown step {do!r}"})
-                        continue
+                        raise ValueError(f"Unknown step {do!r}.")
                     results.append({"step": step, "ok": True})
                 except Exception as e:  # noqa: BLE001
                     results.append({"step": step, "ok": False,
                                     "detail": str(e)[:200]})
+                    break
             ctx.close()
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": str(e)[:250], "results": results}
-    return {"ok": any(r.get("ok") for r in results), "results": results}
+    done = sum(bool(result.get("ok")) for result in results)
+    if done != len(steps):
+        return {"ok": False, "detail": f"Stopped after {done} of {len(steps)} completed steps.",
+                "completed": done, "results": results}
+    return {"ok": True, "completed": done, "results": results}
 
 
 def parse_steps(text: str) -> list[dict]:

@@ -612,7 +612,7 @@ class Brain:
                     else f"Opening {label}, Boss.")
         if low.startswith("open app "):
             from .workstation import open_app
-            r = open_app(t[9:].strip())
+            r = open_app(m.resolve_app_alias(t[9:].strip()))
             return f"{r['detail']}, Boss." if r["ok"] else f"Could not open that, Boss: {r['detail']}"
         if low.startswith("files "):
             from .workstation import list_files
@@ -786,6 +786,10 @@ class Brain:
                                            json.dumps(action))
             return ("Done." if ok_now else
                     f"Approval #{aid} required — `approve {aid}` to press {action['key']}.")
+        if low.startswith("workspace sequence "):
+            from .studio import request_sequence
+
+            return request_sequence(m, t[19:].strip())
         if low.startswith("macro create "):
             from .hands import parse_macro_steps, save_macro
             rest = t[len("macro create "):].strip()
@@ -830,7 +834,12 @@ class Brain:
         if low.startswith("web task "):
             from .web_tasks import parse_steps
             steps = parse_steps(t[9:].strip())
-            ok_now, aid = m.request_action("web_action", f"web task ({len(steps)} steps)",
+            if not steps or len(steps) > 12 or any(step.get("do") == "unknown" for step in steps):
+                return ActionResult("Use 1–12 browser steps: goto, click, fill, wait, or extract.", "failed")
+            preview = [step["do"] + (f" {step['url']}" if step["do"] == "goto" else
+                       f" {step['selector']}" if step["do"] in ("click", "fill") else "")
+                       for step in steps]
+            ok_now, aid = m.request_action("web_action", "Browser steps: " + "; ".join(preview),
                                            json.dumps({"steps": steps}))
             return ("Done." if ok_now else
                     f"Approval #{aid} required — `approve {aid}` to run these browser steps.")
@@ -1984,6 +1993,23 @@ class Brain:
                 return f"Workspace: {r['detail']}" if r["ok"] else f"Workspace failed: {r['detail']}"
             r = perform(data)
             return f"Desktop: {r['detail']}" if r["ok"] else f"Desktop action failed: {r['detail']}"
+        if kind == "kasa_switch":
+            from .kasa_devices import contact
+
+            if type(data.get("on")) is not bool:
+                return ActionResult("Invalid requested device state.", "failed")
+            result = contact(data.get("address"), data["on"])
+            if not result["ok"]:
+                return ActionResult(result["detail"], "failed")
+            return ActionResult(f"{result['name']}: {'on' if result['on'] else 'off'}.", "done")
+        if kind == "workspace_plugin":
+            from .workspace_plugins import run
+
+            return run(self.memory, data)
+        if kind == "workspace_sequence":
+            from .studio import run_sequence
+
+            return run_sequence(data.get("steps"))
         if kind == "macro_run":
             from .hands import run_macro
             r = run_macro(data.get("steps") or [])
@@ -1994,7 +2020,8 @@ class Brain:
             from .web_tasks import run_steps
             r = run_steps(data.get("steps") or [])
             if not r.get("ok"):
-                return f"Web task failed: {r.get('detail')}"
+                return ActionResult(f"Browser task: {r.get('detail') or 'failed'}",
+                                    "partial" if r.get("completed") else "failed")
             extracts = [x for x in r.get("results", []) if "text" in x]
             if extracts:
                 return "Web task done, Boss:\n" + "\n".join(

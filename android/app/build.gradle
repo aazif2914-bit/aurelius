@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.zeno.companion'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.zeno.companion'
+        minSdk 23
+        targetSdk 34
+        versionCode 3
+        versionName '0.3.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies { implementation 'com.google.android.gms:play-services-code-scanner:16.1.0' }

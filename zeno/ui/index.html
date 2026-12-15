@@ -25,6 +25,7 @@
     <a href="#memory" data-view="memory"><span data-icon="layers"></span><span class="nav-text">Memory</span></a>
     <a href="#automation" data-view="automation"><span data-icon="clock"></span><span class="nav-text">Automations</span></a>
     <a href="#workflows" data-view="army"><span data-icon="flow"></span><span class="nav-text">Workflows</span></a>
+    <a href="#studio" data-view="studio"><span data-icon="layers"></span><span class="nav-text">Workspace</span></a>
     <a href="#tools" data-view="tools"><span data-icon="cpu"></span><span class="nav-text">Tools</span></a>
     <a href="#devices" data-view="devices"><span data-icon="plug"></span><span class="nav-text">Devices</span></a>
   </nav>
@@ -59,6 +60,7 @@
     <div class="topbar-right">
       <span class="state-badge" id="state-badge"><span class="status-dot"></span><span id="state-badge-text">CONNECTING</span></span>
       <button class="icon-button" id="right-toggle" aria-expanded="false" aria-controls="context-rail" aria-label="System overview" title="System overview"><span data-icon="screen"></span></button>
+      <button class="icon-button" type="button" id="open-dock" title="Open compact dock" aria-label="Open compact dock"><span data-icon="layers"></span></button>
       <button class="icon-button command-shortcut" id="command-shortcut" aria-label="Search commands (Ctrl+K)" title="Search commands (Ctrl+K)"><span data-icon="search"></span><kbd>Ctrl K</kbd></button>
       <button id="menu-toggle" class="icon-button" aria-label="Open workspace menu" aria-expanded="false" aria-controls="sidebar" title="Workspace menu"><span data-icon="menu"></span></button>
     </div>
@@ -172,6 +174,99 @@
         <div class="section-heading"><h2>Recent runs</h2></div>
         <div id="army-objectives" class="item-list"></div>
       </section>
+      <section class="view studio" id="view-studio" aria-labelledby="studio-heading" hidden>
+        <header class="studio-mast">
+          <div><h1 id="studio-heading">Workspace</h1><p>Open a project, run a routine, or keep something close at hand.</p></div>
+          <div class="studio-signal"><a href="#approvals"><strong id="studio-pending">–</strong> approvals</a><a href="#home"><strong id="studio-due">–</strong> due reminders</a></div>
+        </header>
+        <nav class="studio-tabs" aria-label="Workspace tools">
+          <button type="button" data-studio-tab="projects" aria-pressed="true">Projects</button>
+          <button type="button" data-studio-tab="sequences" aria-pressed="false">Sequences</button>
+          <button type="button" data-studio-tab="desktop" aria-pressed="false">Desktop</button>
+          <button type="button" data-studio-tab="clipboard" aria-pressed="false">Clipboard</button>
+          <button type="button" data-studio-tab="sync" aria-pressed="false">Cloud sync</button>
+          <button type="button" data-studio-tab="plugins" aria-pressed="false">Plugins</button>
+        </nav>
+        <div class="studio-panels">
+          <section data-studio-panel="projects" class="studio-grid" aria-label="Projects">
+            <div class="studio-panel"><h2>Project folders</h2><div id="studio-projects" class="studio-list"></div></div>
+            <form id="studio-project-form" class="studio-panel studio-form"><h2>Add a project</h2>
+              <label>Name<input name="name" required maxlength="60" placeholder="Design studies"></label>
+              <label>Existing folder <span class="muted">(optional)</span><input name="value" maxlength="500" placeholder="C:\Users\…"></label>
+              <p class="muted">Leave the path blank to create a new folder.</p>
+              <button class="primary" type="submit">Save project</button>
+            </form>
+            <section id="studio-project-preview" class="studio-panel studio-wide" hidden aria-live="polite"><h2>Folder contents</h2><p id="studio-project-path" class="muted"></p><div class="studio-actions" id="studio-project-tools"></div><ul id="studio-project-files"></ul></section>
+          </section>
+          <section data-studio-panel="sequences" class="studio-grid" aria-label="Sequences" hidden>
+            <div class="studio-panel"><h2>Saved sequences</h2><div id="studio-sequences" class="studio-list"></div></div>
+            <form id="studio-sequence-form" class="studio-panel studio-form"><h2 id="studio-sequence-heading">Build a sequence</h2>
+              <input name="id" type="hidden">
+              <label>Name<input name="name" maxlength="60" required placeholder="Start work"></label>
+              <label>Steps<textarea name="value" rows="5" required maxlength="3600" spellcheck="false" placeholder="open app code&#10;open site https://github.com&#10;system status"></textarea></label>
+              <p class="muted">One command per line. Up to eight steps. Each run asks for approval.</p>
+              <div class="studio-actions"><button class="primary" type="submit">Save sequence</button><button class="secondary" id="studio-sequence-new" type="button">New sequence</button></div>
+              <label class="studio-import">Import a sequence pack<input type="file" id="studio-pack" accept=".json,application/json"></label>
+              <div id="studio-templates" class="studio-actions" aria-label="Sequence templates"></div>
+            </form>
+          </section>
+          <section data-studio-panel="desktop" class="studio-grid" aria-label="Desktop tools" hidden>
+            <div class="studio-panel"><h2>App shortcuts</h2><div id="studio-aliases" class="studio-list"></div>
+              <form id="studio-alias-form" class="studio-form"><label>Shortcut name<input name="name" required maxlength="60" placeholder="Editor"></label>
+                <label>App<select name="value" id="studio-targets" required></select></label><button type="submit" class="secondary">Add shortcut</button></form>
+            </div>
+            <div class="studio-panel"><h2>Browser handoff</h2>
+              <form id="studio-browser-form" class="studio-form"><label>Website address<input name="value" type="url" maxlength="400" placeholder="https://example.com" required></label><button type="submit" class="secondary">Open in browser</button></form>
+              <div class="studio-actions">
+                <button type="button" class="secondary" data-compose="web read ">Read a public page</button>
+                <button type="button" class="secondary" data-compose="web task goto https://example.com ; extract">Prepare browser steps</button>
+              </div><h2>Screen and windows</h2>
+              <div class="studio-actions"><button type="button" class="secondary" id="studio-window">Check active window</button><button type="button" class="secondary" id="studio-screen">Preview screen</button></div>
+              <p id="studio-window-title" class="muted" role="status"></p>
+              <div class="studio-actions"><button type="button" class="secondary" id="open-overlay">Open status overlay</button><button type="button" class="secondary" id="gesture-start">Start gesture cursor</button><button type="button" class="secondary" id="gesture-stop" hidden>Stop camera</button></div>
+              <section id="gesture-pane" hidden>
+                <p class="muted">Hold a bright green marker against a neutral background. F8 releases Windows cursor control.</p>
+                <video id="gesture-video" muted playsinline hidden></video><canvas id="gesture-canvas" width="192" height="144" aria-label="Local gesture preview"></canvas>
+                <div class="studio-actions"><button type="button" class="secondary" id="gesture-arm">Control Windows cursor for 2 minutes</button></div>
+              </section><p id="gesture-status" role="status"></p>
+              <div id="studio-preview" hidden><img id="studio-image" alt="Preview of your primary display"><button type="button" class="secondary" id="studio-screen-clear">Dismiss preview</button></div>
+            </div>
+          </section>
+          <section data-studio-panel="clipboard" class="studio-grid" aria-label="Clipboard" hidden>
+            <div class="studio-panel"><h2>Saved clips</h2><div id="studio-clips" class="studio-list"></div></div>
+            <div class="studio-panel studio-form"><h2>Save current clipboard</h2><p class="muted">Keep a text clip you want to reuse. Save only text you’re comfortable storing here.</p><button type="button" class="primary" id="studio-capture-clip">Save clipboard text</button></div>
+          </section>
+          <section data-studio-panel="sync" class="studio-grid" aria-label="Cloud sync" hidden>
+            <div class="studio-panel studio-form"><h2>Encrypted snapshots</h2>
+              <label>Cloud folder on this PC<input id="sync-folder" placeholder="C:\Users\…\OneDrive\Zeno"></label>
+              <label>Snapshot passphrase<input id="sync-password" type="password" minlength="12" autocomplete="off"></label>
+              <label class="sync-opt"><input type="checkbox" id="sync-profile"> Include saved companion preferences</label>
+              <div class="studio-actions"><button type="button" id="sync-save" class="primary">Save encrypted snapshot</button><button type="button" id="sync-list" class="secondary">Find snapshots</button></div>
+              <p class="muted">Use the same synced folder and passphrase on each PC. A restore adds missing items and keeps local items with the same name.</p>
+            </div>
+            <div class="studio-panel"><h2>Restore from cloud folder</h2><div id="sync-files" class="studio-list"></div></div>
+          </section>
+          <section data-studio-panel="plugins" class="studio-grid" aria-label="Python plugins" hidden>
+            <div class="studio-panel"><h2>Registered plugins</h2><div id="plugin-list" class="studio-list"></div></div>
+            <form id="plugin-form" class="studio-panel studio-form"><h2>Register a local plugin</h2>
+              <label>Name<input name="name" required maxlength="60"></label><label>Python source path<input name="path" required maxlength="500" placeholder="C:\Users\…\plugin.py"></label>
+              <p class="muted">Only register source you trust. Approved scripts run with your Windows permissions, with the reviewed file hash checked before launch.</p>
+              <button type="submit" class="primary">Register plugin</button>
+            </form>
+          </section>
+        </div>
+        <p id="studio-msg" class="studio-feedback" role="status" aria-live="polite"></p>
+      </section>
+      <section class="view compact-view" id="view-overlay" aria-label="Zeno status overlay" hidden>
+        <div class="compact-head"><span class="brand-mark" aria-hidden="true"></span><h1>Zeno status</h1><button id="overlay-main" type="button" class="text-button">Open workspace</button></div>
+        <p id="overlay-state" role="status">Checking local status…</p>
+        <p id="overlay-watch" class="muted"></p>
+      </section>
+      <section class="view compact-view" id="view-dock" aria-label="Zeno dock" hidden>
+        <div class="compact-head"><span class="brand-mark" aria-hidden="true"></span><h1>Zeno</h1><button id="dock-main" type="button" class="text-button">Open workspace</button></div>
+        <form id="dock-form" class="compact-form"><label class="sr-only" for="dock-ask">Message Zeno</label><input id="dock-ask" required maxlength="8000" autocomplete="off" placeholder="Message Zeno…"><button type="submit" class="primary">Send</button></form>
+        <p id="dock-reply" role="status" aria-live="polite">Your current conversation is available here.</p>
+      </section>
       <section class="view" id="view-tools" aria-labelledby="tools-heading" hidden>
         <div class="page-heading"><h1 id="tools-heading">Tools</h1><p>Look up an example, check what a tool needs, and open it in Companion.</p><button class="secondary" data-command="help">Full command list</button></div>
         <div class="section-heading"><h2>Content jobs</h2><button id="refresh-jobs" class="text-button">Refresh</button></div><div id="content-jobs" class="item-list"></div>
@@ -186,6 +281,9 @@
           <a class="hub-card" href="#voice"><span class="hub-icon" data-icon="mic"></span><strong>Voice &amp; Audio</strong><span>Microphone, companion mode and voice profiles</span></a>
         </div>
         <div class="setting-row"><div><h2>Start Zeno at sign-in</h2><p id="autostart-status">Checking your startup preference…</p></div><label class="switch"><input type="checkbox" id="autostart-switch" aria-label="Start Zeno at login"><span></span></label></div><p class="inline-error" id="autostart-error" role="alert" hidden></p>
+        <div class="setting-row"><div><h2>Appearance</h2><p class="muted">Choose an accent for Companion and the workspace.</p></div>
+          <label for="studio-theme">Palette</label><select id="studio-theme"><option value="original">Original</option><option value="amber">Amber</option><option value="ice">Ice</option></select>
+        </div>
         <section class="model-panel" aria-labelledby="model-heading">
           <div class="section-heading"><h2 id="model-heading">Brain model</h2><span class="muted" id="model-source">OpenCode desktop</span></div>
           <p class="muted model-copy">Choose the OpenCode model Zeno tries for conversation and workflow planning.</p>
@@ -213,6 +311,15 @@
           <button type="button" class="secondary" id="phone-stop" hidden>Stop phone access</button>
         </dialog>
         <div id="devices-grid" class="device-grid" aria-live="polite"></div>
+        <section class="studio-panel" aria-labelledby="kasa-heading">
+          <h2 id="kasa-heading">TP-Link Kasa &amp; Tapo</h2>
+          <form id="kasa-form" class="studio-form">
+            <label>Device’s Wi-Fi address<input name="value" required inputmode="decimal" maxlength="15" placeholder="192.168.1.42"></label>
+            <div class="studio-actions"><button type="submit" name="action" value="check" class="secondary">Check device</button><button type="submit" name="action" value="on" class="secondary">Request on</button><button type="submit" name="action" value="off" class="secondary">Request off</button></div>
+          </form>
+          <p class="muted">Direct access uses the optional python-kasa package in a source installation. The Windows package can control TP-Link devices through Home Assistant.</p>
+          <p id="kasa-status" role="status"></p>
+        </section>
         <div class="section-heading"><h2>Circuit advisor</h2><span class="muted">Pinouts + starter sketch</span></div>
         <form id="circuit-form" class="search-form"><span data-icon="search"></span><label class="sr-only" for="circuit-q">Circuit components</label><input type="text" id="circuit-q" name="circuit" placeholder="e.g. DHT11 to Arduino Uno…" autocomplete="off"><button type="submit" class="secondary">Advise</button></form>
         <div id="circuit-result" class="circuit-result" aria-live="polite"></div>
