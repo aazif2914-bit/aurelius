@@ -87,7 +87,7 @@ def redact_reply(text: str, reply: str) -> str:
 
 
 def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
-             attachments: list[dict] | None = None) -> dict:
+             attachments: list[dict] | None = None, early_voice: bool = False, wait_for_speech: bool = False) -> dict:
     global _active_turns
     text = text.strip()
     private = private_input(text)
@@ -98,7 +98,19 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
     with _lock:
         _active_turns += 1
     token = active_thread.set(thread_id)
+    from .speech_stream import EarlySpeech, current_speech
+
+    delivery_stream = None
+    speech_token = current_speech.set(None)
     try:
+        if early_voice and not private and not attachments:
+            from .config import interaction_settings
+            from .ears import _should_speak
+
+            if interaction_settings()["early_speech"] and _should_speak(brain):
+                delivery_stream = EarlySpeech(brain, text)
+                current_speech.set(delivery_stream)
+
         from .actions import ActionResult, action_result, requires_local_review
         from .ears import strip_leading_wake_word
         from .persona import companion_detail, delivery_for
@@ -128,6 +140,8 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
         names = [item["name"] for item in attachments or []] if not private else []
         turn = {"text": "" if private else text, "reply": reply, "channel": channel,
                 "thread_id": thread_id, "attachment_names": names}
+        if delivery_stream and delivery_stream.finish(reply, wait=wait_for_speech):
+            turn["spoken_early"] = True
         if channel in ("text", "voice") and not private:
             turn["delivery"] = delivery_for(text, reply)
         if outcome:
@@ -143,6 +157,9 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                 turn["history_warning"] = "This exchange couldn’t be saved."
         return turn
     finally:
+        if delivery_stream:
+            delivery_stream.finish(None)
+        current_speech.reset(speech_token)
         active_thread.reset(token)
         with _lock:
             _active_turns -= 1

@@ -17,7 +17,7 @@ UI_DIR = Path(__file__).resolve().parent / "ui"
 PAGE = (UI_DIR / "index.html").read_text(encoding="utf-8").replace(
     "__ZENO_STYLE__", (UI_DIR / "interface.css").read_text(encoding="utf-8")
 ).replace("__ZENO_SCRIPT__", "\n".join((UI_DIR / name).read_text(encoding="utf-8")
-                                       for name in ("app.js", "studio.js", "presence.js")))
+                                       for name in ("app.js", "studio.js", "system.js", "presence.js")))
 
 # Exact allowlist: never expose config, state, or arbitrary filesystem paths.
 ASSETS = {
@@ -106,6 +106,21 @@ def make_handler(brain):
                 from .studio import summary
 
                 return self._json(summary(m))
+            if u.path == "/api/system-console":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Open System in the local Zeno window."}, 403)
+                from .config import interaction_settings
+                from .providers.ollama import status as ollama_status
+                from .providers.router import route_status
+                from .workstation import system_status
+                from .voice import current_profile
+                from .ears import streaming_status
+
+                speech = streaming_status()
+                return self._json({"host": system_status(include_battery=False), "routing": route_status(),
+                                   "ollama": ollama_status(), "interaction": interaction_settings(),
+                                   "voice": {"phase": speech.get("phase"), "engine": speech.get("engine"),
+                                             "profile": current_profile()}})
             if u.path == "/api/status":
                 return self._json({"facts": m.fact_count(), "knowledge": m.knowledge_count(),
                                    "pending_approvals": len(m.pending_approvals()), "watchers": m.list_watchers()})
@@ -307,6 +322,15 @@ def make_handler(brain):
                     pass
 
         def _post(self, path, body):
+            if path == "/api/system-console/settings":
+                if not self._studio_allowed():
+                    return self._json({"error": "Open System in the local Zeno window."}, 403)
+                from .config import set_interaction
+
+                try:
+                    return self._json({"interaction": set_interaction(body)})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
             if path.startswith("/api/studio/"):
                 if not self._studio_allowed():
                     return self._json({"error": "Open Workspace from the local Zeno dashboard."}, 403)
@@ -404,8 +428,9 @@ def make_handler(brain):
                     attachments = text_attachments(body.get("attachments", []))
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
-                turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments)
-                self._speak_turn(text, turn["reply"], turn.get("delivery", "natural"))
+                turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments, early_voice=True)
+                if not turn.get("spoken_early"):
+                    self._speak_turn(text, turn["reply"], turn.get("delivery", "natural"))
                 return self._json(turn)
             if path == "/api/mic/set":
                 from .ears import set_mic_enabled
@@ -435,8 +460,9 @@ def make_handler(brain):
                 heard = result["text"]
                 turn = {"text": "" if private_input(heard) else heard, "reply": None}
                 if execute:
-                    turn = run_turn(brain, heard, "voice", thread_id=thread_id)
-                    self._speak_turn(heard, turn["reply"], turn.get("delivery", "natural"))
+                    turn = run_turn(brain, heard, "voice", thread_id=thread_id, early_voice=True)
+                    if not turn.get("spoken_early"):
+                        self._speak_turn(heard, turn["reply"], turn.get("delivery", "natural"))
                 return self._json({"ok": True, **turn, "engine": result.get("engine", "")})
             if path == "/api/audio/settings":
                 from .config import set_audio_devices

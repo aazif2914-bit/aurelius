@@ -22,7 +22,7 @@ OPENAI_COMPAT = {
     "nvidia": ("https://integrate.api.nvidia.com/v1", "meta/llama-3.1-8b-instruct"),
     "opencode": ("https://opencode.ai/zen/v1", "big-pickle"),
 }
-GEMINI_DEFAULT = "gemini-2.0-flash"
+GEMINI_DEFAULT = "gemini-3.5-flash-lite"
 CLAUDE_DEFAULT = "claude-sonnet-4-5"
 
 

@@ -143,6 +143,26 @@ def set_audio_devices(input_device: str = "", output_device: str = "") -> dict:
     return audio
 
 
+def interaction_settings() -> dict:
+    value = load_settings().get("interaction")
+    block = value if isinstance(value, dict) else {}
+    return {"early_speech": block.get("early_speech", True) is True,
+            "prefer_ollama": block.get("prefer_ollama", False) is True}
+
+
+@_mutates_settings
+def set_interaction(update: dict) -> dict:
+    cfg = _read_json(CONFIG_DIR / "config.json")
+    block = interaction_settings()
+    for key, value in update.items():
+        if key not in block or type(value) is not bool:
+            raise ValueError("Choose an available on/off preference.")
+        block[key] = value
+    cfg["interaction"] = block
+    _write_settings(cfg)
+    return block
+
+
 def companion_settings() -> dict:
     """Always-listening spoken-reply settings with safe defaults."""
     raw = load_settings().get("companion")

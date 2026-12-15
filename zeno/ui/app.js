@@ -79,9 +79,9 @@ async function busy(button, label, fn) {
   const saved=Array.from(button.childNodes);button.disabled=true;button.setAttribute('aria-busy','true');button.textContent=label;
   try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
 }
-const titles={overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
+const titles={system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -782,7 +782,7 @@ async function backendListen(){
   backendListening=true;setError('command-error');refreshAppState();
   showExchange(null);
   try{
-    const result=await api('/api/listen',{timeout_s:10,execute:true,thread_id:id},55000);
+    const result=await api('/api/listen',{timeout_s:10,execute:true,thread_id:id},80000);
     if(id===currentThread){
       const saved=result.id&&activeView==='home' ? (await loadConversation())?.some(turn=>turn.id===result.id) : false;
       if(id===currentThread){

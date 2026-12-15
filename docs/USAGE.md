@@ -468,3 +468,27 @@ when no shared database exists.
 
 Zeno can adjust pace and pitch for clear conversational cues. It uses the
 words you say or type for this, with normal delivery as the default.
+## Offline fallback and early speech
+
+Open **System** from the Workspace menu or System overview for model routes,
+temporary provider cooldowns, recent request timings, and local resources.
+
+- **Ollama:** Start the Windows app and install the lightweight model with
+  `ollama pull qwen3.5:0.8b`. Auto routing falls back to it for ordinary text
+  when the API and OpenCode routes fail. Turn on **Prefer Ollama for everyday
+  questions** to try the local model first. Code and tool requests keep their
+  existing routes. The Windows ZIP does not include the Ollama service or
+  model. The Ollama model unloads after each reply to free memory.
+- **Speech delivery:** **Speak as soon as the first sentence is ready** works
+  with eligible streaming text routes, including Ollama and compatible keyed
+  providers. It keeps your selected Zeno voice. OpenCode installations that
+  return completed text keep normal playback. A partial stream is not
+  automatically sent to another provider. Disable the setting for completed
+  reply playback.
+- **Cloud quotas:** Automatic routing respects rate-limit cooldowns and can
+  fall back without retrying the same key. Provider limits still apply.
+  Common credential patterns are masked before the text router forwards a
+  prompt. Screening is best effort and does not inspect images.
+
+This update does not add biometric speaker identification, OpenUltron's
+training/evaluation framework, or full OpenUltron tool parity.

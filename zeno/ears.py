@@ -489,8 +489,8 @@ def start_hotkey(brain, combo: str = "ctrl+space") -> dict:
         try:
             res = listen_for_turn(timeout_s=12)
             if res.get("ok") and res.get("text") and capture_is_current(res["epoch"]):
-                turn = run_turn(brain, res["text"], "voice")
-                if turn["text"]:
+                turn = run_turn(brain, res["text"], "voice", early_voice=True, wait_for_speech=True)
+                if turn["text"] and not turn.get("spoken_early"):
                     _speak_reply(brain, turn["reply"], turn.get("delivery", "natural"))
         finally:
             _hotkey_state["busy"] = False
@@ -726,9 +726,11 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
     _stream_state["last_command"] = "" if private_input(directive) else directive[:200]
     reply = ""
     delivery = "natural"
+    early = False
     try:
         brain._speaking = True
-        turn = run_turn(brain, directive, "voice")
+        turn = run_turn(brain, directive, "voice", early_voice=True, wait_for_speech=True)
+        early = turn.get("spoken_early", False)
         reply = turn["reply"]
         delivery = turn.get("delivery", "natural")
     except Exception:
@@ -737,7 +739,7 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
         try:
             _stream_state["last_reply"] = " ".join((reply or "").split())[:300]
             _stream_state["companion_turns"] = int(_stream_state.get("companion_turns") or 0) + 1
-            if not private_input(directive):
+            if not early and not private_input(directive):
                 _speak_reply(brain, reply, delivery)
         finally:
             brain._speaking = False
@@ -772,15 +774,18 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
             _stream_state["turns"] = int(_stream_state.get("turns") or 0) + 1
             reply = ""
             delivery = "natural"
+            early = False
             try:
                 brain._speaking = True
-                turn = run_turn(brain, text, "voice")
+                turn = run_turn(brain, text, "voice", early_voice=True, wait_for_speech=True)
+                early = turn.get("spoken_early", False)
                 reply = turn["reply"]
                 delivery = turn.get("delivery", "natural")
             except Exception:
                 reply = ""
             finally:
-                _speak_reply(brain, reply, delivery)
+                if not early:
+                    _speak_reply(brain, reply, delivery)
                 brain._speaking = False
             return
         _handle_utterance(brain, text, heard_at)

@@ -50,3 +50,30 @@ def is_free_limit_text(text: str) -> bool:
 
 def finish(text: str, model: str, via: str) -> dict:
     return {"content": (text or "").strip(), "model": model, "via": via, "tool_calls": []}
+
+reply_text_sink = ContextVar("reply_text_sink", default=None)
+
+
+def collect_reply(chunks, model: str, via: str) -> dict:
+    """Retain a partial stream if it disconnects so another route cannot repeat it."""
+    fragments = []
+    sink = reply_text_sink.get()
+    interrupted = False
+    try:
+        for chunk in chunks:
+            if not isinstance(chunk, str) or not chunk:
+                continue
+            fragments.append(chunk)
+            if sink:
+                sink(chunk)
+    except Exception:
+        if not "".join(fragments).strip():
+            raise
+        interrupted = True
+    text = "".join(fragments).strip()
+    if not text:
+        raise ProviderError("bad_reply", "This route returned no response.")
+    result = finish(text, model, via)
+    if interrupted:
+        result["incomplete"] = True
+    return result

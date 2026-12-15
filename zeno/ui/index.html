@@ -26,6 +26,7 @@
     <a href="#automation" data-view="automation"><span data-icon="clock"></span><span class="nav-text">Automations</span></a>
     <a href="#workflows" data-view="army"><span data-icon="flow"></span><span class="nav-text">Workflows</span></a>
     <a href="#studio" data-view="studio"><span data-icon="layers"></span><span class="nav-text">Workspace</span></a>
+    <a href="#system" data-view="system"><span data-icon="screen"></span><span class="nav-text">System</span></a>
     <a href="#tools" data-view="tools"><span data-icon="cpu"></span><span class="nav-text">Tools</span></a>
     <a href="#devices" data-view="devices"><span data-icon="plug"></span><span class="nav-text">Devices</span></a>
   </nav>
@@ -173,6 +174,41 @@
         <div id="army-departments" class="dept-grid" aria-live="polite"></div>
         <div class="section-heading"><h2>Recent runs</h2></div>
         <div id="army-objectives" class="item-list"></div>
+      </section>
+      <section class="view ops" id="view-system" aria-labelledby="ops-title" hidden>
+        <header class="ops-header">
+          <div><h1 id="ops-title">System console</h1><p id="ops-current" role="status">Waiting for the first reply.</p></div>
+          <button class="secondary" type="button" id="ops-refresh">Refresh</button>
+        </header>
+        <div class="ops-console">
+          <section class="ops-main" aria-labelledby="ops-routes-heading">
+            <div class="ops-signal"><span class="ops-signal-dot" aria-hidden="true"></span><h2 id="ops-routes-heading">Model routing</h2></div>
+            <div class="ops-readout"><span>Last model</span><strong id="ops-model">—</strong></div>
+            <div class="ops-route-list" id="ops-routes"></div>
+            <h3>Recent requests</h3>
+            <div class="ops-log" id="ops-activity"></div>
+          </section>
+          <aside class="ops-side" aria-label="Local controls">
+            <section class="ops-panel">
+              <h2>Offline engine</h2><p id="ops-ollama" role="status">Checking Ollama…</p>
+              <code id="ops-install" hidden>ollama pull qwen3.5:0.8b</code>
+              <label class="ops-switch"><input type="checkbox" id="ops-local"> Prefer Ollama for everyday questions</label>
+            </section>
+            <section class="ops-panel">
+              <h2>Speech delivery</h2><p id="ops-profile" role="status">Checking voice profile…</p>
+              <label class="ops-switch"><input type="checkbox" id="ops-early"> Speak as soon as the first sentence is ready</label>
+              <p class="muted">Works on routes that stream text.</p><a class="text-link" href="#voice">Choose a voice</a>
+            </section>
+            <section class="ops-panel" aria-label="Laptop resources">
+              <h2>Local resources</h2><dl class="ops-metrics">
+                <dt>Memory in use</dt><dd id="ops-ram">—</dd>
+                <dt>Free disk</dt><dd id="ops-disk">—</dd>
+                <dt>CPU threads</dt><dd id="ops-cpu">—</dd>
+              </dl>
+            </section>
+          </aside>
+        </div>
+        <p class="inline-error" id="ops-error" role="alert" hidden></p>
       </section>
       <section class="view studio" id="view-studio" aria-labelledby="studio-heading" hidden>
         <header class="studio-mast">
@@ -349,6 +385,7 @@
     <dialog class="drawer right-drawer context-rail" id="context-rail" aria-label="System overview">
       <header class="drawer-heading"><h2>System overview</h2><button type="button" class="icon-button" data-close="context-rail" aria-label="Close system overview"><span data-icon="close"></span></button></header>
       <div class="overview-scroll" tabindex="0" role="region" aria-label="System overview content">
+      <p><a class="text-link" href="#system">Open System console <span aria-hidden="true">↗</span></a></p>
       <div class="connection-status"><span class="status-dot" id="connection-dot"></span><strong id="connection-status">Connecting…</strong></div><p class="rail-description" id="connection-description">Checking the local workspace.</p>
       <div class="rail-section"><div class="rail-heading"><h2>Your workspace</h2><span data-icon="layers"></span></div><a href="#memory" class="metric-row"><span>Saved facts</span><strong id="facts-count">–</strong></a><div class="metric-row"><span>Learned items</span><strong id="knowledge-count">–</strong></div><a href="#automation" class="metric-row"><span>Active watchers</span><strong id="watcher-count">–</strong></a></div>
       <div class="rail-section"><div class="rail-heading"><h2>Services</h2><span data-icon="plug"></span></div><div id="rail-services"><p class="muted">Checking services…</p></div></div>

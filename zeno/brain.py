@@ -184,10 +184,17 @@ class Brain:
         user_prompt += ("\n\nCURRENT REQUEST (answer this directly; earlier material is context only):\n"
                         + user_text)
         try:
-            from .providers.base import reply_budget
+            from .providers.base import reply_budget, reply_text_sink
+            from .speech_stream import current_speech
 
-            with reply_budget(32 if routing_purpose(user_text) == "chat" else None):
-                res = call_brain(user_prompt, system=system, purpose=routing_purpose(user_text))
+            purpose = routing_purpose(user_text)
+            early = current_speech.get() if purpose == "chat" and not use_screen and not attachments else None
+            token = reply_text_sink.set(early.feed if early else None)
+            try:
+                with reply_budget(32 if purpose == "chat" else None):
+                    res = call_brain(user_prompt, system=system, purpose=purpose)
+            finally:
+                reply_text_sink.reset(token)
             raw = res.get("content") or ""
         except ProviderError as e:
             self.memory.audit("zeno", "chat_failed", str(e)[:200])
@@ -195,7 +202,10 @@ class Brain:
                 return ActionResult("The AI connection didn’t answer, so I couldn’t review the files.", "failed")
             return ActionResult("I can still help with local tools and memory. The AI connection "
                                 "didn’t answer. You can check it in Connections.", "failed")
-        return compose_grounded_reply(raw, sources)
+        reply = compose_grounded_reply(raw, sources)
+        if res.get("incomplete"):
+            return ActionResult(reply + "\n\nThe model connection stopped before the reply finished.", "partial")
+        return reply
 
     # -- commands -------------------------------------------------------------
     def handle(self, text: str) -> str:
@@ -292,6 +302,15 @@ class Brain:
                 except ValueError as e:
                     return f"Boss: {e}"
                 return f"Autonomy: {bits[1]} = {pol[bits[1]]}, Boss."
+        clock_question = low.rstrip("?.!")
+        if clock_question in {"what time is it", "current time", "time now",
+                              "what is today's date", "what's today's date", "today's date"}:
+            from datetime import datetime
+
+            local_time = datetime.now().astimezone()
+            if clock_question in {"what time is it", "current time", "time now"}:
+                return f"It’s {local_time.strftime('%I:%M %p').lstrip('0')}."
+            return f"Today is {local_time.strftime('%A, %B')} {local_time.day}, {local_time.year}."
         if low.startswith("remember:") or low.startswith("remember "):
             fact = t[9:].strip()
             if not fact:

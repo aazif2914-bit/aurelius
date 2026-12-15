@@ -5,11 +5,17 @@ import hashlib
 import math
 import re
 import time
+import threading
+from collections import deque
+from time import monotonic as trace_clock
 
-from ..config import load_settings, resolve_key
+from ..config import interaction_settings, load_settings, resolve_key
 from ..persona import SYSTEM_PROMPT, is_persona_leak
-from .base import ProviderError
+from ..private_text import mask_secrets
+from .base import ProviderError, is_free_limit_text, reply_budget, reply_text_sink
 from .direct import call_direct
+from .ollama import call_ollama
+from .streaming import call_streaming
 from .opencode_local import call_local
 from .opencode_service import call_service
 
@@ -22,6 +28,52 @@ _CODING = re.compile(
 )
 _cooldown: dict[tuple[str, bytes], float] = {}
 
+_route_lock = threading.RLock()
+_route_history = deque(maxlen=16)
+_service_cooldown: dict[str, float] = {}
+
+
+def route_status() -> dict:
+    with _route_lock:
+        now = time.monotonic()
+        paused = {name: math.ceil(end - now) for (name, _), end in _cooldown.items() if end > now}
+        paused.update({name: math.ceil(end - now) for name, end in _service_cooldown.items() if end > now})
+        return {"activity": list(_route_history), "cooldowns": paused}
+
+
+def _record(route, outcome, since, result=None):
+    with _route_lock:
+        _route_history.appendleft({"route": route, "outcome": outcome,
+                                   "model": str((result or {}).get("model", ""))[:80],
+                                   "ms": round((trace_clock() - since) * 1000),
+                                   "at": time.time()})
+
+
+def _closed(route: str) -> bool:
+    with _route_lock:
+        deadline = _service_cooldown.get(route)
+        return deadline is not None and deadline > time.monotonic()
+
+
+def _pause_service(route: str, error) -> None:
+    if (getattr(error, "kind", "") in ("rate_limit", "free_limit") or
+            "HTTP 429" in str(error) or is_free_limit_text(str(error))):
+        with _route_lock:
+            _service_cooldown[route] = time.monotonic() + 60
+
+
+def _try(route: str, call):
+    started = trace_clock()
+    try:
+        result = call()
+    except Exception as error:
+        if route.startswith("opencode-"):
+            _pause_service(route, error)
+        _record(route, getattr(error, "kind", "unavailable"), started)
+        raise
+    _record(route, "partial" if result.get("incomplete") else "answered", started, result)
+    return result
+
 
 def routing_purpose(text: str) -> str:
     """Classify the current request without an extra model call."""
@@ -32,6 +84,7 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                image_b64: str | None = None, model: str | None = None,
                provider: str | None = None, mode: str | None = None,
                purpose: str | None = None, *, text_only: bool = False) -> dict:
+    prompt = mask_secrets(prompt)
     cfg = load_settings()
     mode = (mode or cfg.get("mode") or "auto").lower()
     system = system if system is not None else SYSTEM_PROMPT
@@ -39,16 +92,38 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
     errors: list[str] = []
 
     def ask_direct(name: str) -> dict:
-        result = call_direct(name, prompt, system, tools=tools, image_b64=image_b64)
+        result = _try(name, lambda: call_streaming(name, prompt, system)
+                      if reply_text_sink.get() is not None and not tools and not image_b64
+                      else call_direct(name, prompt, system, tools=tools, image_b64=image_b64))
         if not result.get("content") and not result.get("tool_calls"):
             raise ProviderError("bad_reply", f"{name}: empty reply")
         if not tools and is_persona_leak(result.get("content", "")):
-            raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
+            if reply_text_sink.get() is None:
+                raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
         return result
 
     if provider:
         return call_direct(provider, prompt, system, tools=tools, image_b64=image_b64)
     purpose = purpose or routing_purpose(prompt)
+    offline_eligible = not tools and not image_b64 and purpose != "complex"
+    offline_attempted = False
+
+    def offline():
+        nonlocal offline_attempted
+        offline_attempted = True
+        # An exhausted remote deadline must leave the offline fallback a chance to start.
+        with reply_budget(32):
+            return _try("ollama-local", lambda: call_ollama(prompt, system))
+
+    if mode == "ollama" or (mode == "auto" and offline_eligible and interaction_settings()["prefer_ollama"]):
+        if not offline_eligible:
+            raise ProviderError("unavailable", "Ollama is reserved for ordinary text requests.")
+        try:
+            return offline()
+        except Exception as error:
+            errors.append("Ollama: offline model unavailable")
+            if mode == "ollama":
+                raise ProviderError(getattr(error, "kind", "unavailable"), errors[-1]) from error
     if mode == "direct" or (mode == "auto" and purpose != "complex" and not tools):
         for name in DIRECT_ORDER:
             key = resolve_key(name)
@@ -67,7 +142,8 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     delay = error.retry_after_s
                     if delay is None or not math.isfinite(delay):
                         delay = 60
-                    _cooldown[identity] = time.monotonic() + max(1, delay)
+                    with _route_lock:
+                        _cooldown[identity] = time.monotonic() + max(1, delay)
                     errors.append(f"{name}: rate limited")
                 else:
                     errors.append(f"{name}: API request failed")
@@ -80,19 +156,28 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
         raise ProviderError("unavailable", "This surface supports text generation only.")
     if mode in ("auto", "service"):
         try:
+            if _closed("opencode-desktop"):
+                raise ProviderError("cooldown", "OpenCode Desktop cooling down.")
             if text_only:
-                return call_service(prompt, system, model_id, text_only=True)
-            return call_service(prompt, system, model_id, image_b64=image_b64, tools=tools)
+                return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, text_only=True))
+            return _try("opencode-desktop", lambda: call_service(prompt, system, model_id, image_b64=image_b64, tools=tools))
         except Exception as error:
             errors.append(f"OpenCode desktop: {error}")
             if mode == "service":
                 raise ProviderError("unavailable", errors[-1]) from error
     if mode in ("auto", "local") and not image_b64 and not text_only:
         try:
-            return call_local(prompt, system, cfg.get("free_models") or [model_id],
-                              cfg.get("local_url") or "", tools=tools)
+            if _closed("opencode-local"):
+                raise ProviderError("cooldown", "OpenCode local service cooling down.")
+            return _try("opencode-local", lambda: call_local(prompt, system, cfg.get("free_models") or [model_id],
+                        cfg.get("local_url") or "", tools=tools))
         except Exception as error:
             errors.append(f"OpenCode local: {error}")
     elif mode == "local":
         errors.append("Local OpenCode does not support images")
+    if mode == "auto" and offline_eligible and not offline_attempted:
+        try:
+            return offline()
+        except Exception:
+            errors.append("Ollama: offline model unavailable")
     raise ProviderError("unavailable", "No route answered. " + " | ".join(errors))
