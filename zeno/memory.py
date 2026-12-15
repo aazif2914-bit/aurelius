@@ -7,6 +7,7 @@ answers can cite it and the grounding verifier can check against it.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
 import threading
@@ -14,7 +15,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import DATA_DIR, ROOT
 from .conversation import private_input, redact_command, redact_reply
 
 SCHEMA = """
@@ -42,6 +43,10 @@ CREATE TABLE IF NOT EXISTS conversation (
     reply TEXT NOT NULL,
     channel TEXT NOT NULL,
     created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS companion_session (
+    id INTEGER PRIMARY KEY CHECK (id=1),
+    thread_id INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS conversation_threads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,19 +132,40 @@ def _hash(text: str, source: str) -> str:
     return hashlib.sha256(f"{source}\x00{text.strip().lower()}".encode()).hexdigest()[:32]
 
 
+def _workspace_database() -> Path:
+    """Keep desktop builds from creating a new memory database on every update."""
+    import sys
+
+    if not getattr(sys, "frozen", False):
+        return DATA_DIR / "zeno.db"
+    for root in ROOT.parents:
+        if (root / "main.py").is_file() and (root / "zeno" / "memory.py").is_file():
+            return root / "data" / "zeno.db"
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return base / "Zeno" / "data" / "zeno.db"
+    return Path.home() / ".local" / "share" / "zeno" / "zeno.db"
+
+
+def _carry_over_database(destination: Path) -> None:
+    if destination.exists():
+        return
+    # Use SQLite backup so a previous process's committed WAL data is included.
+    for candidate in (DATA_DIR / "zeno.db", DATA_DIR / "aurelius.db"):
+        if candidate == destination or not candidate.is_file():
+            continue
+        with sqlite3.connect(candidate.resolve().as_uri() + "?mode=ro", uri=True) as source:
+            with sqlite3.connect(destination) as target:
+                source.backup(target)
+        return
+
+
 class Memory:
     def __init__(self, db_path: Path | None = None):
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        self.db_path = db_path or (DATA_DIR / "zeno.db")
-        # One-time rename migration (default DB only): carry memory over
-        # from the pre-rename database name.
-        _legacy = DATA_DIR / "aurelius.db"
-        if db_path is None and not self.db_path.exists() and _legacy.exists():
-            try:
-                import shutil as _sh
-                _sh.copyfile(str(_legacy), str(self.db_path))
-            except Exception:
-                pass
+        self.db_path = db_path if db_path is not None else _workspace_database()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        if db_path is None:
+            _carry_over_database(self.db_path)
         # check_same_thread=False + RLock (below) lets the threaded dashboard
         # share this connection safely; every public method is serialized.
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
@@ -172,7 +198,8 @@ class Memory:
         for _name in ("remember", "recall", "fact_count", "save_turn",
                       "recent_turns", "recall_turns", "clear_turns", "add_knowledge",
                       "list_threads", "get_thread", "create_thread", "update_thread",
-                      "delete_thread", "thread_turns",
+                      "delete_thread", "thread_turns", "active_conversation", "set_active_conversation",
+                      "save_companion_detail", "companion_details",
                       "knowledge_seen", "knowledge_count", "youtube_captions_known", "save_youtube", "add_watcher",
                       "list_watchers", "approve_watcher", "touch_watcher",
                       "request_action", "pending_approvals", "decide", "get_approval",
@@ -214,6 +241,20 @@ class Memory:
             " VALUES (?,?,?,?,?)", (text, source, topic, h, time.time()))
         self.conn.commit()
         return int(cur.lastrowid or 0) if cur.rowcount else -1
+
+    def save_companion_detail(self, topic: str, value: str) -> None:
+        source = "companion profile"
+        fact = f"My {topic} is {value}."
+        with self.conn:
+            self.conn.execute("DELETE FROM facts WHERE source=? AND topic=? AND hash<>?",
+                              (source, topic, _hash(fact, source)))
+            self.conn.execute("INSERT OR IGNORE INTO facts(text,source,topic,hash,created_at) "
+                              "VALUES (?,?,?,?,?)", (fact, source, topic, _hash(fact, source), time.time()))
+
+    def companion_details(self) -> list[dict]:
+        rows = self.conn.execute("SELECT * FROM facts WHERE source=? ORDER BY id DESC LIMIT 6",
+                                 ("companion profile",)).fetchall()
+        return [dict(row) for row in rows]
 
     def recall(self, query: str = "", limit: int = 12) -> list[dict]:
         words = [w for w in (query or "").replace("?", " ").split() if len(w) > 2]
@@ -308,6 +349,25 @@ class Memory:
         row = self.conn.execute("SELECT * FROM conversation_threads WHERE id=?", (thread_id,)).fetchone()
         return dict(row) if row else None
 
+    def active_conversation(self) -> int:
+        row = self.conn.execute("SELECT thread_id FROM companion_session WHERE id=1").fetchone()
+        if row is not None:
+            return row[0] if self.get_thread(row[0]) is not None else 0
+        row = self.conn.execute(
+            "SELECT c.thread_id FROM conversation c WHERE NOT private_input(c.text) "
+            "AND (c.thread_id=0 OR EXISTS (SELECT 1 FROM conversation_threads t WHERE t.id=c.thread_id)) "
+            "ORDER BY c.id DESC LIMIT 1"
+        ).fetchone()
+        return row[0] if row else 0
+
+    def set_active_conversation(self, thread_id: int) -> bool:
+        if self.get_thread(thread_id) is None:
+            return False
+        with self.conn:
+            self.conn.execute("INSERT INTO companion_session(id,thread_id) VALUES (1,?) "
+                              "ON CONFLICT(id) DO UPDATE SET thread_id=excluded.thread_id", (thread_id,))
+        return True
+
     def create_thread(self) -> dict:
         now = time.time()
         with self.conn:
@@ -329,6 +389,7 @@ class Memory:
         with self.conn:
             result = self.conn.execute("DELETE FROM conversation_threads WHERE id=?", (thread_id,))
             self.conn.execute("DELETE FROM conversation WHERE thread_id=?", (thread_id,))
+            self.conn.execute("UPDATE companion_session SET thread_id=0 WHERE thread_id=?", (thread_id,))
         return bool(result.rowcount)
 
     def recall_turns(self, query: str, limit: int = 6, thread_id: int | None = None) -> list[dict]:
@@ -352,6 +413,7 @@ class Memory:
         with self.conn:
             result = self.conn.execute("DELETE FROM conversation")
             self.conn.execute("DELETE FROM conversation_threads")
+            self.conn.execute("DELETE FROM companion_session")
         return result.rowcount
 
     # -- knowledge (learned items) ---------------------------------------

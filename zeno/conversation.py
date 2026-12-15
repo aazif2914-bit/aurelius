@@ -86,23 +86,38 @@ def redact_reply(text: str, reply: str) -> str:
     return reply
 
 
-def run_turn(brain, text: str, channel: str, *, thread_id: int = 0,
+def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
              attachments: list[dict] | None = None) -> dict:
     global _active_turns
     text = text.strip()
     private = private_input(text)
+    if thread_id is None:
+        from .memory import Memory
+
+        thread_id = brain.memory.active_conversation() if isinstance(brain.memory, Memory) else 0
     with _lock:
         _active_turns += 1
     token = active_thread.set(thread_id)
     try:
         from .actions import ActionResult, action_result, requires_local_review
         from .ears import strip_leading_wake_word
+        from .persona import companion_detail, delivery_for
 
         _, command = strip_leading_wake_word(text)
+        detail = companion_detail(command) if not private and not attachments else None
+        from .memory import Memory
+
         if channel == "voice" and (private or requires_local_review(command)):
             reply = ActionResult("Use the dashboard to review approvals or manage credentials.", "failed")
         elif attachments and private:
             reply = ActionResult("Use Connections to manage credentials. The files weren’t sent.", "failed")
+        elif detail and isinstance(brain.memory, Memory):
+            topic, value = detail
+            brain.memory.save_companion_detail(topic, value)
+            if topic == "name":
+                reply = ActionResult(f"I’ll remember, {value}.", "done")
+            else:
+                reply = ActionResult(f"Got it. I’ve saved your preference for {value}.", "done")
         elif attachments:
             reply = action_result(brain.chat(text, attachments=attachments))
         else:
@@ -113,6 +128,8 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int = 0,
         names = [item["name"] for item in attachments or []] if not private else []
         turn = {"text": "" if private else text, "reply": reply, "channel": channel,
                 "thread_id": thread_id, "attachment_names": names}
+        if channel in ("text", "voice") and not private:
+            turn["delivery"] = delivery_for(text, reply)
         if outcome:
             turn.update(status=outcome, approval_id=approval_id)
         if text and not private:

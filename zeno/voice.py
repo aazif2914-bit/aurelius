@@ -337,12 +337,22 @@ def estimate_pitch_hz(samples: list[float], sr: int) -> float:
 
 # ── synthesis engines (each writes a wav; Edge decodes via miniaudio/ffmpeg) ─
 
+# Chosen per reply; voice previews and manual speech keep the selected profile.
+spoken_delivery: ContextVar[str] = ContextVar("spoken_delivery", default="natural")
+_DELIVERY = {
+    "gentle": (-1, "-7%", "-4Hz", "lower"),
+    "bright": (1, "+5%", "+8Hz", "higher"),
+}
+
+
 def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
     if sys.platform != "win32":
         return False
     script = Path(__file__).parent / "sapi_synth.ps1"
     if not script.exists():
         return False
+    rate_delta, _, _, pitch = _DELIVERY.get(spoken_delivery.get(), (0, "", "", "normal"))
+    rate = max(-10, min(10, int(profile.get("rate", -1)) + rate_delta))
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
                                      encoding="utf-8") as tf:
         tf.write(text)
@@ -353,7 +363,7 @@ def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
              "-File", str(script), "-TextFile", text_file,
              "-OutFile", str(out_wav),
              "-VoiceName", str(profile.get("sapi_voice") or ""),
-             "-Rate", str(int(profile.get("rate", -1)))],
+             "-Rate", str(rate), "-Pitch", pitch],
             capture_output=True, text=True, timeout=8)
         return r.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
     except Exception:
@@ -398,8 +408,11 @@ def _synth_edge(text: str, profile: dict, out_wav: Path) -> bool:
 
         async def _run():
             kwargs = {}
-            if profile.get("edge_rate"):
-                kwargs["rate"] = str(profile["edge_rate"])
+            _, rate, pitch, _ = _DELIVERY.get(spoken_delivery.get(), (0, "", "", ""))
+            if rate or profile.get("edge_rate"):
+                kwargs["rate"] = rate or str(profile["edge_rate"])
+            if pitch:
+                kwargs["pitch"] = pitch
             await edge_tts.Communicate(
                 text, str(profile.get("edge_voice") or "en-GB-RyanNeural"),
                 **kwargs).save(str(out_wav) + ".mp3")

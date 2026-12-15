@@ -450,3 +450,21 @@ Phone access uses local HTTP. Use it only on a trusted network and keep
 sensitive messages out of the phone view. Pairings last until Zeno closes
 or you stop phone access. To remove a single paired phone, use **Forget
 device** in the pairing panel. The USB integration remains available separately.
+
+## Conversation continuity and voice delivery
+
+Zeno resumes the selected desktop conversation after a restart. Talk, wake
+word, and the voice hotkey use that conversation too. Use **New chat** to
+start a separate thread. Preferences you state directly, such as “My name is
+Mira” or “I prefer concise answers,” are saved as **companion profile**
+memories and carry across threads. Review them in **Memory**, or remove them
+from **Privacy & activity → Memory by source**. For other facts, say
+“Remember:” followed by what you want saved.
+
+Source runs and Windows builds inside the same Zeno project share its
+`data/zeno.db`. A standalone Windows build stores its database in
+`%LOCALAPPDATA%/Zeno/data` and copies its legacy database on first launch
+when no shared database exists.
+
+Zeno can adjust pace and pitch for clear conversational cues. It uses the
+words you say or type for this, with normal delivery as the default.

@@ -118,9 +118,8 @@ function route() {
   if(activeView!=='home')for(const id of ['transcript-panel','quick-panel','context-rail'])if($(id).open)$(id).close();
   if(activeView==='memory') $('memory-query').value=new URLSearchParams(params).get('q')||'';
   if(activeView==='home'){
-    const id=Number(new URLSearchParams(params).get('thread'));
-    selectThread(Number.isSafeInteger(id)&&id>0?id:0);
-    loadConversation();loadReminders();
+    openHomeConversation(params);
+    loadReminders();
   }
   if(viewLoaders[activeView]) viewLoaders[activeView]();
 }
@@ -142,7 +141,7 @@ $('new-chat').addEventListener('click',async e=>{
 });
 document.querySelectorAll('[data-compose]').forEach(el=>el.addEventListener('click',()=>compose(el.dataset.compose)));
 document.querySelectorAll('[data-command]').forEach(el=>el.addEventListener('click',()=>{
-  if(chatBusy||backendListening||readingFiles){notify('Wait for the current request.');return;}
+  if(resumingThread||chatBusy||backendListening||readingFiles){notify('Wait for the current request.');return;}
   if(selectedFiles.length||$('q').value.trim()){notify('Finish or clear your current draft first.');return;}
   compose(el.dataset.command);$('command-form').requestSubmit();
 }));
@@ -167,10 +166,10 @@ function refreshAppState(){
   $('state-badge-text').textContent={offline:'OFFLINE',speaking:'SPEAKING',thinking:'WORKING',listening:'LISTENING',online:'LOCAL'}[state];
   $('presence-link').textContent=appConnected?'Connected locally':'Disconnected';
   $('wake-label').textContent=serverWakeActive?'Wake word on':'Wake word off';
-  $('speak-now').disabled=backendListening||chatBusy||companionSettings.mic_enabled===false;
+  $('speak-now').disabled=resumingThread||backendListening||chatBusy||companionSettings.mic_enabled===false;
   $('speak-now').setAttribute('aria-busy',String(backendListening));
-  $('send').disabled=chatBusy||backendListening||readingFiles;
-  $('attach-file').disabled=chatBusy||backendListening||readingFiles;
+  $('send').disabled=resumingThread||chatBusy||backendListening||readingFiles;
+  $('attach-file').disabled=resumingThread||chatBusy||backendListening||readingFiles;
 }
 function setConnected(connected) {
   appConnected = connected; refreshAppState();
@@ -516,7 +515,33 @@ let currentThread=0, threadInfo={id:0,title:'Inbox'}, threadListRequest=0, threa
 let conversationRequest=0, olderTurns=[], latestTurns=[], olderAvailable=false, transcriptVersion='';
 let selectedFiles=[], readingFiles=false;
 const drafts=new Map();
-function threadHash(id){return id?`#home?thread=${id}`:'#home';}
+function threadHash(id){return `#home?thread=${id}`;}
+let homeRequest=0, resumingThread=false, threadSelection=Promise.resolve();
+async function openHomeConversation(params){
+  const ticket=++homeRequest;
+  const requested=new URLSearchParams(params).get('thread');
+  resumingThread=true; refreshAppState();
+  try{
+    await threadSelection.catch(()=>{});
+    if(ticket!==homeRequest||activeView!=='home')return;
+    const id=Number(requested);
+    if(requested!==null&&Number.isSafeInteger(id)&&id>=0){
+      threadSelection=api('/api/threads/active',{id});
+      await threadSelection;
+      if(ticket===homeRequest&&activeView==='home')selectThread(id);
+    }else{
+      const saved=await api('/api/threads/active');
+      if(ticket===homeRequest&&activeView==='home')selectThread(saved.id);
+    }
+  }catch(error){
+    if(ticket===homeRequest&&activeView==='home')setError('command-error',error.message);
+  }finally{
+    if(ticket===homeRequest){
+      resumingThread=false; refreshAppState();
+      if(activeView==='home')loadConversation();
+    }
+  }
+}
 function resetTranscript(){
   ++conversationRequest;
   olderTurns=[];latestTurns=[];olderAvailable=false;transcriptVersion='';
@@ -573,7 +598,7 @@ async function changeThread(path, data, button, label){
   try {
     const result=await busy(button,label,()=>api('/api/threads/'+path,{id,...data}));
     if(id===currentThread){
-      if(result.deleted){clearDraft();drafts.delete(id);location.hash='#home';route();}
+      if(result.deleted){clearDraft();drafts.delete(id);location.hash=threadHash(0);route();}
       else {threadInfo=result.thread;renderThreadHeading();$('thread-rename').hidden=true;}
     }
     await loadThreads();
@@ -740,7 +765,7 @@ $('reminder-form').addEventListener('submit',async event=>{
   event.preventDefault();
   const text=$('reminder-text').value.trim();
   if(!text){$('reminder-text').focus();return;}
-  if(chatBusy||backendListening||readingFiles){setError('quick-reminder-error','Wait for the current request.');return;}
+  if(resumingThread||chatBusy||backendListening||readingFiles){setError('quick-reminder-error','Wait for the current request.');return;}
   setError('quick-reminder-error');
   const button=event.submitter||$('reminder-form').querySelector('[type=submit]');
   const ok=await busy(button,'Setting…',()=>runCommand(`remind ${$('reminder-delay').value} | ${text}`,{useDraft:false}));

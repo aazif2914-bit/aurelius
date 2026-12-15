@@ -491,7 +491,7 @@ def start_hotkey(brain, combo: str = "ctrl+space") -> dict:
             if res.get("ok") and res.get("text") and capture_is_current(res["epoch"]):
                 turn = run_turn(brain, res["text"], "voice")
                 if turn["text"]:
-                    _speak_reply(brain, turn["reply"])
+                    _speak_reply(brain, turn["reply"], turn.get("delivery", "natural"))
         finally:
             _hotkey_state["busy"] = False
 
@@ -610,7 +610,7 @@ def _begin_playback(path) -> None:
     _speech_state["meter"] = (time.monotonic(), levels)
 
 
-def _speak_reply(brain, text: str) -> None:
+def _speak_reply(brain, text: str, delivery: str = "natural") -> None:
     text = " ".join((text or "").split())
     if len(text) > 400:  # cut at a sentence boundary so speech never ends mid-word
         cut = text.rfind(". ", 0, 400)
@@ -620,10 +620,11 @@ def _speak_reply(brain, text: str) -> None:
     with _reply_lock:
         if not _should_speak(brain):
             return
-        from .voice import playback_observer, speak as _speak
+        from .voice import playback_observer, speak as _speak, spoken_delivery
 
         _speech_state.update(phase="preparing", error="")
         observer = playback_observer.set(_begin_playback)
+        tone = spoken_delivery.set(delivery)
         try:
             result = _speak(text, getattr(brain, "voice_profile", None))
             if not result.get("ok") or result.get("played") is False:
@@ -631,6 +632,7 @@ def _speak_reply(brain, text: str) -> None:
         except Exception:
             _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
         finally:
+            spoken_delivery.reset(tone)
             playback_observer.reset(observer)
             _speech_state.update(phase="idle", meter=(0.0, ()))
 
@@ -723,9 +725,12 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
         return  # echo/repeat of the previous command: do not re-run it
     _stream_state["last_command"] = "" if private_input(directive) else directive[:200]
     reply = ""
+    delivery = "natural"
     try:
         brain._speaking = True
-        reply = run_turn(brain, directive, "voice")["reply"]
+        turn = run_turn(brain, directive, "voice")
+        reply = turn["reply"]
+        delivery = turn.get("delivery", "natural")
     except Exception:
         reply = "Something went wrong during that request. Try again from Companion."
     finally:
@@ -733,7 +738,7 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
             _stream_state["last_reply"] = " ".join((reply or "").split())[:300]
             _stream_state["companion_turns"] = int(_stream_state.get("companion_turns") or 0) + 1
             if not private_input(directive):
-                _speak_reply(brain, reply)
+                _speak_reply(brain, reply, delivery)
         finally:
             brain._speaking = False
             _resume_awake_window(now, deadline, follow)
@@ -766,13 +771,16 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
             _stream_state["heard"] += 1
             _stream_state["turns"] = int(_stream_state.get("turns") or 0) + 1
             reply = ""
+            delivery = "natural"
             try:
                 brain._speaking = True
-                reply = run_turn(brain, text, "voice")["reply"]
+                turn = run_turn(brain, text, "voice")
+                reply = turn["reply"]
+                delivery = turn.get("delivery", "natural")
             except Exception:
                 reply = ""
             finally:
-                _speak_reply(brain, reply)
+                _speak_reply(brain, reply, delivery)
                 brain._speaking = False
             return
         _handle_utterance(brain, text, heard_at)

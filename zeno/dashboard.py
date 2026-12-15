@@ -114,6 +114,10 @@ def make_handler(brain):
                 return self._json({"schedules": schedules})
             if u.path == "/api/memory":
                 return self._json({"facts": m.recall(parse_qs(u.query).get("q", [""])[0], limit=30)})
+            if u.path == "/api/threads/active":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to open your conversation."}, 401)
+                return self._json({"id": m.active_conversation()})
             if u.path == "/api/threads":
                 if self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Reload the dashboard to view conversations."}, 401)
@@ -308,6 +312,13 @@ def make_handler(brain):
                 return self._json({"acknowledged": bool(items)})
             if path == "/api/conversation/clear":
                 return self._json({"deleted": brain.memory.clear_turns()})
+            if path == "/api/threads/active":
+                thread_id = body.get("id")
+                if type(thread_id) is not int or not 0 <= thread_id < 2**63:
+                    return self._json({"error": "Invalid conversation."}, 400)
+                if not brain.memory.set_active_conversation(thread_id):
+                    return self._json({"error": "This conversation was deleted."}, 404)
+                return self._json({"id": thread_id})
             if path == "/api/threads/new":
                 return self._json({"thread": brain.memory.create_thread()}, 201)
             if path in ("/api/threads/update", "/api/threads/delete"):
@@ -367,7 +378,7 @@ def make_handler(brain):
                 except ValueError as error:
                     return self._json({"error": str(error)}, 400)
                 turn = run_turn(brain, text, "text", thread_id=thread_id, attachments=attachments)
-                self._speak_turn(text, turn["reply"])
+                self._speak_turn(text, turn["reply"], turn.get("delivery", "natural"))
                 return self._json(turn)
             if path == "/api/mic/set":
                 from .ears import set_mic_enabled
@@ -398,7 +409,7 @@ def make_handler(brain):
                 turn = {"text": "" if private_input(heard) else heard, "reply": None}
                 if execute:
                     turn = run_turn(brain, heard, "voice", thread_id=thread_id)
-                    self._speak_turn(heard, turn["reply"])
+                    self._speak_turn(heard, turn["reply"], turn.get("delivery", "natural"))
                 return self._json({"ok": True, **turn, "engine": result.get("engine", "")})
             if path == "/api/audio/settings":
                 from .config import set_audio_devices
@@ -559,11 +570,11 @@ def make_handler(brain):
                 return self._json({"error": "No voice engine is available. Run voice setup from the terminal."}, 503)
             return self._json({"error": "Not found"}, 404)
 
-        def _speak_turn(self, text, reply):
+        def _speak_turn(self, text, reply, delivery="natural"):
             from .ears import _should_speak, _speak_reply
 
             if _should_speak(brain) and not text.lower().startswith("voice ") and not private_input(text):
-                threading.Thread(target=_speak_reply, args=(brain, reply),
+                threading.Thread(target=_speak_reply, args=(brain, reply, delivery),
                                  daemon=True, name="zeno-reply-voice").start()
 
     return Handler

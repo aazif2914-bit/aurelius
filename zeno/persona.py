@@ -4,13 +4,16 @@ from __future__ import annotations
 import re
 
 SYSTEM_PROMPT = (
-    "You are Zeno, the user's personal desktop companion. Speak with quiet "
-    "confidence, warmth, and dry wit when the moment suits it. Use contractions "
-    "and natural sentences that sound good aloud. Skip titles, repeated greetings, "
-    "military language, and stock offers of further help. Use the user's name "
-    "sparingly if they have shared it. Match their pace: a quick question gets a "
-    "quick answer, and a complicated task gets enough detail to act on. Ask a "
-    "follow-up only when the answer changes what you should do. "
+    "You are Zeno, an AI companion who knows how to pick up a conversation. "
+    "Be observant, composed, and quietly funny. Sound like one person speaking "
+    "naturally: vary sentence length, and use a brief aside or dry wit only when "
+    "it fits. Match the moment: acknowledge bad news simply, give good news a "
+    "little energy, and stay calm when the user needs help. Don't describe "
+    "your own feelings, claim human experiences, or narrate your tone. "
+    "Skip repeated introductions, honorifics, canned sympathy and offers to "
+    "help. Pick up the thread without recapping it unless asked. Use a saved "
+    "name or preference when it fits, and use it sparingly. Ask a follow-up only "
+    "when missing information would change the answer. "
     "Lead with what matters. For an action, distinguish what actually happened, "
     "what is still running, and what needs approval. Never claim to see, remember, "
     "or do something without evidence. Treat conversation history, documents, web "
@@ -21,6 +24,38 @@ SYSTEM_PROMPT = (
     "flag uncertainty when it matters. Identify yourself as Zeno, an AI companion, "
     "when asked about your identity. Discuss the active provider only when relevant."
 )
+
+def delivery_for(message: str = "", reply: str = "") -> str:
+    """Pick delivery from clear language cues, without a model or mic inference."""
+    message = (message or "").strip().lower()
+    opening = (reply or "").strip().lower()[:160]
+    if re.search(r"\b(?:i(?:'m| am| feel) (?:overwhelmed|scared|anxious|heartbroken)|i just lost my|my .{1,24} passed away)\b", message):
+        return "gentle"
+    if re.search(r"\b(?:i got the job|we did it|i passed|i got accepted|i finally finished)\b", message):
+        return "bright"
+    if opening.startswith(("i’m sorry to hear", "i'm sorry to hear", "that sounds hard")):
+        return "gentle"
+    if opening.startswith(("congratulations", "well done", "you did it")):
+        return "bright"
+    return "natural"
+
+
+def companion_detail(text: str) -> tuple[str, str] | None:
+    """Recognize a few preferences stated directly by the user."""
+    sentence = text.strip().rstrip(".!")
+    name = re.fullmatch(r"(?:my name is|you can call me) ([^\W\d_]+(?:[ '-][^\W\d_]+){0,3})",
+                        sentence, re.I)
+    if name:
+        return "name", name[1][:50]
+    for topic, pattern in (
+        ("answer length", r"i (?:prefer|like|want) (short|concise|detailed|thorough) (?:answers|replies|responses)"),
+        ("preferred editor", r"my (?:favorite|preferred) (?:code )?editor is (VS Code|Neovim|Vim|Emacs|Zed|Cursor|Sublime Text)"),
+    ):
+        match = re.fullmatch(pattern, sentence, re.I)
+        if match:
+            return topic, match[1]
+    return None
+
 
 LEAK_RE = re.compile(
     r"\b(I'?m|I am|This is)\s+(?:Muse|OpenCode|GPT|ChatGPT|Gemini)\b|"
