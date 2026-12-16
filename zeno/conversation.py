@@ -126,7 +126,9 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
         elif detail and isinstance(brain.memory, Memory):
             topic, value = detail
             brain.memory.save_companion_detail(topic, value)
-            if topic == "name":
+            if topic in ("goal", "current project"):
+                reply = ActionResult(f"I’ll remember your {topic} — {value}.", "done")
+            elif topic == "name":
                 reply = ActionResult(f"I’ll remember, {value}.", "done")
             else:
                 reply = ActionResult(f"Got it. I’ve saved your preference for {value}.", "done")

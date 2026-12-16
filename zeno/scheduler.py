@@ -66,6 +66,8 @@ def tick(memory, brain=None) -> list[dict]:
                 entry.update(status=outcome.status, result=outcome[:300])
             except Exception as e:  # noqa: BLE001
                 entry.update(status="failed", result=f"error: {e}")
+        if "status" in entry:
+            memory.audit("scheduler", "scheduled_command", f"Job #{j['id']} — {entry['status']}")
         results.append(entry)
     # Automation: rules, morning routine, nightly consolidation.
     try:

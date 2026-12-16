@@ -146,7 +146,12 @@ def set_audio_devices(input_device: str = "", output_device: str = "") -> dict:
 def interaction_settings() -> dict:
     value = load_settings().get("interaction")
     block = value if isinstance(value, dict) else {}
-    return {"early_speech": block.get("early_speech", True) is True,
+    return {"interruptions": block.get("interruptions") is True,
+            "suggestions": block.get("suggestions", True) is True,
+            "quiet_nights": block.get("quiet_nights", True) is True,
+            "local_only": block.get("local_only", False) is True,
+            "learn_routines": block.get("learn_routines", False) is True,
+            "early_speech": block.get("early_speech", True) is True,
             "prefer_ollama": block.get("prefer_ollama", False) is True}
 
 

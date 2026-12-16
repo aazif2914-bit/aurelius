@@ -102,7 +102,9 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                 raise ProviderError("persona_leak", f"{name}: assistant identity mismatch")
         return result
 
-    if provider:
+    if interaction_settings().get("local_only"):
+        mode = "ollama"
+    if provider and mode != "ollama":
         return call_direct(provider, prompt, system, tools=tools, image_b64=image_b64)
     purpose = purpose or routing_purpose(prompt)
     offline_eligible = not tools and not image_b64 and purpose != "complex"

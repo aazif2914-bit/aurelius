@@ -11,12 +11,14 @@ from .private_text import mask_secrets
 
 current_speech = ContextVar("current_early_speech", default=None)
 _END = re.compile(r'(?<=[.!?])(?:["”’])?\s+')
-_SPOKEN = re.compile(r"^[^\d<>\[\]{}@#*`]{16,210}$")
+_SPOKEN = re.compile(r"^[^\d<>\[\]{}@#*`]{8,210}$")
 _ABBREVIATIONS = ("mr.", "ms.", "mrs.", "dr.", "vs.", "e.g.", "i.e.", "etc.")
 
 
 class EarlySpeech:
     def __init__(self, brain, request: str):
+        from .voice import playback_epoch
+        self.epoch = playback_epoch()
         self.brain = brain
         self.delivery = delivery_for(request)
         self.buffer = ""
@@ -43,10 +45,11 @@ class EarlySpeech:
 
     def _play(self) -> None:
         from .ears import _speak_reply
+        from .voice import playback_epoch
 
         while True:
             text = self.queue.get()
-            if text is None:
+            if text is None or self.epoch != playback_epoch():
                 return
             _speak_reply(self.brain, text, self.delivery)
 

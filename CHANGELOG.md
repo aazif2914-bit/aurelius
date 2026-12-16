@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.0]
+
+- Redesigned the companion stage, reactive sphere, and minimized Windows orb.
+- Added hands-free interruptions, echo reduction, optional local voice matching and a Voice studio setup flow.
+- Included the offline speech detector in Windows packages and improved Talk onset detection.
+- Added local interaction preferences, follow-up suggestions and playback controls.
+
 ### Companion workspace update
 
 - Redesigned the dashboard around voice, searchable conversations, and action results.

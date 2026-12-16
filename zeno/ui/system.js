@@ -1,3 +1,7 @@
+const interactionControls = {
+  'ops-only':'local_only', 'ops-local':'prefer_ollama', 'ops-early':'early_speech',
+  'ops-suggest':'suggestions', 'ops-quiet':'quiet_nights', 'ops-routines':'learn_routines'
+};
 let opsLoading=false, opsSaving=false;
 const routes={gemini:'Gemini',claude:'Claude',openai:'OpenAI',groq:'Groq',deepseek:'DeepSeek',
   openrouter:'OpenRouter',nvidia:'NVIDIA',opencode:'OpenCode API',custom:'Custom API',
@@ -9,7 +13,7 @@ function paintOps(data){
   $('ops-current').textContent=answered?`${routeName(answered.route)} · ${(answered.ms/1000).toFixed(1)} s total`:'Waiting for the first reply.';
   $('ops-model').textContent=answered?.model||'—';
   const paused=Object.entries(routing.cooldowns);
-  const order=node('p','ops-order',interaction.prefer_ollama?
+  const order=node('p','ops-order',interaction.local_only?'Automatic chat uses only Ollama':interaction.prefer_ollama?
     'Everyday chat: Ollama → API or OpenCode':'Everyday chat: API → OpenCode → Ollama');
   $('ops-routes').replaceChildren(order);
   if(!paused.length)$('ops-routes').append(node('p','muted','No active cooldowns'));
@@ -30,8 +34,8 @@ function paintOps(data){
   $('ops-ollama').textContent=ollama.installed?`${ollama.model} · Ready`:ollama.running?'Ollama is running. Install the 0.8B model.':'Start Ollama on this PC to enable offline replies.';
   $('ops-install').hidden=ollama.installed;
   if(!opsSaving){
-    $('ops-local').checked=interaction.prefer_ollama;
-    $('ops-early').checked=interaction.early_speech;
+    for(const [id,key] of Object.entries(interactionControls))$(id).checked=interaction[key];
+    $('ops-local').disabled=interaction.local_only;
   }
   $('ops-profile').textContent=`${voiceName(voice.profile)} · ${voice.phase||'idle'}`;
   const ram=host.memory?.used_pct;
@@ -47,7 +51,7 @@ async function loadSystemConsole(){
   finally{opsLoading=false;}
 }
 $('ops-refresh').addEventListener('click',loadSystemConsole);
-for(const [id,key] of [['ops-local','prefer_ollama'],['ops-early','early_speech']]){
+for(const [id,key] of Object.entries(interactionControls)){
   $(id).addEventListener('change',async event=>{
     const input=event.currentTarget,wanted=input.checked;
     input.disabled=true;opsSaving=true;
@@ -56,7 +60,42 @@ for(const [id,key] of [['ops-local','prefer_ollama'],['ops-early','early_speech'
       input.checked=result.interaction[key];
       setError('ops-error');
     }catch(error){input.checked=!wanted;setError('ops-error',error.message);}
-    finally{input.disabled=false;opsSaving=false;}
+    finally{input.disabled=false;opsSaving=false;loadSystemConsole();}
   });
 }
 setInterval(()=>{if(activeView==='system'&&!document.hidden)loadSystemConsole();},4500);
+
+const interruptOption=$('allow-interrupt');
+const speakerButtons=Array.from(document.querySelectorAll('[data-speaker]'));
+let speakerBusy=false;
+async function speakerAction(action='status'){
+  if(speakerBusy)return;
+  speakerBusy=true;
+  const label=$('speaker-result');
+  const recording=['enroll','test'].includes(action);
+  if(action!=='status')label.textContent=recording?'Speak naturally for five seconds, then pause.':'Working…';
+  speakerButtons.forEach(b=>b.disabled=true);
+  try{
+    const data=await api('/api/speaker',{action},180000);
+    const ready=data.engine.startsWith('faster-whisper');
+    $('speaker-status').textContent=[data.engine,data.enrolled?'Voice filter on':data.model?'Ready to enroll':'No voice profile'].join(' · ');
+    interruptOption.checked=data.interruptions;
+    interruptOption.disabled=!ready&&!data.interruptions;
+    for(const b of speakerButtons){
+      const key=b.dataset.speaker;
+      b.hidden=({install:data.model,recognizer:ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
+    }
+    if(action!=='status')label.textContent=action==='test'?(data.match?'Voice matched.':'Voice did not match.'):
+      action==='recognizer'?'Installed. Restart wake listening to switch engines.':'Done.';
+  }catch(error){label.textContent=error.message;}
+  finally{speakerBusy=false;speakerButtons.forEach(b=>b.disabled=false);}
+}
+speakerButtons.forEach(b=>b.addEventListener('click',()=>speakerAction(b.dataset.speaker)));
+interruptOption.addEventListener('change',async()=>{
+  interruptOption.disabled=true;
+  try{await api('/api/system-console/settings',{interruptions:interruptOption.checked});}
+  catch(error){$('speaker-result').textContent=error.message;interruptOption.checked=!interruptOption.checked;}
+  finally{interruptOption.disabled=false;}
+});
+window.addEventListener('hashchange',()=>{if(location.hash==='#voice')speakerAction();});
+if(location.hash==='#voice')speakerAction();

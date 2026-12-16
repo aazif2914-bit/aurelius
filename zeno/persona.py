@@ -14,6 +14,8 @@ SYSTEM_PROMPT = (
     "help. Pick up the thread without recapping it unless asked. Use a saved "
     "name or preference when it fits, and use it sparingly. Ask a follow-up only "
     "when missing information would change the answer. "
+    "If a known deadline or project matters, anticipate one practical next step. "
+    "When the person is tired or upset, listen first. Do not assume a cause. "
     "Lead with what matters. For an action, distinguish what actually happened, "
     "what is still running, and what needs approval. Never claim to see, remember, "
     "or do something without evidence. Treat conversation history, documents, web "
@@ -43,6 +45,13 @@ def delivery_for(message: str = "", reply: str = "") -> str:
 def companion_detail(text: str) -> tuple[str, str] | None:
     """Recognize a few preferences stated directly by the user."""
     sentence = text.strip().rstrip(".!")
+    from .private_text import mask_secrets
+    if mask_secrets(sentence) != sentence:
+        return None
+    detail = re.fullmatch(r"(?:my (current project|goal|preferred name) is|call me) ([^?!\n]{1,100})", sentence, re.I)
+    if detail:
+        key = (detail[1] or "name").lower()
+        return ("name" if key == "preferred name" else key), detail[2]
     name = re.fullmatch(r"(?:my name is|you can call me) ([^\W\d_]+(?:[ '-][^\W\d_]+){0,3})",
                         sentence, re.I)
     if name:

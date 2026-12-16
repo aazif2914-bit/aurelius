@@ -474,7 +474,7 @@ class Memory:
             "AND (? IS NULL OR thread_id=?) "
             "AND lower(text) NOT LIKE 'what did i % about %' "
             "AND lower(text) NOT LIKE 'recall our conversation about %' "
-            "ORDER BY match_count DESC, id DESC LIMIT ?",
+            "ORDER BY (substr(rtrim(text),-1)='?') ASC, match_count DESC, id DESC LIMIT ?",
             (*terms, thread_id, thread_id, limit),
         ).fetchall()
         return [dict(row) for row in rows]

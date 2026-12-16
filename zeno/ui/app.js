@@ -147,7 +147,13 @@ document.querySelectorAll('[data-command]').forEach(el=>el.addEventListener('cli
   compose(el.dataset.command);$('command-form').requestSubmit();
 }));
 $('all-commands').addEventListener('click',()=>{location.hash='tools';});
-$('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'short',day:'numeric'}).format(new Date());
+function refreshClock(){
+  const now=new Date();
+  $('today').textContent=now.toLocaleDateString(undefined,{weekday:'long',month:'short',day:'numeric'});
+  $('home-clock').textContent=now.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+}
+refreshClock();
+setInterval(refreshClock,10000);
 let appConnected=false, pendingApprovals=0, serverWakeActive=false, backendListening=false, presenceStream={};
 function refreshAppState(){
   const state = !appConnected ? 'offline'
@@ -155,12 +161,14 @@ function refreshAppState(){
     : chatBusy||['thinking','preparing'].includes(presenceStream.phase) ? 'thinking'
     : backendListening||presenceStream.awake||presenceStream.phase==='listening' ? 'listening' : 'online';
   document.body.dataset.state = state;
+  $('stop-speaking').hidden = state !== 'speaking';
+  $('attention-link').hidden = state !== 'online' || !$('attention-link').textContent;
   const [label, detail] = {
     offline:['Local service unavailable','Start Zeno to reconnect.'],
-    speaking:['Speaking',''],
+    speaking:['Speaking', companionSettings.mic_enabled===false||backendListening||chatBusy?'':'Press Talk to interrupt.'],
     thinking:['One moment','I’m working on your request.'],
     listening:['I’m listening','Go ahead.'],
-    online:['I’m here.',companionSettings.mic_enabled===false?'Microphone off. You can type to me.':serverWakeActive?'Say “Hey Zeno”.':'Press Talk to start.']
+    online:['I’m here.',companionSettings.mic_enabled===false?'Microphone off. Open Conversation to type.':serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?']
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
   $('presence-detail').textContent=presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail;
@@ -500,6 +508,7 @@ function setMessageBody(body,text){
   }
 }
 function showVoiceLine(turn){
+  if(turn?.status)document.dispatchEvent(new CustomEvent('zeno-outcome',{detail:turn.status}));
   const line=$('voice-line');
   const text=displayText(turn?.reply||'').replace(/\s+/g,' ').trim();
   line.textContent=text.length>130?text.slice(0,127)+'…':text;
@@ -1292,7 +1301,21 @@ function outcomeLabel(status) {
           denied:'Denied', unverified:'Unverified'}[status] || 'Unverified';
 }
 
+async function checkAttention(){
+  const link=$('attention-link');
+  if(document.hidden || activeView!=='home')return;
+  try{
+    const {notice}=await api('/api/attention');
+    link.textContent=notice?.text||'';
+    link.hidden=!notice||document.body.dataset.state!=='online';
+    link.onclick=()=>{if(!notice)return;if(notice.view==='reminders')openDrawer('quick-panel');else location.hash=notice.view;};
+  }catch{link.hidden=true;link.textContent='';}
+}
+$('stop-speaking').addEventListener('click',async()=>{
+  try{await api('/api/speech/stop',{});}catch(error){notify(error.message);}
+});
 async function loadReminders() {
+  checkAttention();
   try {
     const {reminders}=await api('/api/reminders');
     $('due-indicator').hidden=!reminders.length;

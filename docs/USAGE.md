@@ -55,7 +55,10 @@ Tap **Talk** for one message. Use **Wake word** for “Hey Zeno” and **Voice**
 to turn spoken replies on or off.
 The main screen shows Zeno’s voice state. The sphere moves with the microphone
 level when the listening engine supplies one, and with Zeno’s audio while it
-speaks. **Conversation** opens the transcript and text input. **Actions**
+speaks. Move your pointer near the sphere to draw the particles toward it, or
+click for a ripple. Windows desktop users can minimize Zeno to a floating
+Z icon. Drag it to reposition it or click it to restore the window.
+**Conversation** opens the transcript and text input. **Actions**
 holds quick commands and due reminders. Open the top-right menu for other
 conversations, tools, and settings.
 Use **New conversation** to start a separate thread. The sidebar searches titles
@@ -65,6 +68,10 @@ Use the paperclip to ask about up to three UTF-8 TXT, Markdown, CSV, LOG, or JSO
 files (48 KB total). Zeno includes the selected text in the current AI provider
 request and records the filenames with the exchange. **Set a reminder** opens
 a form where you can choose the delay and enter the message.
+Try “My current project is Atlas”, “What am I working on?”, “Where did we leave off?”,
+“Remind me in ten minutes to stretch”, or “What needs my attention?”.
+System lets you limit chat to local inference, enable routine suggestions,
+and pause suggestions overnight. Stop speaking interrupts Windows playback.
 Say `help` anytime. Address it normally — it answers as your personal
 desktop companion and grounds factual answers in sources (see §5).
 

@@ -106,6 +106,11 @@ def make_handler(brain):
                 from .studio import summary
 
                 return self._json(summary(m))
+            if u.path == "/api/attention":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard."}, 401)
+                from .initiative import suggestion
+                return self._json({"notice": suggestion(m)})
             if u.path == "/api/system-console":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Open System in the local Zeno window."}, 403)
@@ -432,6 +437,24 @@ def make_handler(brain):
                 if not turn.get("spoken_early"):
                     self._speak_turn(text, turn["reply"], turn.get("delivery", "natural"))
                 return self._json(turn)
+            if path == "/api/speaker":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Use Voice studio on this PC."}, 403)
+                from . import speaker, ears
+                from .config import interaction_settings
+                action = body.get("action")
+                try:
+                    result = speaker.status() if action == "status" else speaker.manage(action)
+                    return self._json({**result, "engine": ears._asr_engine(),
+                                       "interruptions": interaction_settings()["interruptions"]})
+                except ValueError as exc:
+                    return self._json({"error": str(exc)[:120]}, 400)
+                except Exception:
+                    return self._json({"error": "Check the model download, audio device and disk access."}, 400)
+            if path == "/api/speech/stop":
+                from .voice import stop_playback
+                stop_playback()
+                return self._json({"ok": True})
             if path == "/api/mic/set":
                 from .ears import set_mic_enabled
                 if type(body.get("enabled")) is not bool:

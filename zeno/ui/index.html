@@ -58,6 +58,9 @@
   <header class="topbar">
     <a class="wordmark" href="#home" aria-label="Zeno home"><span class="brand-mark" aria-hidden="true"></span><span>ZENO</span></a>
     <a href="#home" class="back-core"><span data-icon="home"></span><span id="view-title">Companion</span></a>
+    <nav class="main-links" aria-label="Shortcuts">
+      <a href="#memory">Memory</a><a href="#workflows">Workflows</a><a href="#devices">Devices</a><a href="#settings">Settings</a>
+    </nav>
     <div class="topbar-right">
       <span class="state-badge" id="state-badge"><span class="status-dot"></span><span id="state-badge-text">CONNECTING</span></span>
       <button class="icon-button" id="right-toggle" aria-expanded="false" aria-controls="context-rail" aria-label="System overview" title="System overview"><span data-icon="screen"></span></button>
@@ -71,25 +74,29 @@
       <section class="view" id="view-home" aria-labelledby="home-heading">
         <h1 id="home-heading" class="sr-only">Zeno Companion</h1>
         <section class="presence-stage" aria-label="Zeno presence">
-          <div class="field-frame" aria-hidden="true"></div>
-          <div class="field-status"><span class="status-dot"></span><span id="presence-link">Connecting</span></div>
-          <time id="today"></time>
           <div class="core-field" aria-hidden="true"><canvas id="presence-core"></canvas></div>
+          <div class="home-console">
           <div class="presence-caption">
+            <div class="local-time"><time id="today"></time><time id="home-clock"></time></div>
             <p id="presence-state" aria-live="polite">Connecting to Zeno</p>
             <p id="presence-detail">Checking the local connection.</p>
+            <button type="button" id="attention-link" class="voice-line" hidden></button>
+            <button type="button" id="stop-speaking" class="voice-line" hidden>Stop speaking</button>
             <button id="voice-line" class="voice-line" type="button" hidden></button>
           </div>
-        </section>
         <div class="command-dock" aria-label="Companion controls">
           <button type="button" id="quick-open" class="dock-side" aria-haspopup="dialog"><span data-icon="flow"></span><span>Actions</span><span id="due-indicator" hidden></span></button>
           <button type="button" id="speak-now" class="speak-now" aria-label="Talk to Zeno"><span data-icon="mic"></span><span>Talk</span></button>
           <button type="button" id="transcript-open" class="dock-side" aria-haspopup="dialog"><span data-icon="chat"></span><span>Conversation</span></button>
         </div>
+          </div>
+        </section>
         <div class="voice-options">
+          <div class="field-status"><span class="status-dot"></span><span id="presence-link">Connecting</span></div>
           <button type="button" id="speech-toggle" class="wake-button" aria-label="Toggle spoken replies" aria-pressed="true"><span data-icon="wave"></span><span id="speech-label">Voice on</span></button>
           <button type="button" class="wake-button" id="mic-power" aria-pressed="false"><span data-icon="mic"></span><span id="mic-power-label">Mic on</span></button>
           <button type="button" id="mic-button" class="wake-button" aria-label="Toggle Hey Zeno wake word" aria-pressed="false"><span data-icon="mic"></span><span id="wake-label">Wake word off</span></button>
+          <a class="voice-studio-link" href="#voice"><span data-icon="sliders"></span>Voice studio</a>
         </div>
         <dialog class="drawer right-drawer" id="quick-panel" aria-labelledby="quick-heading">
           <header class="drawer-heading"><h2 id="quick-heading">Actions</h2><button type="button" class="icon-button" data-close="quick-panel" aria-label="Close actions"><span data-icon="close"></span></button></header>
@@ -191,6 +198,8 @@
           <aside class="ops-side" aria-label="Local controls">
             <section class="ops-panel">
               <h2>Offline engine</h2><p id="ops-ollama" role="status">Checking Ollama…</p>
+              <label class="ops-switch"><input type="checkbox" id="ops-only"> Local chat and speech only</label>
+              <p class="muted">Blocks remote model fallback in automatic chat. Online tools have separate connections.</p>
               <code id="ops-install" hidden>ollama pull qwen3.5:0.8b</code>
               <label class="ops-switch"><input type="checkbox" id="ops-local"> Prefer Ollama for everyday questions</label>
             </section>
@@ -198,6 +207,12 @@
               <h2>Speech delivery</h2><p id="ops-profile" role="status">Checking voice profile…</p>
               <label class="ops-switch"><input type="checkbox" id="ops-early"> Speak as soon as the first sentence is ready</label>
               <p class="muted">Works on routes that stream text.</p><a class="text-link" href="#voice">Choose a voice</a>
+            </section>
+            <section class="ops-panel">
+              <h2>Companion</h2>
+              <label class="ops-switch"><input type="checkbox" id="ops-suggest"> Show timely suggestions</label>
+              <label class="ops-switch"><input type="checkbox" id="ops-quiet"> Pause suggestions from 10 pm to 8 am</label>
+              <label class="ops-switch"><input type="checkbox" id="ops-routines"> Suggest routines based on local activity</label>
             </section>
             <section class="ops-panel" aria-label="Laptop resources">
               <h2>Local resources</h2><dl class="ops-metrics">
@@ -370,6 +385,24 @@
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
         <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Test input locally without running a command. Wake word listens in the background when enabled. Mic off in Companion stops capture.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Start background ears</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>
+        <section class="mic-panel" id="speaker-controls">
+          <h2>Hands-free conversation</h2>
+          <p class="muted">Enable Wake word and offline recognition. Say "Hey Zeno" with a new request during playback, or say "stop". Use headphones in noisy rooms.</p>
+          <label class="ops-switch"><input type="checkbox" disabled id="allow-interrupt"> Listen during replies with echo reduction</label>
+          <p id="speaker-status" role="status"></p>
+          <div class="mic-panel-actions">
+            <button class="secondary" data-speaker="recognizer">Install Whisper English (145 MB)</button>
+            <button class="secondary" data-speaker="install">Install speaker model (30 MB)</button>
+          </div>
+          <h3>Personal voice filter</h3>
+          <p class="muted">Enrollment saves a voice fingerprint on this PC and filters hands-free commands. With a matching voice you can interrupt without the wake phrase. Talk stays available to anyone. Voice matching can make mistakes and cannot authorize actions.</p>
+          <div class="mic-panel-actions">
+            <button class="secondary" data-speaker="enroll">Enroll my voice</button>
+            <button class="secondary" data-speaker="test">Test voice match</button>
+            <button class="secondary" data-speaker="forget">Forget my voice</button>
+          </div>
+          <p id="speaker-result" role="status"></p>
+        </section>
         <div class="section-heading"><h2>Your voice collection</h2><span class="muted">Free engines · Original profiles</span></div><div id="voices" class="item-list"></div><p id="voice-error" class="inline-error" role="alert" hidden></p>
       </section>
       <section class="view" id="view-privacy" aria-labelledby="privacy-heading" hidden>

@@ -27,6 +27,8 @@ datas = [
     ("README.md", "."),
     ("docs/USAGE.md", "docs"),
 ]
+from PyInstaller.utils.hooks import collect_data_files
+datas += collect_data_files('faster_whisper')
 datas += _webview_datas
 hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw", "sounddevice"] + _webview_hidden
 

@@ -249,9 +249,13 @@ class Brain:
 
         if low in ("", "exit", "quit"):
             return "I’ll be here."
+        from .initiative import greeting, local_request
+        local = local_request(self, t)
+        if local is not None:
+            return local
         if low in ("hi", "hey", "hello", "yo", "zeno", "hey zeno", "hi zeno",
                    "hello zeno", "yes zeno", "yes"):
-            return "I’m listening. What’s on your mind?"
+            return greeting(m)
         if low in ("thanks", "thank you", "thanks zeno", "thank you zeno"):
             return "Anytime."
         if low == "help":

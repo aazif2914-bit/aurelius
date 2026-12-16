@@ -65,6 +65,8 @@ def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
     questions instead of refusing everything unsourced.
     """
     text = (raw_answer or "").strip()
+    if not sources:
+        text = re.sub(r"[ \t]*\[S#?\d+\]", "", text).strip()
     if not text:
         return ABSTAIN
     from .persona import is_persona_leak  # local import: avoid cycle

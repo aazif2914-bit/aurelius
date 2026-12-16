@@ -508,7 +508,23 @@ def playback_levels(path: Path, frame_seconds: float = .050) -> tuple[float, ...
         return tuple(levels)
 
 
+_playback_epoch = 0
+
+
+def stop_playback():
+    global _playback_epoch
+    _playback_epoch += 1
+    if sys.platform == "win32":
+        import winsound
+        winsound.PlaySound(None, 0)
+
+
+def playback_epoch():
+    return _playback_epoch
+
+
 def play_wav(path: Path) -> bool:
+    epoch = _playback_epoch
     def report_start():
         observe = playback_observer.get()
         if observe:
@@ -527,12 +543,24 @@ def play_wav(path: Path) -> bool:
                                         channels=audio.getnchannels(), dtype="int16") as output:
                     samples = audio.readframes(audio.getnframes())
                     report_start()
-                    output.write(samples)
+                    block = max(2, audio.getframerate() // 20 * audio.getnchannels() * 2)
+                    for offset in range(0, len(samples), block):
+                        if epoch != _playback_epoch:
+                            output.abort()
+                            break
+                        output.write(samples[offset:offset + block])
             return True
         if sys.platform == "win32":
             import winsound
             report_start()
-            winsound.PlaySound(str(path), winsound.SND_FILENAME)
+            with wave.open(str(path), "rb") as sound:
+                duration = sound.getnframes() / sound.getframerate()
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+            until = time.monotonic() + duration
+            while epoch == _playback_epoch and time.monotonic() < until:
+                time.sleep(.025)
+            if epoch != _playback_epoch:
+                winsound.PlaySound(None, 0)
             return True
         for player in ("ffplay", "afplay", "paplay", "aplay"):
             exe = shutil.which(player)
@@ -557,7 +585,11 @@ def synthesize(text: str, profile_name: str | None = None,
     out_wav = out_wav or (DATA_DIR / "voice_out.wav")
     with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:
         raw = Path(folder) / "raw.wav"
+        from .config import interaction_settings
+        local = interaction_settings().get("local_only")
         for eng_name, fn in _ordered_engines(profile):
+            if local and eng_name == "edge-neural":
+                continue
             try:
                 if fn(text, profile, raw):
                     t0 = time.time()
@@ -613,9 +645,10 @@ def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict
             profile_name = "zeno_hindi"
     if not play:  # Tests and callers requesting a reusable WAV can keep it.
         return synthesize(text, profile_name)
+    epoch = _playback_epoch
     with tempfile.TemporaryDirectory(prefix="zeno-play-") as folder:
         res = synthesize(text, profile_name, out_wav=Path(folder) / "reply.wav")
         if res["ok"]:
-            res["played"] = play_wav(Path(res["wav"]))
+            res["played"] = epoch == _playback_epoch and play_wav(Path(res["wav"]))
             res["wav"] = ""
         return res

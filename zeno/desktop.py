@@ -15,8 +15,8 @@ from .config import ASSET_ROOT
 from .dashboard import serve_async
 
 TITLE = "ZENO"
-DEFAULT_SIZE = (1280, 820)
-MIN_SIZE = (900, 600)
+DEFAULT_SIZE = (1080, 660)
+MIN_SIZE = (720, 460)
 
 
 def _safe_shutdown(server) -> None:
@@ -181,6 +181,7 @@ def run_desktop(brain, *, width: int = DEFAULT_SIZE[0], height: int = DEFAULT_SI
         window = webview.create_window(
             TITLE, url,
             width=width, height=height, min_size=MIN_SIZE,
+            maximized=(width, height) == DEFAULT_SIZE,
             background_color="#090e13", text_select=True, js_api=windows,
         )
     except Exception as exc:  # noqa: BLE001
@@ -190,6 +191,15 @@ def run_desktop(brain, *, width: int = DEFAULT_SIZE[0], height: int = DEFAULT_SI
         return _wait_forever(server)
 
     windows._main = window
+
+    if sys.platform == "win32" and _webview is None:
+        # pywebview's synchronous before_show hook runs on the WinForms UI thread.
+        def _install_minimized_icon():
+            from .mini_orb import install
+
+            install(window.native)
+
+        window.events.before_show += _install_minimized_icon
 
     def _on_closed():
         def cleanup():

@@ -245,7 +245,10 @@ class TestRouterFallback(unittest.TestCase):
 
     def test_router_falls_through_to_direct(self):
         from zeno.providers.router import call_brain
-        with mock.patch("zeno.providers.router.call_service",
+        with mock.patch("zeno.providers.router.load_settings", return_value={"mode": "auto"}), \
+             mock.patch("zeno.providers.router.interaction_settings", return_value={"prefer_ollama": False}), \
+             mock.patch("zeno.providers.router.call_ollama", side_effect=Exception("offline model down")), \
+             mock.patch("zeno.providers.router.call_service",
                         side_effect=Exception("service down")), \
              mock.patch("zeno.providers.router.call_local",
                         side_effect=Exception("local down")), \

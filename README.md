@@ -7,6 +7,22 @@
 A local-first desktop companion for conversations, reminders, and connected tools. Original codebase, written from scratch
 (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
 
+[Download the Windows build](https://github.com/aazif2914/zeno/releases/latest/download/Zeno-Windows-x64.zip)
+
+### Hands-free voice
+
+In **Voice studio**, install Whisper English, then enable **Wake word** on
+Companion. Restart wake listening if switching from Windows speech. Turn on
+**Listen during replies** to interrupt with "Hey Zeno" or "stop". Headphones
+help in rooms with echo. Recognition and filtering run locally.
+
+For optional matching, install the [CAMPPlus speaker model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+Choose **Enroll my voice**, speak for five seconds, then use **Test voice match**.
+The app saves one local fingerprint in `data/speaker.npy`. **Forget my voice**
+removes it. A match can interrupt without saying the wake phrase. Voice matching
+is approximate and never grants permissions. Manual Talk bypasses the filter.
+The model downloads require internet access. No enrolled voice ships in the ZIP.
+
 One-line launch (deps auto-install on first run; first setup also
 auto-installs the OpenCode CLI + voice of your choice):
 

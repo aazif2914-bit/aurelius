@@ -5,12 +5,15 @@ history in one place. The presence changes with microphone activity, reply
 generation, and playback. The audio animation uses amplitude and service state.
 Conversation search in Memory shows what the user said alongside sourced facts.
 
-The original web interface uses a blue and violet palette, an animated Canvas
-core, and local Newsreader, DM Sans, and IBM Plex Mono fonts. The sidebar
-offers direct navigation and a one-shot Talk button. The context rail shows
-connection, approval, and system status. On smaller displays the rail closes
-and navigation moves behind a menu. Reduced-motion preferences stop the
-continuous core animation.
+The Windows companion opens maximized by default. Wide screens place the
+clock, current state, reply and controls beside the particle sphere. Narrow
+screens stack them. The sphere responds to pointer movement, taps and audio
+levels. Reduced motion stops the continuous animation. The menu and System
+overview open as drawers, keeping the main stage available for conversation.
+
+Talk and the manual listening hotkey can interrupt active playback. Zeno
+waits up to 800 ms for playback to release before the normal capture checks.
+Muting cancels a pending interruption. Hands-free capture during playback requires a separate opt-in and a playback reference. The local echo filter removes a delayed, scaled copy of outgoing speech. Reverberation and multiple speakers can still confuse it.
 
 Settings and secondary actions have addressable views. Workflows offers a
 preview and shows each command’s outcome. Approvals lists consequential
