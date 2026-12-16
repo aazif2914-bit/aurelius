@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.3]
+
+- Report whether speech reached the wake detector and whether the speaker filter declined it.
+- Allow a short, recognized wake phrase to open listening while still requiring a speaker match for the command.
+- Preload the offline wake detector so a first-time wake need not load the model on demand.
+
 ## [0.5.2]
 
 - Added an offline wake phrase recognizer to the Windows ZIP.

@@ -100,15 +100,37 @@ def compare(vector, references):
     return float(vector @ center / max(float(np.linalg.norm(center)), 1e-6))
 
 
-def matches(pcm):
+def match_outcome(pcm):
+    """Return the reason the voice filter accepted or declined a sample."""
     import numpy as np
     with _lock:
         if not profile().exists():
-            return True
+            return "not_enrolled"
         try:
-            return compare(embedding(speech_sample(pcm)), np.load(profile(), allow_pickle=False)) >= .60
+            voiced = speech_sample(pcm)
+            if len(voiced) < 19200:
+                return "too_short"
+            vector = embedding(voiced)
+        except ValueError:
+            return "too_short"
         except Exception:
-            return False
+            return "unavailable"
+        try:
+            score = compare(vector, np.load(profile(), allow_pickle=False))
+        except Exception:
+            return "unavailable"
+        return "matched" if score >= .60 else "different"
+
+
+def matches(pcm):
+    return match_outcome(pcm) in ("matched", "not_enrolled")
+
+
+def wake_test_result(wake, pcm):
+    outcome = match_outcome(pcm)
+    if outcome == "not_enrolled":
+        return {"wake": wake, "match": None}
+    return {"wake": wake, "match": outcome == "matched", "voice_result": outcome}
 
 
 def manage(action):
@@ -135,24 +157,36 @@ def manage(action):
             def cancelled():
                 return epoch != ears._mic_epoch or ears._speech_state["phase"] != "idle"
             sample = ears._listen_mic_whisper(9, cancelled, sample_only=True, enrollment=action in ("enroll", "add"))
-            if not sample.get("pcm") or cancelled():
-                raise ValueError("No clear sample. Wait for silence, then try again.")
+            if cancelled() or not ears.capture_is_current(epoch):
+                raise ValueError("Recording cancelled.")
+            if not sample.get("pcm"):
+                raise ValueError(sample.get("error") or sample.get("detail")
+                                 or "No clear speech. Check the selected input and try again.")
             if action == "wake-test":
                 if ears.wake_detector_ready():
                     prefix = ears._wake_prefix(sample["pcm"])
                     wake = bool(prefix and ears._decode_wake(sample["pcm"], *prefix))
-                    matched = matches(sample["pcm"]) if profile().exists() else None
+                    result = wake_test_result(wake, sample["pcm"])
                     if cancelled() or not ears.capture_is_current(epoch):
                         raise ValueError("Recording cancelled.")
-                    return {"wake": wake, "match": matched}
+                    return result
                 result = ears._faster_whisper_transcribe(
                     np.frombuffer(sample["pcm"], "<i2").astype(np.float32)/32768, local_only=True)
                 if cancelled() or not ears.capture_is_current(epoch):
                     raise ValueError("Recording cancelled.")
                 if not result.get("ok"):
                     raise ValueError("No words recognized. Check Whisper and try again.")
-                return {"wake": ears.contains_wake_word(result["text"]),
-                        "match": matches(sample["pcm"]) if profile().exists() else None}
+                check = wake_test_result(ears.contains_wake_word(result["text"]), sample["pcm"])
+                if cancelled() or not ears.capture_is_current(epoch):
+                    raise ValueError("Recording cancelled.")
+                return check
+            if action == "test":
+                outcome = match_outcome(sample["pcm"])
+                if cancelled() or not ears.capture_is_current(epoch):
+                    raise ValueError("Recording cancelled.")
+                if outcome == "not_enrolled":
+                    raise ValueError("Enroll first.")
+                return {"match": outcome == "matched", "voice_result": outcome}
             voiced = speech_sample(sample["pcm"])
             if action != "test" and len(voiced) < 80000:
                 raise ValueError("Use a longer sentence with at least three seconds of clear speech.")
@@ -160,13 +194,11 @@ def manage(action):
             with _lock, ears._mic_setting_lock:
                 if cancelled() or not ears.capture_is_current(epoch):
                     raise ValueError("Recording cancelled.")
-                if action in ("test", "add"):
+                if action == "add":
                     if not profile().is_file():
                         raise ValueError("Enroll first.")
                     refs = np.load(profile(), allow_pickle=False)
                     score = compare(vector, refs)
-                    if action == "test":
-                        return {"match": score >= .60}
                     if score < .60:
                         raise ValueError("Voice did not match. Existing profile unchanged.")
                     # Keep the initial enrollment as the anchor.

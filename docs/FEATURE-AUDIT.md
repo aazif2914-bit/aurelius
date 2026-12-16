@@ -1,4 +1,9 @@
-# Zeno 0.5.2 feature audit
+# Zeno feature audit
+
+In the 0.5.3 live Voice Studio diagnostic on the Realtek microphone, the user
+enrolled with 4.6 seconds of clear speech. Two subsequent spoken wake trials
+recognized the phrase and matched the speaker. An ordinary-speech trial
+matched the speaker and did not trigger wake. Test samples stayed in memory.
 
 The Windows checks use the packaged dashboard on the development laptop. Local
 test cases use temporary databases, controlled audio and service fixtures.
@@ -6,7 +11,7 @@ test cases use temporary databases, controlled audio and service fixtures.
 | Area | Entry point and prerequisite | Observable result and check |
 | --- | --- | --- |
 | Voice | Voice Studio → Test Hey Zeno. Enable the microphone and select the Realtek input. | The Realtek WASAPI listener opened. Laptop speaker playback and the live listening window produced no confirmed wake. The offline detector accepted two recorded wake phrases and rejected three speech clips. Launching the phrase test with Mic off returned the input-disabled message. |
-| Speaker matching | Voice Studio → Enroll my voice and Test voice match. Install the CAMPPlus model first. | Synthetic same-speaker and different-speaker tests exercised the filter locally. A personal enrollment and live speaker match still need a spoken sample. |
+| Speaker matching | Voice Studio → Enroll my voice and Test voice match. Install the CAMPPlus model first. | Synthetic same-speaker and different-speaker tests exercised the filter locally. The live diagnostic also matched the enrolled user. A second live speaker was unavailable. |
 | Conversation and memory | Use Conversation or Talk. Save a fact with `remember:` and correct it in Memory → Manage fact. | The reopen test preserves the conversation and facts. The correction survives reopening and the removed fact disappears from saved memory. Prior conversation exchanges remain independently searchable. |
 | Reminders and schedules | Actions → New reminder and Automations → Schedules. | Fixtures verify due reminders after a restart, separate wall-clock schedules, and replacement of duplicate workspace schedules. |
 | Workflows and approvals | Run `objective <goal>` or use `plan <goal>` for a preview. Review requests under Approvals. | Fixtures verify failed commands, denied and completed approval results, and a workflow recovering as Interrupted with completed steps preserved. A new preview is available for interrupted workflows. External outcomes may need review after an unexpected shutdown. |

@@ -895,7 +895,8 @@ async function loadCompanion(){
       ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
       : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
     if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
-    $('companion-heard').textContent=stream.speech_error||'Say “Hey Zeno” followed by a message.';
+    $('companion-heard').textContent=stream.error||stream.speech_error||
+      (status.active&&stream.last_wake_check)||'Say “Hey Zeno” followed by a message.';
     $('mic-button').setAttribute('aria-pressed',String(serverWakeActive));
       refreshAppState();
   }catch(error){if($('companion-status'))$('companion-status').textContent='Companion status unavailable. Check that Zeno is connected.';}

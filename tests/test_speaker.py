@@ -30,7 +30,7 @@ class LocalAudio(unittest.TestCase):
     def test_profile_and_forget(self):
         with tempfile.TemporaryDirectory() as root, patch.object(config, "DATA_DIR", Path(root)):
             np.save(speaker.profile(), np.array([0., 1.]))
-            with patch.object(speaker, "speech_sample", return_value=b"sample"), \
+            with patch.object(speaker, "speech_sample", return_value=bytes(24000)), \
                     patch.object(speaker, "embedding", return_value=np.array([1., 0.])) as embed:
                 self.assertFalse(speaker.matches(b"sample"))
                 embed.assert_called_once()
@@ -91,3 +91,21 @@ class LocalAudio(unittest.TestCase):
             self.assertTrue(decoder.call_args.kwargs["local_only"])
             turn.assert_not_called()
             self.assertFalse(speaker.profile().exists())
+
+
+    def test_short_wake_may_listen_but_cannot_dispatch_a_request(self):
+        stop = threading.Event()
+        with patch.dict(ears._stream_state, mode="companion", awake_until=0), \
+                patch.object(ears, "capture_is_current", return_value=True), \
+                patch.object(ears, "wake_detector_ready", return_value=True), \
+                patch.object(ears, "_wake_prefix", return_value=("hey zee no", 1.1)), \
+                patch.object(speaker, "matches", return_value=False), \
+                patch.object(speaker, "match_outcome", return_value="too_short"), \
+                patch.object(ears, "_decode_wake", return_value="Hey Zeno") as decode, \
+                patch.object(ears, "_handle_utterance") as handle:
+            ears._transcribe_segment(None, bytes(24000), 1.0, 1, stop)
+            handle.assert_called_once_with(None, "Hey Zeno", 1.0)
+            handle.reset_mock()
+            decode.return_value = "Hey Zeno send an email"
+            ears._transcribe_segment(None, bytes(24000), 1.0, 1, stop)
+            handle.assert_not_called()

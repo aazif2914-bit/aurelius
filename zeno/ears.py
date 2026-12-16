@@ -458,6 +458,9 @@ def warm_recognizer() -> None:
 
     def load() -> None:
         try:
+            model_dir = wake_model_path()
+            if model_dir is not None and wake_detector_ready():
+                _vosk_model(model_dir)
             engine = _asr_engine()
             if engine.startswith("faster-whisper-"):
                 _whisper_model(engine.removeprefix("faster-whisper-"), local_only=True)
@@ -646,6 +649,7 @@ def streaming_status() -> dict:
             "speech_level": speech_level,
             "speech_error": _speech_state["error"],
             "wake_detector": "Vosk offline" if wake_detector_ready() else "Transcript wake detection",
+            "last_wake_check": _stream_state.get("last_wake_check", ""),
             "segments": int(_stream_state.get("segments") or 0),
             "heard": int(_stream_state.get("heard") or 0),
             "last_text": _stream_state.get("last_text") or "",
@@ -948,7 +952,9 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
     """Transcribe one VAD segment and run the companion/wake turn."""
     import wave as _wave
 
-    from .speaker import matches
+    from .speaker import match_outcome, matches
+    if stop.is_set() or not capture_is_current(epoch) or _manual_mic.locked():
+        return
     asleep = (_stream_state.get("mode") != "converse"
               and heard_at >= float(_stream_state.get("awake_until") or 0))
     gate_active = asleep and wake_detector_ready()
@@ -958,20 +964,36 @@ def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, st
             prefix = _wake_prefix(pcm_bytes)
         except (OSError, RuntimeError, ValueError):
             _stream_state["error"] = "Offline wake model could not start. Check Voice studio."
+            _stream_state["last_wake_check"] = "Detector unavailable"
             return
         if prefix is None:
+            _stream_state["last_wake_check"] = "Speech received. Wake phrase missed."
             return
-    if not matches(pcm_bytes):
-        return
+    verified = matches(pcm_bytes)
+    if not verified:
+        if not prefix:
+            return
+        # A brief wake phrase can open a listening window, but the next
+        # request must supply a match before any command can be dispatched.
+        if match_outcome(pcm_bytes) != "too_short":
+            _stream_state["last_wake_check"] = "Possible wake phrase. Voice filter declined it."
+            return
     if prefix:
         try:
             text = _decode_wake(pcm_bytes, *prefix)
         except (OSError, RuntimeError, ValueError):
             _stream_state["error"] = "The offline wake command could not be decoded."
             return
-        if text and not stop.is_set() and capture_is_current(epoch) and not _manual_mic.locked():
-            _stream_state["segments"] += 1
-            _handle_utterance(brain, text, heard_at)
+        if not stop.is_set() and capture_is_current(epoch) and not _manual_mic.locked():
+            if not text:
+                _stream_state["last_wake_check"] = "Similar phrase. Wake phrase missed."
+            elif not verified and split_wake_word(text) != (True, ""):
+                _stream_state["last_wake_check"] = "Repeat the request with a longer voice sample."
+            else:
+                _stream_state["last_wake_check"] = ("Wake phrase confirmed" if verified else
+                                                    "Wake phrase heard. Checking your next request.")
+                _stream_state["segments"] += 1
+                _handle_utterance(brain, text, heard_at)
         return
     seg_dir = DATA_DIR / "wake_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
@@ -1242,6 +1264,7 @@ def start_wake_service(brain, mode: str | None = None) -> dict:
     target_mode = mode or ("converse" if _stream_state.get("mode") == "converse" else "companion")
     _stream_state.update({"level": 0.0, "segments": 0, "heard": 0, "last_text": "",
                           "last_wake_at": None, "error": "", "awake_until": 0.0,
+                          "last_wake_check": "",
                           "last_command": "", "last_reply": "",
                           "followups_left": 0, "awake_deadline": 0.0, "companion_turns": 0,
                           "waiting_for_first": False,
