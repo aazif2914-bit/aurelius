@@ -38,6 +38,8 @@ class StreamingWakeTests(unittest.TestCase):
         _FakeStream.instances = []
         self.fake_sd = types.ModuleType("sounddevice")
         self.fake_sd.InputStream = _FakeStream
+        # Constant DC blocks exercise the fallback, not speech classification.
+        self.enterContext(patch.dict(sys.modules, {"faster_whisper.vad": None}))
         self.brain = Mock()
         self.brain.handle.return_value = "done"
         self.brain._speaking = False
@@ -80,6 +82,16 @@ class StreamingWakeTests(unittest.TestCase):
         self.assertGreaterEqual(status["segments"], 1)
         self.assertEqual(status["last_command"], "briefing")
         self.assertTrue(status["awake"])
+
+    @unittest.skipUnless(__import__("importlib.util", fromlist=["find_spec"]).find_spec("numpy"),
+                         "numpy optional")
+    def test_failed_input_does_not_report_listening(self):
+        self.fake_sd.InputStream = Mock(side_effect=RuntimeError("device unavailable"))
+        with patch.dict(sys.modules, {"sounddevice": self.fake_sd}), \
+             patch.object(ears, "_streaming_available", return_value=True):
+            result = ears.start_wake_service(self.brain)
+        self.assertFalse(result["ok"])
+        self.assertIn("device unavailable", result["detail"])
 
     def test_wake_word_handles_whisper_mishears(self):
         for heard in ("Hey Zeno, open the stats", "hey zano briefing",

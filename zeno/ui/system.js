@@ -72,8 +72,8 @@ async function speakerAction(action='status'){
   if(speakerBusy)return;
   speakerBusy=true;
   const label=$('speaker-result');
-  const recording=['enroll','test'].includes(action);
-  if(action!=='status')label.textContent=recording?'Speak naturally for five seconds, then pause.':'Working…';
+  const recording=['enroll','add','test','wake-test'].includes(action);
+  if(action!=='status')label.textContent=action==='wake-test'?'Say “Hey Zeno, what time is it?” now. No command will run.':recording?'Speak naturally for five seconds, then pause.':'Working…';
   speakerButtons.forEach(b=>b.disabled=true);
   try{
     const data=await api('/api/speaker',{action},180000);
@@ -83,9 +83,12 @@ async function speakerAction(action='status'){
     interruptOption.disabled=!ready&&!data.interruptions;
     for(const b of speakerButtons){
       const key=b.dataset.speaker;
-      b.hidden=({install:data.model,recognizer:ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
+      b.hidden=({install:data.model,recognizer:ready,'wake-test':!ready,add:!data.enrolled||!ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
     }
-    if(action!=='status')label.textContent=action==='test'?(data.match?'Voice matched.':'Voice did not match.'):
+    if(action==='wake-test'){
+      label.textContent=(data.wake?'Wake phrase heard.':'Wake phrase missed.')+
+        (data.match==null?'':data.match?' Voice matched.':' Voice did not match.');
+    }else if(action!=='status')label.textContent=action==='test'?(data.match?'Voice matched.':'Voice did not match.'):
       action==='recognizer'?'Installed. Restart wake listening to switch engines.':'Done.';
   }catch(error){label.textContent=error.message;}
   finally{speakerBusy=false;speakerButtons.forEach(b=>b.disabled=false);}

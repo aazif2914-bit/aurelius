@@ -50,6 +50,18 @@ def session():
     return ort.InferenceSession(data, opts, providers=["CPUExecutionProvider"])
 
 
+def speech_sample(pcm):
+    """Measure voiced audio, excluding the wake buffer and trailing room tone."""
+    import numpy as np
+    from faster_whisper.vad import get_speech_timestamps
+    x = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+    regions = get_speech_timestamps(x, threshold=.34, min_speech_duration_ms=160,
+                                    min_silence_duration_ms=250, speech_pad_ms=75)
+    if not regions:
+        raise ValueError("No clear speech. Move closer or check the selected microphone.")
+    return b"".join(pcm[r["start"]*2:r["end"]*2] for r in regions)
+
+
 def embedding(pcm):
     """CAMPPlus uses mean-normalized 80-bin log Mel filter banks at 16 kHz."""
     import numpy as np
@@ -76,13 +88,24 @@ def embedding(pcm):
     return vector / norm
 
 
+def compare(vector, references):
+    """Support existing single-vector profiles and up to three consistent samples."""
+    import numpy as np
+    refs = np.atleast_2d(references)
+    if (refs.ndim != 2 or not 1 <= len(refs) <= 3 or refs.shape[1] != len(vector)
+            or not np.isfinite(refs).all() or not np.allclose(np.linalg.norm(refs, axis=1), 1, atol=.01)):
+        raise ValueError("Invalid voice profile. Enroll again.")
+    center = refs.mean(axis=0)
+    return float(vector @ center / max(float(np.linalg.norm(center)), 1e-6))
+
+
 def matches(pcm):
     import numpy as np
     with _lock:
         if not profile().exists():
             return True
         try:
-            return bool(embedding(pcm) @ np.load(profile(), allow_pickle=False) >= .60)
+            return compare(embedding(speech_sample(pcm)), np.load(profile(), allow_pickle=False)) >= .60
         except Exception:
             return False
 
@@ -96,31 +119,51 @@ def manage(action):
     elif action == "forget":
         with _lock:
             profile().unlink(missing_ok=True)
-    elif action in ("enroll", "test"):
+    elif action in ("enroll", "add", "test", "wake-test"):
         import numpy as np
         if not ears._streaming_available() or ears._stream_state.get("mode") == "sapi-loop" and ears.streaming_status()["active"]:
             raise ValueError("Install offline recognition and restart wake listening first.")
-        if not model().is_file():
+        if action != "wake-test" and not model().is_file():
             raise ValueError("Install the speaker model first.")
         if not ears.mic_enabled() or not ears._manual_mic.acquire(False):
             raise ValueError("Enable the microphone and wait until it is free.")
         try:
-            epoch = ears._mic_epoch
+            with ears._mic_setting_lock:
+                ears._mic_epoch += 1
+                epoch = ears._mic_epoch
             def cancelled():
                 return epoch != ears._mic_epoch or ears._speech_state["phase"] != "idle"
-            sample = ears._listen_mic_whisper(9, cancelled, sample_only=True)
+            sample = ears._listen_mic_whisper(9, cancelled, sample_only=True, enrollment=action in ("enroll", "add"))
             if not sample.get("pcm") or cancelled():
                 raise ValueError("No clear sample. Wait for silence, then try again.")
-            if action == "test":
-                if not profile().is_file():
-                    raise ValueError("Enroll first.")
-                return {"match": matches(sample["pcm"])}
-            if len(sample["pcm"]) < 96000:
-                raise ValueError("Speak for at least three seconds.")
-            vector = embedding(sample["pcm"])
+            if action == "wake-test":
+                result = ears._faster_whisper_transcribe(
+                    np.frombuffer(sample["pcm"], "<i2").astype(np.float32)/32768, local_only=True)
+                if cancelled() or not ears.capture_is_current(epoch):
+                    raise ValueError("Recording cancelled.")
+                if not result.get("ok"):
+                    raise ValueError("No words recognized. Check Whisper and try again.")
+                return {"wake": ears.contains_wake_word(result["text"]),
+                        "match": matches(sample["pcm"]) if profile().exists() else None}
+            voiced = speech_sample(sample["pcm"])
+            if action != "test" and len(voiced) < 80000:
+                raise ValueError("Use a longer sentence with at least three seconds of clear speech.")
+            vector = embedding(voiced)
             with _lock, ears._mic_setting_lock:
                 if cancelled() or not ears.capture_is_current(epoch):
                     raise ValueError("Recording cancelled.")
+                if action in ("test", "add"):
+                    if not profile().is_file():
+                        raise ValueError("Enroll first.")
+                    refs = np.load(profile(), allow_pickle=False)
+                    score = compare(vector, refs)
+                    if action == "test":
+                        return {"match": score >= .60}
+                    if score < .60:
+                        raise ValueError("Voice did not match. Existing profile unchanged.")
+                    # Keep the initial enrollment as the anchor.
+                    bank = np.atleast_2d(refs)
+                    vector = np.vstack((bank[:1], bank[1:][-1:], vector))
                 with profile().with_suffix(".tmp").open("wb") as output:
                     np.save(output, vector)
                 profile().with_suffix(".tmp").replace(profile())

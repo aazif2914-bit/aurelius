@@ -38,6 +38,8 @@ class StreamingConverseTests(unittest.TestCase):
         _FakeStream.instances = []
         self.fake_sd = types.ModuleType("sounddevice")
         self.fake_sd.InputStream = _FakeStream
+        # Constant DC blocks exercise the fallback, not speech classification.
+        self.enterContext(patch.dict(sys.modules, {"faster_whisper.vad": None}))
 
     def tearDown(self):
         ears.stop_wake_service()

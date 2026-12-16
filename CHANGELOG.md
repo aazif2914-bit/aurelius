@@ -5,6 +5,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.1]
+
+- Use streaming speech detection for Talk, enrollment and wake listening. Report microphone startup failures.
+- Exclude room tone from voice matching, allow additional voice samples and provide a local wake test in Voice studio.
+
 ## [0.5.0]
 
 - Redesigned the companion stage, reactive sphere, and minimized Windows orb.

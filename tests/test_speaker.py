@@ -30,8 +30,10 @@ class LocalAudio(unittest.TestCase):
     def test_profile_and_forget(self):
         with tempfile.TemporaryDirectory() as root, patch.object(config, "DATA_DIR", Path(root)):
             np.save(speaker.profile(), np.array([0., 1.]))
-            with patch.object(speaker, "embedding", return_value=np.array([1., 0.])):
+            with patch.object(speaker, "speech_sample", return_value=b"sample"), \
+                    patch.object(speaker, "embedding", return_value=np.array([1., 0.])) as embed:
                 self.assertFalse(speaker.matches(b"sample"))
+                embed.assert_called_once()
             speaker.manage("forget")
             self.assertFalse(speaker.profile().exists())
 
@@ -53,3 +55,39 @@ class LocalAudio(unittest.TestCase):
             run("Another reply")
             self.assertTrue(work.empty())
             stop.assert_called_once()
+
+    def test_profile_bank_and_corrupt_profile(self):
+        vector = np.array([1., 0.])
+        self.assertEqual(speaker.compare(vector, vector), 1.)
+        self.assertGreater(speaker.compare(vector, np.array([vector, [.8,.6]])), .9)
+        for invalid in [np.zeros(2), np.ones(3), np.array([np.nan, 0.])]:
+            with self.assertRaises(ValueError):
+                speaker.compare(vector, invalid)
+
+    def test_gate_preserves_context_and_rejects_loud_noise(self):
+        with patch.dict("sys.modules", {"faster_whisper.vad": None}):
+            gate = ears._SpeechGate()
+        from unittest.mock import Mock
+        gate.session = Mock()
+        def run(_, data):
+            return np.array([.25]), data["h"] + 1, data["c"] + 1
+        gate.session.run.side_effect = run
+        chunk = np.full(1024, 2000, dtype="<i2").tobytes()
+        self.assertFalse(gate.voiced(chunk, .06, False))
+        self.assertTrue(gate.voiced(chunk, .06, True))
+        self.assertEqual(gate.h.max(), 2)
+        self.assertGreater(gate.session.run.call_args.args[1]["input"][0,0], 0)
+        gate.reset()
+        self.assertEqual(gate.h.max(), 0)
+
+    def test_studio_wake_test_cannot_execute_or_enroll(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(config,"DATA_DIR",Path(folder)), \
+                patch.object(ears,"_streaming_available",return_value=True), \
+                patch.object(ears,"mic_enabled",return_value=True), \
+                patch.object(ears,"_listen_mic_whisper",return_value={"pcm":bytes(32000)}), \
+                patch.object(ears,"_faster_whisper_transcribe",return_value={"ok":True,"text":"Hey Zeno, open settings"}) as decoder, \
+                patch.object(ears,"run_turn") as turn:
+            self.assertEqual(speaker.manage("wake-test"), {"wake":True,"match":None})
+            self.assertTrue(decoder.call_args.kwargs["local_only"])
+            turn.assert_not_called()
+            self.assertFalse(speaker.profile().exists())

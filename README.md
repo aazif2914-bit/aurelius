@@ -18,7 +18,9 @@ help in rooms with echo. Recognition and filtering run locally.
 
 For optional matching, install the [CAMPPlus speaker model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
 Choose **Enroll my voice**, speak for five seconds, then use **Test voice match**.
-The app saves one local fingerprint in `data/speaker.npy`. **Forget my voice**
+Use **Add voice sample** in another room or at your usual desk distance.
+Zeno keeps the initial fingerprint and up to two matching additions in `data/speaker.npy`.
+**Test Hey Zeno** checks recognition and voice match without executing commands. **Forget my voice**
 removes it. A match can interrupt without saying the wake phrase. Voice matching
 is approximate and never grants permissions. Manual Talk bypasses the filter.
 The model downloads require internet access. No enrolled voice ships in the ZIP.
