@@ -114,6 +114,7 @@ def _start_companion(brain: Brain) -> None:
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     brain = Brain(Memory())
+    brain.memory.recover_workflows()
     if "--voice" in argv:
         brain.voice_on = True
         argv = [a for a in argv if a != "--voice"]

@@ -11,8 +11,9 @@ A local-first desktop companion for conversations, reminders, and connected tool
 
 ### Hands-free voice
 
-In **Voice studio**, install Whisper English, then enable **Wake word** on
-Companion. Restart wake listening if switching from Windows speech. Turn on
+The Windows ZIP includes the [Vosk English model](https://alphacephei.com/vosk/models)
+for local wake detection. Enable **Mic** and **Wake word** in Companion. Install
+Whisper English in **Voice studio** for higher-quality transcription after the wake phrase. Restart wake listening if switching from Windows speech. Turn on
 **Listen during replies** to interrupt with "Hey Zeno" or "stop". Headphones
 help in rooms with echo. Recognition and filtering run locally.
 

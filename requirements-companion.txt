@@ -3,6 +3,7 @@
 #   pip install -r requirements-companion.txt
 faster-whisper>=1.2          # offline Whisper (base.en downloads ~140 MB on first use)
 av>=11,<16                   # faster-whisper decoder; 16+ removes metadata_errors
+vosk==0.3.45; sys_platform == "win32"  # offline wake phrase recognition
 sounddevice>=0.4.6           # continuous microphone stream
 onnxruntime>=1.17           # local voice matching and Whisper VAD
 numpy>=1.24                  # VAD level math (pulled by sounddevice)

@@ -23,7 +23,8 @@ def model():
 
 
 def status():
-    return {"model": model().is_file(), "enrolled": profile().exists()}
+    from .ears import wake_detector_ready
+    return {"model": model().is_file(), "enrolled": profile().exists(), "wake_detector": wake_detector_ready()}
 
 
 def install():
@@ -137,6 +138,13 @@ def manage(action):
             if not sample.get("pcm") or cancelled():
                 raise ValueError("No clear sample. Wait for silence, then try again.")
             if action == "wake-test":
+                if ears.wake_detector_ready():
+                    prefix = ears._wake_prefix(sample["pcm"])
+                    wake = bool(prefix and ears._decode_wake(sample["pcm"], *prefix))
+                    matched = matches(sample["pcm"]) if profile().exists() else None
+                    if cancelled() or not ears.capture_is_current(epoch):
+                        raise ValueError("Recording cancelled.")
+                    return {"wake": wake, "match": matched}
                 result = ears._faster_whisper_transcribe(
                     np.frombuffer(sample["pcm"], "<i2").astype(np.float32)/32768, local_only=True)
                 if cancelled() or not ears.capture_is_current(epoch):

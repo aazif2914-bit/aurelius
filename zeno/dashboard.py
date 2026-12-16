@@ -151,6 +151,8 @@ def make_handler(brain):
                              not private_input(job["name"].removeprefix("cmd:"))]
                 return self._json({"schedules": schedules})
             if u.path == "/api/memory":
+                if self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload Zeno to view saved memory."}, 401)
                 return self._json({"facts": m.recall(parse_qs(u.query).get("q", [""])[0], limit=30)})
             if u.path == "/api/threads/active":
                 if self.headers.get("X-Zeno-Token") != _token:
@@ -327,6 +329,27 @@ def make_handler(brain):
                     pass
 
         def _post(self, path, body):
+            if path == "/api/memory/fact":
+                from .private_text import mask_secrets
+
+                fact_id, action = body.get("id"), body.get("action")
+                if type(fact_id) is not int or fact_id < 1 or action not in ("edit", "forget"):
+                    return self._json({"error": "Select a saved fact."}, 400)
+                text = None
+                if action == "edit":
+                    value = body.get("text")
+                    if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+                        return self._json({"error": "Enter between 1 and 2000 characters."}, 400)
+                    text = " ".join(value.split())
+                    if mask_secrets(text) != text or private_input(text):
+                        return self._json({"error": "Leave credentials out of saved memory."}, 400)
+                try:
+                    ok = brain.memory.change_fact(fact_id, text)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+                if not ok:
+                    return self._json({"error": "This fact was already removed."}, 404)
+                return self._json({"ok": True})
             if path == "/api/system-console/settings":
                 if not self._studio_allowed():
                     return self._json({"error": "Open System in the local Zeno window."}, 403)

@@ -8,6 +8,8 @@ short listens checking for the keyword. Nothing is uploaded by default.
 from __future__ import annotations
 
 import os
+import json
+from functools import lru_cache
 from contextlib import contextmanager
 import queue
 import re
@@ -18,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import ASSET_ROOT, DATA_DIR
 from .conversation import is_thinking, private_input, run_turn
 
 WAKE_WORDS = ("zeno", "aurellius", "hey zeno")
@@ -479,32 +481,14 @@ def transcribe_file(path: str, *, allow_online: bool = True) -> dict:
     fw = _faster_whisper_transcribe(p, local_only=not allow_online)
     if fw.get("ok"):
         return fw
-    if not allow_online and fw.get("engine") and not VOSK_MODEL_DIR.exists():
+    if not allow_online and fw.get("engine") and not wake_model_path():
         return {**fw, "detail": "No clear speech recognized. Check the selected input and try again."}
     try:
-        import json as _json
         import wave
-
-        import vosk  # type: ignore
-
-        if not VOSK_MODEL_DIR.exists():
-            raise RuntimeError("vosk model missing")
-        wf = wave.open(str(p), "rb")
-        model = vosk.Model(str(VOSK_MODEL_DIR))
-        rec = vosk.KaldiRecognizer(model, wf.getframerate())
-        chunks = []
-        while True:
-            data = wf.readframes(4000)
-            if not data:
-                break
-            if rec.AcceptWaveform(data):
-                t = _json.loads(rec.Result()).get("text", "")
-                if t:
-                    chunks.append(t)
-        t = _json.loads(rec.FinalResult()).get("text", "")
-        if t:
-            chunks.append(t)
-        return {"ok": True, "text": " ".join(chunks), "engine": "vosk-file"}
+        with wave.open(str(p), "rb") as wf:
+            if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+                raise ValueError("Vosk requires mono 16-bit PCM.")
+            return _vosk_transcribe(wf.readframes(wf.getnframes()), wf.getframerate())
     except Exception as e:  # noqa: BLE001
         if not allow_online:
             return {"ok": False, "detail": f"No offline speech engine was able to transcribe this audio: {fw.get('detail') or e}"}
@@ -638,7 +622,7 @@ def _asr_engine() -> str:
         models = (cache / f"models--Systran--faster-whisper-{model}").glob("snapshots/*/model.bin")
         if model in _whisper_models or Path(model, "model.bin").is_file() or next(models, None):
             return f"faster-whisper-{model}"
-    if VOSK_MODEL_DIR.exists() and importlib.util.find_spec("vosk") is not None:
+    if wake_detector_ready():
         return "vosk"
     if sys.platform == "win32":
         return "windows-sapi-reco"
@@ -661,6 +645,7 @@ def streaming_status() -> dict:
             "mic_enabled": mic_enabled(),
             "speech_level": speech_level,
             "speech_error": _speech_state["error"],
+            "wake_detector": "Vosk offline" if wake_detector_ready() else "Transcript wake detection",
             "segments": int(_stream_state.get("segments") or 0),
             "heard": int(_stream_state.get("heard") or 0),
             "last_text": _stream_state.get("last_text") or "",
@@ -880,12 +865,113 @@ def _interrupt(pcm, epoch, stop, spoken, playback):
         _interrupt_busy.release()
 
 
+def wake_model_path():
+    for directory in (VOSK_MODEL_DIR, ASSET_ROOT / "vosk_model"):
+        if (directory / "am" / "final.mdl").is_file():
+            return directory
+    return None
+
+
+def wake_detector_ready():
+    from importlib.util import find_spec
+    return bool(wake_model_path() and find_spec("vosk"))
+
+
+@lru_cache(maxsize=2)
+def _vosk_model(directory):
+    from vosk import Model, SetLogLevel
+    SetLogLevel(-1)
+    return Model(str(directory))
+
+
+def _vosk_transcribe(pcm, rate=_STREAM_RATE):
+    from vosk import KaldiRecognizer
+    directory = wake_model_path()
+    if directory is None:
+        raise ValueError("Vosk model missing.")
+    recognizer = KaldiRecognizer(_vosk_model(directory), rate)
+    texts = []
+    for offset in range(0, len(pcm), 8000):
+        if recognizer.AcceptWaveform(pcm[offset:offset+8000]):
+            texts.append(json.loads(recognizer.Result()).get("text", ""))
+    texts.append(json.loads(recognizer.FinalResult()).get("text", ""))
+    text = " ".join(filter(None, texts))
+    return {"ok": bool(text), "text": text, "engine": "Vosk offline"}
+
+
+def _decode_wake(pcm, phrase, end):
+    from numpy import frombuffer
+    if phrase in ("hey zeno", "hey xeno", "hey zee no", "hey zen oh"):
+        tail = pcm[int(end * _STREAM_RATE)*2:]
+        if len(tail) < 12800:
+            return "Hey Zeno"
+        if _asr_engine().startswith("faster-whisper"):
+            samples = frombuffer(tail, "<i2").astype("float32") / 32768
+            result = _faster_whisper_transcribe(samples, local_only=True)
+        else:
+            result = _vosk_transcribe(tail)
+        return ("Hey Zeno " + result.get("text", "")).strip()
+    # A common English word such as "zero" needs independent confirmation.
+    samples = frombuffer(pcm, "<i2").astype("float32") / 32768
+    result = _faster_whisper_transcribe(samples, local_only=True)
+    text = result.get("text", "")
+    return text if strip_leading_wake_word(text) != text else ""
+
+
+def _wake_prefix(pcm: bytes) -> tuple[str, float] | None:
+    """Return the detected initial phrase and its end time in seconds."""
+    from vosk import KaldiRecognizer
+    model = _vosk_model(wake_model_path())
+    candidates = ("hey zeno", "hey zee no", "hey zen oh", "hey zero", "hey xeno")
+    phrases = {phrase for phrase in candidates
+               if all(model.vosk_model_find_word(word) >= 0 for word in phrase.split())}
+    grammar = json.dumps(sorted(phrases) + ["[unk]"])
+    recognizer = KaldiRecognizer(model, _STREAM_RATE, grammar)
+    recognizer.SetWords(True)
+    # Only the opening of the utterance may start a new wake window.
+    blocks = pcm[:3 * _STREAM_RATE * 2]
+    results = []
+    for offset in range(0, len(blocks), 3200):
+        if recognizer.AcceptWaveform(blocks[offset:offset+3200]):
+            results.extend(json.loads(recognizer.Result()).get("result", []))
+    results.extend(json.loads(recognizer.FinalResult()).get("result", []))
+    for phrase in sorted(phrases, key=lambda item: -len(item.split())):
+        words = results[:len(phrase.split())]
+        if (words and words[0]["start"] <= 1.15 and words[-1]["end"] <= 2.35
+                and " ".join(word["word"] for word in words) == phrase
+                and min(word["conf"] for word in words) >= .62):
+            return phrase, float(words[-1]["end"])
+    return None
+
+
 def _transcribe_segment(brain, pcm_bytes: bytes, heard_at: float, epoch: int, stop) -> None:
     """Transcribe one VAD segment and run the companion/wake turn."""
     import wave as _wave
 
     from .speaker import matches
+    asleep = (_stream_state.get("mode") != "converse"
+              and heard_at >= float(_stream_state.get("awake_until") or 0))
+    gate_active = asleep and wake_detector_ready()
+    prefix = None
+    if gate_active:
+        try:
+            prefix = _wake_prefix(pcm_bytes)
+        except (OSError, RuntimeError, ValueError):
+            _stream_state["error"] = "Offline wake model could not start. Check Voice studio."
+            return
+        if prefix is None:
+            return
     if not matches(pcm_bytes):
+        return
+    if prefix:
+        try:
+            text = _decode_wake(pcm_bytes, *prefix)
+        except (OSError, RuntimeError, ValueError):
+            _stream_state["error"] = "The offline wake command could not be decoded."
+            return
+        if text and not stop.is_set() and capture_is_current(epoch) and not _manual_mic.locked():
+            _stream_state["segments"] += 1
+            _handle_utterance(brain, text, heard_at)
         return
     seg_dir = DATA_DIR / "wake_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
@@ -1307,7 +1393,7 @@ def scribe_meeting(memory, wav_path: str) -> dict:
 
 def audio_capabilities() -> dict:
     caps = {"windows-sapi-reco": sys.platform == "win32",
-            "vosk": VOSK_MODEL_DIR.exists(),
+            "vosk": wake_detector_ready(),
             "ffmpeg": bool(shutil.which("ffmpeg"))}
     return caps
 

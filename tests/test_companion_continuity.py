@@ -64,3 +64,42 @@ class CompanionContinuityTests(unittest.TestCase):
         self.assertEqual(delivery_for("I got the job!"), "bright")
         self.assertEqual(delivery_for("I'm overwhelmed."), "gentle")
         self.assertEqual(delivery_for("Can you check something?"), "natural")
+
+
+class RestartRecovery(unittest.TestCase):
+    def test_edit_forget_and_interrupted_workflow_survive_reopen(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from unittest.mock import patch
+        from zeno.memory import Memory
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "restart.db"
+            memory = Memory(path)
+            fact = memory.remember("Project Kite uses red", "boss")
+            memory.remember("Kite is due in March", "background")
+            self.assertTrue(memory.change_fact(fact, "Project Kite uses blue"))
+            objective = memory.create_objective("review project")
+            memory.update_objective(objective, "running")
+            first = memory.create_objective_task(objective, "researcher", "Read files")
+            second = memory.create_objective_task(objective, "scribe", "Write report")
+            memory.update_objective_task(first, "done", "Read three files.")
+            memory.update_objective_task(second, "running")
+            memory.close()
+
+            recovered = Memory(path)
+            self.addCleanup(recovered.close)
+            with patch("zeno.memory._process_alive", return_value=False):
+                recovered.recover_workflows()
+            self.assertEqual(recovered.recall("Kite?")[0]["text"], "Project Kite uses blue")
+            run = recovered.get_objective(objective)
+            self.assertEqual(run["status"], "interrupted")
+            self.assertEqual([task["status"] for task in run["tasks"]], ["done","interrupted"])
+            self.assertTrue(recovered.change_fact(fact, None))
+            recovered.close()
+            self._cleanups.pop()
+            final = Memory(path)
+            try:
+                self.assertEqual(len(final.recall("Kite")), 1)
+            finally:
+                final.close()

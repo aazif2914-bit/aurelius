@@ -293,6 +293,8 @@ body[data-view=overlay] main{padding:14px}
 .ops-metrics{display:grid;grid-template-columns:1fr auto;gap:6px;margin:.8em 0 0}
 .ops-metrics dd{margin:0;color:var(--ops-accent);font-family:var(--mono)}
 @media(max-width:760px){.ops-console{grid-template-columns:1fr}}
+.fact-editor{margin-top:10px}
+.fact-editor textarea{width:100%;min-height:90px;margin-top:9px;padding:8px;color:inherit;background:var(--base)}
 /* Wide companion stage */
 .main-links,.voice-studio-link{display:flex;align-items:center;gap:10px}
 .main-links{gap:clamp(18px,2.6vw,48px);margin-left:3vw;color:#c5d7ef;font-size:16px}

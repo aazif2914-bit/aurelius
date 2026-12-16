@@ -23,8 +23,8 @@ def attention(memory):
     if pending:
         return {"text": f"I’m waiting for your decision on approval #{pending[0]['id']}.", "view": "approvals"}
     for job in memory.list_objectives(limit=4):
-        if job["status"] in ("failed", "partial") and now - job["updated_at"] < 86400:
-            return {"text": f"Workflow #{job['id']} needs a look. I can show you which steps failed.",
+        if job["status"] in ("failed", "partial", "interrupted") and now - job["updated_at"] < 86400:
+            return {"text": f"Workflow #{job['id']} needs a look. Open Workflows to review its last recorded steps.",
                     "view": "workflows"}
     return None
 
@@ -71,7 +71,9 @@ def local_request(brain, text):
         return greeting(memory)
     if lower in ("what do you remember about me", "what do you know about me"):
         facts = memory.companion_details()
-        return " ".join(item["text"].replace("My ", "Your ", 1) for item in facts) or "Your profile is empty."
+        if facts:
+            return " ".join(item["text"].replace("My ", "Your ", 1) for item in facts)
+        return "Your profile is empty. You can tell me your name, current project or goal."
     if lower in ("i'm tired", "i’m tired", "i am tired", "i feel tired"):
         return "Long day? We can pause here. Say “remind me in 10 minutes to take a break” if you’d like a nudge."
     if lower in ("what needs my attention", "what should i do next", "what's next", "what’s next"):

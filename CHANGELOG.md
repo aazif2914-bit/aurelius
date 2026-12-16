@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.2]
+
+- Added an offline wake phrase recognizer to the Windows ZIP.
+- Added individual memory corrections and removal with source and date retained on edits.
+- Preserve completed workflow steps and mark in-flight runs interrupted after their process exits.
+
 ## [0.5.1]
 
 - Use streaming speech detection for Talk, enrollment and wake listening. Report microphone startup failures.

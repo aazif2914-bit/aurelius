@@ -137,6 +137,31 @@ _CONVERSATION_STOP_WORDS = set("""
 """.split())
 
 
+def _process_alive(pid: int) -> bool:
+    import sys
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() != 87  # Access denied is inconclusive.
+        try:
+            kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+            return kernel.WaitForSingleObject(handle, 0) != 0
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 def _hash(text: str, source: str) -> str:
     return hashlib.sha256(f"{source}\x00{text.strip().lower()}".encode()).hexdigest()[:32]
 
@@ -201,6 +226,12 @@ class Memory:
             except sqlite3.OperationalError:
                 if "local_time" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(jobs)")}:
                     raise
+        if "owner_pid" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(objectives)")}:
+            try:
+                self.conn.execute("ALTER TABLE objectives ADD COLUMN owner_pid INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                if "owner_pid" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(objectives)")}:
+                    raise
         self._redact_legacy_commands()
         self.conn.commit()
         self._lock = threading.RLock()
@@ -216,7 +247,7 @@ class Memory:
                       "request_action", "pending_approvals", "decide", "get_approval",
                       "claim_approval", "finish_approval", "refresh_objective",
                       "add_job", "list_jobs", "due_jobs", "touch_job", "claim_job", "audit", "recent_audit",
-                      "purge_facts", "facts_by_source",
+                      "purge_facts", "facts_by_source", "change_fact", "recover_workflows",
                       "create_objective", "update_objective", "get_objective",
                       "list_objectives", "create_objective_task",
                       "update_objective_task", "list_objective_tasks"):
@@ -327,20 +358,38 @@ class Memory:
         return [dict(row) for row in rows]
 
     def recall(self, query: str = "", limit: int = 12) -> list[dict]:
-        words = [w for w in (query or "").replace("?", " ").split() if len(w) > 2]
+        words = re.findall(r"[^\W_]{3,}", (query or "")[:300])[:12]
         if words:
             likes = " OR ".join("text LIKE ? OR topic LIKE ?" for _ in words)
             params = []
             for w in words:
                 params += [f"%{w}%", f"%{w}%"]
             rows = self.conn.execute(
-                f"SELECT * FROM facts WHERE {likes} ORDER BY created_at DESC LIMIT ?",
+                f"SELECT * FROM facts WHERE {likes} ORDER BY "
+                "CASE source WHEN 'companion profile' THEN 0 WHEN 'boss' THEN 1 ELSE 2 END, "
+                "created_at DESC, id DESC LIMIT ?",
                 (*params, limit)).fetchall()
         else:
             rows = self.conn.execute(
                 "SELECT * FROM facts ORDER BY created_at DESC LIMIT ?",
                 (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def change_fact(self, fact_id: int, text: str | None) -> bool:
+        row = self.conn.execute("SELECT source FROM facts WHERE id=?", (fact_id,)).fetchone()
+        if not row:
+            return False
+        with self.conn:
+            if text is None:
+                self.conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
+            else:
+                digest = _hash(text, row["source"])
+                duplicate = self.conn.execute(
+                    "SELECT id FROM facts WHERE hash=? AND id<>?", (digest, fact_id)).fetchone()
+                if duplicate:
+                    raise ValueError("That fact is already saved.")
+                self.conn.execute("UPDATE facts SET text=?, hash=? WHERE id=?", (text, digest, fact_id))
+        return True
 
     def fact_count(self) -> int:
         return int(self.conn.execute("SELECT COUNT(*) FROM facts").fetchone()[0])
@@ -617,8 +666,8 @@ class Memory:
             self.refresh_objective(item["objective_id"], completed_only=True)
 
     def refresh_objective(self, objective_id: int, report: str = "", completed_only: bool = False) -> None:
-        row = self.conn.execute("SELECT report FROM objectives WHERE id=?", (objective_id,)).fetchone()
-        if not row or (completed_only and not row["report"]):
+        row = self.conn.execute("SELECT report,status FROM objectives WHERE id=?", (objective_id,)).fetchone()
+        if not row or row["status"] == "interrupted" or (completed_only and not row["report"]):
             return
         states = {task["status"] for task in self.list_objective_tasks(objective_id)
                   if task["kind"] != "internal"}
@@ -717,8 +766,8 @@ class Memory:
     def create_objective(self, objective: str) -> int:
         now = time.time()
         cur = self.conn.execute(
-            "INSERT INTO objectives(objective, status, created_at, updated_at) VALUES (?,?,?,?)",
-            (objective, "queued", now, now))
+            "INSERT INTO objectives(objective, status, created_at, updated_at, owner_pid) VALUES (?,?,?,?,?)",
+            (objective, "queued", now, now, os.getpid()))
         self.conn.commit()
         return int(cur.lastrowid or 0)
 
@@ -735,6 +784,25 @@ class Memory:
         out = dict(row)
         out["tasks"] = self.list_objective_tasks(objective_id)
         return out
+
+    def recover_workflows(self) -> None:
+        """Restore truthful outcomes after termination without replaying any tasks."""
+        rows = self.conn.execute(
+            "SELECT id, owner_pid FROM objectives WHERE status IN ('queued', 'running')").fetchall()
+        for row in rows:
+            owner = row["owner_pid"]
+            if not owner or _process_alive(owner):
+                continue
+            detail = "Zeno closed during this workflow. Check external changes before running it again."
+            now = time.time()
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE objective_tasks SET status='interrupted', output=?, updated_at=? "
+                    "WHERE objective_id=? AND status IN ('queued','running')", (detail, now, row["id"]))
+                self.conn.execute(
+                    "UPDATE objectives SET status='interrupted', report=?, updated_at=? "
+                    "WHERE id=? AND owner_pid=? AND status IN ('queued','running')",
+                    (detail, now, row["id"], owner))
 
     def list_objectives(self, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(

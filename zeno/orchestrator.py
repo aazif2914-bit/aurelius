@@ -426,6 +426,7 @@ def agent_status(memory) -> dict:
     objectives = [{
         "id": o["id"], "objective": o["objective"], "status": o["status"],
         "at": o["created_at"], "tasks": o.get("tasks") or [],
+        "report": o["report"] if o["status"] == "interrupted" else "",
     } for o in memory.list_objectives(limit=5)]
     if not objectives:
         objectives = [{"id": None, "objective": r.get("detail") or "", "status": "unverified",

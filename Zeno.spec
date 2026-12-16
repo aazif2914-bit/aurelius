@@ -9,6 +9,8 @@ scripts, assets and config examples. Optional engines
 (edge-tts/piper/playwright/vosk) are imported lazily and install on demand
 inside the app's voice setup.
 """
+from os import environ
+from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
@@ -27,15 +29,20 @@ datas = [
     ("README.md", "."),
     ("docs/USAGE.md", "docs"),
 ]
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 datas += collect_data_files('faster_whisper')
+if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
+    model_path = Path(model)
+    if not (model_path / "LICENSE").is_file() or not (model_path / "am/final.mdl").is_file():
+        raise ValueError("The bundled Vosk model requires its files and Apache license.")
+    datas.append((str(model_path), "vosk_model"))
 datas += _webview_datas
 hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw", "sounddevice"] + _webview_hidden
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    binaries=_webview_binaries,
+    binaries=_webview_binaries + collect_dynamic_libs("vosk"),
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],

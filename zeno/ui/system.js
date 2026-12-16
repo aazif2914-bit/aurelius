@@ -78,12 +78,12 @@ async function speakerAction(action='status'){
   try{
     const data=await api('/api/speaker',{action},180000);
     const ready=data.engine.startsWith('faster-whisper');
-    $('speaker-status').textContent=[data.engine,data.enrolled?'Voice filter on':data.model?'Ready to enroll':'No voice profile'].join(' · ');
+    $('speaker-status').textContent=[data.engine,data.wake_detector?'Vosk wake detector':'Transcript wake detection',data.enrolled?'Voice filter on':data.model?'Ready to enroll':'No voice profile'].join(' · ');
     interruptOption.checked=data.interruptions;
     interruptOption.disabled=!ready&&!data.interruptions;
     for(const b of speakerButtons){
       const key=b.dataset.speaker;
-      b.hidden=({install:data.model,recognizer:ready,'wake-test':!ready,add:!data.enrolled||!ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
+      b.hidden=({install:data.model,recognizer:ready,'wake-test':!ready&&!data.wake_detector,add:!data.enrolled||!ready,enroll:!data.model||!ready,forget:!data.enrolled,test:!data.enrolled})[key];
     }
     if(action==='wake-test'){
       label.textContent=(data.wake?'Wake phrase heard.':'Wake phrase missed.')+

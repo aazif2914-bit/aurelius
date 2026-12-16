@@ -171,7 +171,7 @@ function refreshAppState(){
     online:['I’m here.',companionSettings.mic_enabled===false?'Microphone off. Open Conversation to type.':serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?']
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
-  $('presence-detail').textContent=presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail;
+  $('presence-detail').textContent=(state==='online'&&presenceStream.error)|| (presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail);
   $('state-badge-text').textContent={offline:'OFFLINE',speaking:'SPEAKING',thinking:'WORKING',listening:'LISTENING',online:'LOCAL'}[state];
   $('presence-link').textContent=appConnected?'Connected locally':'Disconnected';
   $('wake-label').textContent=serverWakeActive?'Wake word on':'Wake word off';
@@ -262,9 +262,30 @@ async function loadMemory() {
     const {facts=[]}=await load('/api/memory');
     if(request!==memoryRequest)return;
     results.replaceChildren();
-    $('memory-count').textContent=`${facts.length} shown · newest first`;
+    $('memory-count').textContent=`${facts.length} shown · ${query?'personal facts first':'newest first'}`;
     if(!facts.length)empty(results,query?'No matching facts':'A fresh page','Save something useful with “remember:”, or learn from a source.','bookmark','remember: ');
-    for(const fact of facts) {const row=node('article','item-row'),body=node('div','item-body'),meta=node('div','item-meta');body.append(node('p','',fact.text));meta.append(sourceNode(fact.source),node('span','',when(fact.created_at)));if(fact.topic)meta.append(node('span','',fact.topic));body.append(meta);row.append(body);results.append(row);}
+    for(const fact of facts) {const row=node('article','item-row'),body=node('div','item-body'),meta=node('div','item-meta');body.append(node('p','',fact.text));meta.append(sourceNode(fact.source),node('span','',when(fact.created_at)));if(fact.topic)meta.append(node('span','',fact.topic));body.append(meta);
+      const editor=node('details','fact-editor');
+      const field=node('textarea');field.value=fact.text;field.maxLength=2000;
+      field.setAttribute('aria-label','Saved fact');
+      const status=node('p','muted');status.setAttribute('role','status');
+      const save=action('Save correction',()=>submit('edit'));
+      const forget=action('Forget saved fact',()=>{
+        if(window.confirm('Forget this saved fact? Conversation history is managed separately.'))submit('forget');
+      });
+      const controls=node('div','item-actions');controls.append(save,forget);
+      editor.append(node('summary','','Manage fact'),field,controls,status);
+      async function submit(kind){
+        save.disabled=forget.disabled=true;
+        try{
+          await api('/api/memory/fact',{id:fact.id,action:kind,text:kind==='edit'?field.value:undefined});
+          loadMemory();
+        }catch(error){status.textContent=error.message;}
+        finally{save.disabled=forget.disabled=false;}
+      }
+      body.append(editor);
+      row.append(body);results.append(row);
+    }
   } catch(error){if(request===memoryRequest)errorIn(results,error,loadMemory);}
   if(!turns)return;
   const {turns: matches=[],error}=await turns;
@@ -427,6 +448,10 @@ async function loadArmy() {
         const done = tasks.filter(t => t.status === 'done').length;
         body.append(node('h3', '', o.objective),
                     node('div', 'item-meta', `${outcomeLabel(o.status)} · ${tasks.length ? `${done}/${tasks.length} steps complete` : 'recorded'} · ${when(o.at)}`));
+        if(o.status==='interrupted'){
+          if(o.report)body.append(node('p','muted',o.report));
+          body.append(action('Preview a new run',()=>compose('plan '+o.objective)));
+        }
         if (tasks.length) {
           const trace = node('details', 'agent-trace');
           const summary = node('summary', '', `Execution trace (${done}/${tasks.length})`);
@@ -1298,7 +1323,7 @@ for (const [id, key] of [['audio-in', 'input_device'], ['audio-out', 'output_dev
 function outcomeLabel(status) {
   return {done:'Completed', failed:'Failed', waiting_approval:'Waiting for approval',
           partial:'Partially completed', queued:'Queued', running:'Running',
-          denied:'Denied', unverified:'Unverified'}[status] || 'Unverified';
+          denied:'Denied', interrupted:'Interrupted', unverified:'Unverified'}[status] || 'Unverified';
 }
 
 async function checkAttention(){
