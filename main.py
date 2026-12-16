@@ -62,20 +62,20 @@ def repl(brain: Brain) -> int:
 
 def _maybe_greet(brain: Brain) -> None:
     try:
-        from zeno.config import companion_settings as _cs
-        from zeno.config import load_settings as _ls
-        if _ls().get("boot_greeting", True) and _cs().get("voice_replies", True):
+        from zeno.config import load_settings
+        from zeno.ears import _should_speak
+        if load_settings().get("boot_greeting", True) and _should_speak(brain):
             import threading as _th
 
             def _greet():
                 try:
-                    brain._speaking = True  # gate the mic stream: don't transcribe our own greeting
-                    from zeno.voice import speak as _vs
-                    _vs("I’m here when you’re ready.")
+                    from zeno.ears import _speak_reply
+                    from zeno.initiative import welcome
+
+                    message = welcome(brain.memory)
+                    _speak_reply(brain, f"{message['title']} {message['detail']}")
                 except Exception:
                     pass
-                finally:
-                    brain._speaking = False
             _th.Thread(target=_greet, daemon=True).start()
     except Exception:
         pass

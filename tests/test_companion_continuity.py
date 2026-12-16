@@ -11,6 +11,29 @@ from zeno import memory
 
 
 class CompanionContinuityTests(unittest.TestCase):
+    def test_welcome_reads_saved_profile_after_restart(self):
+        from zeno.initiative import welcome
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "memory.db"
+            first = Memory(db)
+            try:
+                brain = Brain(first)
+                run_turn(brain, "Remember that my name is Mira.", "text")
+                run_turn(brain, "My current project is Lantern.", "voice")
+            finally:
+                first.close()
+            reopened = Memory(db)
+            try:
+                message = welcome(reopened)
+                self.assertTrue(message["title"].endswith(", Mira."))
+                self.assertIn("Lantern", message["detail"])
+                fact = next(row for row in reopened.companion_details() if row["topic"] == "name")
+                reopened.change_fact(fact["id"], None)
+                self.assertNotIn("Mira", welcome(reopened)["title"])
+            finally:
+                reopened.close()
+
     def test_voice_and_named_conversation_continue_after_reopen(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             db = Path(folder) / "memory.db"

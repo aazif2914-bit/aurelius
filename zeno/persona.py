@@ -45,7 +45,7 @@ def delivery_for(message: str = "", reply: str = "") -> str:
 
 def companion_detail(text: str) -> tuple[str, str] | None:
     """Recognize a few preferences stated directly by the user."""
-    sentence = text.strip().rstrip(".!")
+    sentence = re.sub(r"^remember(?:\s+that\s+|:\s*|\s+)", "", text.strip(), flags=re.I).rstrip(".!")
     from .private_text import mask_secrets
     if mask_secrets(sentence) != sentence:
         return None

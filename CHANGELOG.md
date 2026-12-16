@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.4]
+
+- Use saved names and projects in the welcome screen and spoken startup greeting.
+- Save explicit profile details from phrases such as “Remember my name is Mira.”
+- Require a confirmed leading wake phrase when the offline detector hears a similar phrase.
+
 ## [0.5.3]
 
 - Report whether speech reached the wake detector and whether the speaker filter declined it.

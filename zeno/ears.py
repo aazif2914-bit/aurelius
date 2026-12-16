@@ -919,7 +919,8 @@ def _decode_wake(pcm, phrase, end):
     samples = frombuffer(pcm, "<i2").astype("float32") / 32768
     result = _faster_whisper_transcribe(samples, local_only=True)
     text = result.get("text", "")
-    return text if strip_leading_wake_word(text) != text else ""
+    woke, _ = strip_leading_wake_word(text)
+    return text if woke else ""
 
 
 def _wake_prefix(pcm: bytes) -> tuple[str, float] | None:

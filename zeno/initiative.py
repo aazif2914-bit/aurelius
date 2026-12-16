@@ -45,19 +45,31 @@ def suggestion(memory):
     return None
 
 
-def greeting(memory):
+def welcome(memory):
+    from .persona import companion_detail
+
     hour = datetime.now().hour
     period = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
-    profile = {item["topic"]: item["text"] for item in memory.companion_details()}
-    name = profile.get("name", "").removeprefix("My name is ").rstrip(".")
-    hello = f"Good {period}" + (f", {name}." if name else ".")
+    profile = {}
+    for item in memory.companion_details():
+        detail = companion_detail(item["text"])
+        if detail and detail[0] == item["topic"]:
+            profile[detail[0]] = detail[1]
+    name = profile.get("name", "")
+    hello = f"Good {period}, {name}." if name and len(name) <= 40 else f"Good {period}."
+    if project := profile.get("current project"):
+        detail = f"Want to pick up {project}?"
+    elif memory.recent_turns(limit=1, thread_id=memory.active_conversation()):
+        detail = "We can pick up where we left off."
+    else:
+        detail = "Good to see you. I’m listening."
+    return {"title": hello, "detail": detail}
+
+
+def greeting(memory):
+    message = welcome(memory)
     notice = suggestion(memory)
-    if notice:
-        return hello + " " + notice["text"]
-    if "current project" in profile:
-        project = profile["current project"].removeprefix("My current project is ").rstrip(".")
-        return f"{hello} Shall we pick up {project}?"
-    return hello + " I’m listening."
+    return f"{message['title']} {notice['text'] if notice else message['detail']}"
 
 
 def local_request(brain, text):

@@ -14,6 +14,14 @@ except ImportError:
 
 @unittest.skipUnless(np is not None, "optional companion audio dependencies")
 class LocalAudio(unittest.TestCase):
+    def test_similar_wake_requires_a_real_leading_wake_in_confirmation(self):
+        with patch.object(ears, "_faster_whisper_transcribe",
+                          return_value={"text": "Hey zero, what time is it?"}) as transcribe:
+            self.assertEqual(ears._decode_wake(bytes(32000), "hey zero", 0.8), "")
+            transcribe.return_value = {"text": "Hey Zeno, what time is it?"}
+            self.assertEqual(ears._decode_wake(bytes(32000), "hey zero", 0.8),
+                             "Hey Zeno, what time is it?")
+
     def test_echo_and_double_talk(self):
         rng = np.random.default_rng(31)
         echo = speaker.Echo.__new__(speaker.Echo)

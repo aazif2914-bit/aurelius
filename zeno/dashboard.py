@@ -150,6 +150,14 @@ def make_handler(brain):
                              if job["kind"] == "scheduled_command" and
                              not private_input(job["name"].removeprefix("cmd:"))]
                 return self._json({"schedules": schedules})
+            if u.path == "/api/welcome":
+                if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Open Companion on this PC."}, 403)
+                from .config import load_settings
+                from .initiative import welcome
+
+                enabled = load_settings().get("boot_greeting", True)
+                return self._json({"welcome": welcome(m) if enabled else None})
             if u.path == "/api/memory":
                 if self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Reload Zeno to view saved memory."}, 401)

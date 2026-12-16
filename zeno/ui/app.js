@@ -155,6 +155,16 @@ function refreshClock(){
 refreshClock();
 setInterval(refreshClock,10000);
 let appConnected=false, pendingApprovals=0, serverWakeActive=false, backendListening=false, presenceStream={};
+let welcomeMessage=null, welcomeRequest=0;
+async function loadWelcome(){
+  const request=++welcomeRequest;
+  let message=null;
+  try{message=(await api('/api/welcome')).welcome;}
+  catch{}
+  if(request!==welcomeRequest)return;
+  welcomeMessage=message;
+  refreshAppState();
+}
 function refreshAppState(){
   const state = !appConnected ? 'offline'
     : presenceStream.phase==='speaking' ? 'speaking'
@@ -168,7 +178,8 @@ function refreshAppState(){
     speaking:['Speaking', companionSettings.mic_enabled===false||backendListening||chatBusy?'':'Press Talk to interrupt.'],
     thinking:['One moment','I’m working on your request.'],
     listening:['I’m listening','Go ahead.'],
-    online:['I’m here.',companionSettings.mic_enabled===false?'Microphone off. Open Conversation to type.':serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?']
+    online:[welcomeMessage?.title||'I’m here.',welcomeMessage?.detail||
+      (companionSettings.mic_enabled===false?'Microphone off. Open Conversation to type.':serverWakeActive?'Say “Hey Zeno” when you’re ready.':'What’s on your mind?')]
   }[state];
   if ($('presence-state').textContent!==label) $('presence-state').textContent=label;
   $('presence-detail').textContent=(state==='online'&&presenceStream.error)|| (presenceStream.speech_error&&state==='online'&&companionSettings.voice_replies?presenceStream.speech_error:detail);
@@ -181,7 +192,9 @@ function refreshAppState(){
   $('attach-file').disabled=resumingThread||chatBusy||backendListening||readingFiles;
 }
 function setConnected(connected) {
+  const restored=connected&&!appConnected;
   appConnected = connected; refreshAppState();
+  if(restored)loadWelcome();
   $('sidebar-status').textContent=connected?'Connected locally':'Service unavailable';
   for(const id of ['local-dot','connection-dot'])$(id).className='status-dot '+(connected?'online':'offline');
   $('connection-status').textContent=connected?'Zeno is connected':'Connection interrupted';
@@ -279,7 +292,7 @@ async function loadMemory() {
         save.disabled=forget.disabled=true;
         try{
           await api('/api/memory/fact',{id:fact.id,action:kind,text:kind==='edit'?field.value:undefined});
-          loadMemory();
+          loadMemory();loadWelcome();
         }catch(error){status.textContent=error.message;}
         finally{save.disabled=forget.disabled=false;}
       }
@@ -778,7 +791,7 @@ async function runCommand(rawText,{useDraft=true}={}){
       }
       if(result.history_warning)notify(result.history_warning);
     }
-    loadThreads();loadStatus();loadReminders();return result.status!=='failed';
+    loadThreads();loadStatus();loadReminders();loadWelcome();return result.status!=='failed';
   }catch(error){
     if(id===currentThread){
       showExchange(null);setError('command-error',error.message);
@@ -825,7 +838,7 @@ async function backendListen(){
       }
       if(result.history_warning)notify(result.history_warning);
     }
-    loadThreads();loadStatus();loadReminders();
+    loadThreads();loadStatus();loadReminders();loadWelcome();
   }catch(error){if(id===currentThread){setError('command-error',error.message);notify(error.message);}}
   finally{backendListening=false;refreshAppState();loadCompanion();}
 }
