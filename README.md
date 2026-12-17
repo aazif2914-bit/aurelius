@@ -33,6 +33,7 @@ auto-installs the OpenCode CLI + voice of your choice):
 
 ```powershell
 .\run.ps1            # Windows
+./installer/install-linux.sh && ./run.sh   # Linux (installs .venv + desktop entry)
 ./run.sh             # macOS / Linux
 # or: python zeno.py
 ```
