@@ -85,10 +85,11 @@ internal static class Setup
         {
             foreach (ZipArchiveEntry entry in archive.Entries)
             {
-                if (entry.Name.Length == 0) continue;
-                if (!entry.FullName.StartsWith("Zeno/", StringComparison.Ordinal))
+                string fullName = entry.FullName.Replace('\\', '/');
+                if (entry.Name.Length == 0 || fullName.EndsWith("/", StringComparison.Ordinal)) continue;
+                if (!fullName.StartsWith("Zeno/", StringComparison.Ordinal))
                     throw new IOException("Unexpected installer archive layout.");
-                string relative = entry.FullName.Substring(5);
+                string relative = fullName.Substring(5);
                 if (relative.Contains(":")) throw new IOException("Unsafe archive entry.");
                 string path = Path.GetFullPath(Path.Combine(destination, relative));
                 if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
