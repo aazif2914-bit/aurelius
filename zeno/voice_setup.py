@@ -13,7 +13,7 @@ from pathlib import Path
 
 import requests
 
-from .config import DATA_DIR, ROOT
+from .config import DATA_DIR, ROOT, hidden_subprocess_kwargs
 from .voice import SAMPLE_LINE, set_default_profile, speak
 
 PIPER_MODEL_NAME = "en_GB-alan-medium"
@@ -40,11 +40,14 @@ def piper_model_path() -> Path:
 
 
 def _pip_install(packages: list[str], out=print) -> bool:
+    if getattr(sys, "frozen", False):
+        return False
     out(f"[voice setup] installing {' '.join(packages)} …")
     try:
         r = subprocess.run([sys.executable, "-m", "pip", "install",
                             "--quiet", *packages],
-                           capture_output=True, text=True, timeout=900)
+                           capture_output=True, text=True, timeout=900,
+                           **hidden_subprocess_kwargs())
         return r.returncode == 0
     except Exception:
         return False

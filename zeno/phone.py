@@ -17,7 +17,7 @@ from email.message import EmailMessage
 
 import requests
 
-from .config import load_settings
+from .config import hidden_subprocess_kwargs, load_settings
 
 ADB_TIMEOUT = 30
 
@@ -40,7 +40,7 @@ def _adb(args: list[str], timeout: int = ADB_TIMEOUT) -> tuple[int, str]:
     exe = adb_path()
     if not exe:
         return -1, "adb not found (install Android platform-tools)"
-    r = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run([exe, *args], capture_output=True, text=True, timeout=timeout, **hidden_subprocess_kwargs())
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 

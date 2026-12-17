@@ -390,23 +390,14 @@ def _video_title(url: str, vid: str) -> str:
             return title
     except Exception:
         pass
-    exe_cmd: list[str] = []
     ytdlp = shutil.which("yt-dlp")
     if ytdlp:
-        exe_cmd = [ytdlp]
-    else:
-        try:
-            import yt_dlp  # noqa: F401
-
-            exe_cmd = [sys.executable, "-m", "yt_dlp"]
-        except Exception:
-            exe_cmd = []
-    if exe_cmd:
         try:
             import json as _json
 
-            pr = subprocess.run([*exe_cmd, "-j", "--skip-download", "--no-playlist", url],
-                                capture_output=True, text=True, timeout=90)
+            pr = subprocess.run([ytdlp, "-j", "--skip-download", "--no-playlist", url],
+                                capture_output=True, text=True, timeout=90,
+                                **hidden_subprocess_kwargs())
             for line in (pr.stdout or "").splitlines():
                 try:
                     info = _json.loads(line)
@@ -416,6 +407,15 @@ def _video_title(url: str, vid: str) -> str:
                     return str(info["title"])[:200]
         except Exception:
             pass
+    try:
+        import yt_dlp  # type: ignore
+
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True}) as ydl:
+            info = ydl.extract_info(url, download=False) or {}
+            if info.get("title"):
+                return str(info["title"])[:200]
+    except Exception:
+        pass
     return ""
 
 

@@ -12,7 +12,7 @@ import queue
 import subprocess
 import threading
 
-from .config import load_settings
+from .config import hidden_subprocess_kwargs, load_settings
 
 
 def configured_servers() -> list[dict]:
@@ -30,7 +30,8 @@ class StdioMCP:
         self.name = name
         self.proc = subprocess.Popen([command, *args], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     text=True, encoding="utf-8", errors="replace")
+                                     text=True, encoding="utf-8", errors="replace",
+                                     **hidden_subprocess_kwargs())
         self._next_id = 0
         self._lines: queue.Queue = queue.Queue()
         self._reader = threading.Thread(target=self._read_loop, daemon=True)

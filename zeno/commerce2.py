@@ -12,7 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .config import DATA_DIR, load_settings
+from .config import DATA_DIR, hidden_subprocess_kwargs, load_settings
 from .ecommerce import competitor_price, profit, scout, woo_request
 
 SITES_DIR = DATA_DIR / "sites"
@@ -128,7 +128,7 @@ def forge_reel(title: str, facts: list[str], price: float | None = None) -> dict
     cmd += ["-filter_complex",
             "[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p[v]",
             "-map", "[v]", "-r", "30", str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180, **hidden_subprocess_kwargs())
     if r.returncode != 0 or not out.exists():
         return {"ok": True, "video": "", "slides": [str(s) for s in slides],
                 "detail": "ffmpeg failed; slides generated"}

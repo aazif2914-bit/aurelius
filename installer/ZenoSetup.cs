@@ -36,10 +36,21 @@ internal static class Setup
                 throw new IOException("The installation folder points outside Zeno.");
             string destination = Path.Combine(versions, Version);
             string pending = Path.Combine(versions, ".install-" + Guid.NewGuid().ToString("N"));
-            if (!File.Exists(Path.Combine(destination, "Zeno.exe")))
+            string backup = Path.Combine(versions, ".old-" + Guid.NewGuid().ToString("N"));
+            try
             {
-                try { Extract(pending); Directory.Move(pending, destination); }
-                finally { if (Directory.Exists(pending)) Directory.Delete(pending, true); }
+                Extract(pending);
+                if (Directory.Exists(destination))
+                {
+                    try { Directory.Move(destination, backup); }
+                    catch (IOException) { throw new IOException("Close Zeno before updating or reinstalling this version."); }
+                }
+                Directory.Move(pending, destination);
+            }
+            finally
+            {
+                if (Directory.Exists(pending)) Directory.Delete(pending, true);
+                if (Directory.Exists(backup)) { try { Directory.Delete(backup, true); } catch { } }
             }
             File.WriteAllText(Path.Combine(Root, "install.marker"), "Zeno");
             string maintenance = Path.Combine(Root, "ZenoMaintenance.exe");

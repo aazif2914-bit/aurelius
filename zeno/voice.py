@@ -615,11 +615,23 @@ def _synth_piper(text: str, profile: dict, out_wav: Path) -> bool:
     model_path = _resolve_model_path(model)
     if not model_path.exists():
         return False
+    try:
+        import piper  # type: ignore
+
+        if hasattr(piper, "PiperVoice"):
+            pv = piper.PiperVoice.load(str(model_path))
+            with wave.open(str(out_wav), "wb") as wf:
+                pv.synthesize(text, wf)
+            if out_wav.exists() and out_wav.stat().st_size > 44:
+                return True
+    except Exception:
+        pass
     cmds = []
     exe = shutil.which("piper")
     if exe:
         cmds.append([exe])
-    cmds.append([sys.executable, "-m", "piper"])
+    if not getattr(sys, "frozen", False):
+        cmds.append([sys.executable, "-m", "piper"])
     for base in cmds:
         try:
             r = subprocess.run(base + ["--model", str(model_path),

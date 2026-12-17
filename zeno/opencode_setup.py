@@ -23,6 +23,8 @@ from pathlib import Path
 
 import requests
 
+from .config import hidden_subprocess_kwargs
+
 from .config import DATA_DIR
 
 RELEASES_LATEST = "https://api.github.com/repos/sst/opencode/releases/latest"
@@ -54,7 +56,7 @@ def detect(check_version: bool = False) -> dict:
     if check_version and found:
         try:
             r = subprocess.run([found, "--version"], capture_output=True,
-                               text=True, timeout=15)
+                               text=True, timeout=15, **hidden_subprocess_kwargs())
             version = (r.stdout or r.stderr or "").strip().splitlines()[0][:60]
         except Exception:
             version = ""
@@ -217,7 +219,7 @@ def install_cli_npm(out=print) -> str:
     out("[opencode setup] installing OpenCode CLI via npm (opencode-ai) …")
     try:
         r = subprocess.run([npm, "install", "-g", "opencode-ai"],
-                           capture_output=True, text=True, timeout=900)
+                           capture_output=True, text=True, timeout=900, **hidden_subprocess_kwargs())
         if r.returncode == 0 and shutil.which("opencode"):
             return shutil.which("opencode") or ""
     except Exception:

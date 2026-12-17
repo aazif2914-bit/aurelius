@@ -9,13 +9,15 @@ configured LLM when available and a memory-search template otherwise.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import DATA_DIR, hidden_subprocess_kwargs
 
 SKILLS_DIR = DATA_DIR / "skills"
 REGISTRY_FILE = SKILLS_DIR / "registry.json"
@@ -52,10 +54,19 @@ module = {"__name__": "skillmod", "__file__": str(path)}
 exec(compile(source, str(path), "exec"), module)
 print(module["run"](sys.argv[3]))
 """
+    if getattr(sys, "frozen", False):
+        launcher = Path(os.environ.get("WINDIR", r"C:\Windows")) / "py.exe"
+        py_cmd = [str(launcher), "-3"] if launcher.is_file() else (
+            [shutil.which("python") or shutil.which("python3") or ""]
+        )
+        if not py_cmd[0]:
+            return {"ok": False, "output": "", "error": "Python runtime not found to run skill drafts."}
+    else:
+        py_cmd = [sys.executable]
     try:
-        r = subprocess.run([sys.executable, "-c", snippet, str(path), digest, query],
+        r = subprocess.run([*py_cmd, "-c", snippet, str(path), digest, query],
                            capture_output=True, text=True, timeout=_EXECUTION_TIMEOUT,
-                           cwd=str(SKILLS_DIR))
+                           cwd=str(SKILLS_DIR), **hidden_subprocess_kwargs())
         return {"ok": r.returncode == 0, "output": (r.stdout or "").strip()[:2000],
                 "error": (r.stderr or "").strip()[:500]}
     except subprocess.TimeoutExpired:
