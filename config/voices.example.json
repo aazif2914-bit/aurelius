@@ -62,5 +62,15 @@
     "pitch": 1.0,
     "intensity": 0.0,
     "rate": 0
+  },
+  "zeno_jarvis": {
+    "edge_voice": "en-GB-RyanNeural",
+    "engine": "edge",
+    "sapi_voice": "Microsoft David Desktop",
+    "piper_model": "",
+    "pitch": 0.96,
+    "intensity": 0.12,
+    "rate": 0,
+    "edge_rate": "+2%"
   }
 }

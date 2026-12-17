@@ -5,7 +5,7 @@ import json
 import requests
 
 from ..config import custom_endpoint, resolve_key
-from .base import ProviderError, collect_reply, request_timeout
+from .base import ProviderError, collect_reply, http_session, request_timeout
 from .direct import OPENAI_COMPAT, CLAUDE_DEFAULT, GEMINI_DEFAULT, _check_status
 
 
@@ -41,7 +41,7 @@ def call_streaming(provider: str, prompt: str, system: str) -> dict:
                    "stream": True}
 
     def generate():
-        with requests.post(url, headers=headers, params=params, json=payload, stream=True,
+        with http_session().post(url, headers=headers, params=params, json=payload, stream=True,
                            timeout=request_timeout(90, 15)) as response:
             _check_status(response, provider)
             for event in response.iter_lines(chunk_size=96):

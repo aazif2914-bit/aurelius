@@ -676,7 +676,7 @@ def _should_speak(brain) -> bool:
 
 
 _reply_lock = threading.Lock()
-_speech_state = {"phase": "idle", "error": "", "meter": (0.0, ())}
+_speech_state = {"phase": "idle", "error": "", "meter": (0.0, ()), "first_audio_at": 0.0}
 
 
 def _begin_playback(path) -> None:
@@ -691,8 +691,95 @@ def _begin_playback(path) -> None:
         except Exception:
             pass  # Leave playback half duplex without a usable reference.
     _speech_state["phase"] = "speaking"
+    _speech_state["first_audio_at"] = time.monotonic()
     levels = playback_levels(path)
     _speech_state["meter"] = (time.monotonic(), levels)
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])(?:[\"”’])?\s+")
+
+
+def _spoken_sentences(text: str) -> list[str]:
+    """Split a reply into speakable sentences so the first audio starts
+    after synthesizing one sentence, not the whole reply."""
+    parts: list[str] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text or ""):
+        parts.append(text[start:match.end()].strip())
+        start = match.end()
+    if text[start:].strip():
+        parts.append(text[start:].strip())
+    merged: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if merged and merged[-1].lower().rstrip('"”’').endswith(
+                ("mr.", "ms.", "mrs.", "dr.", "vs.", "e.g.", "i.e.", "etc.")):
+            merged[-1] = f"{merged[-1]} {part}"
+        else:
+            merged.append(part)
+    return merged or ([text] if text else [])
+
+
+def _speak_pipelined(sentences: list[str], brain, delivery: str, epoch: int) -> None:
+    """Synthesize the next sentence while the current one plays, so a
+    multi-sentence reply has no silent synth gaps between sentences
+    (the Zoey/Ultron listen-while-generating pattern, for speech)."""
+    import tempfile
+    from pathlib import Path as _Path
+    from queue import SimpleQueue
+
+    from .voice import play_wav, playback_epoch, spoken_delivery, synthesize_stream
+
+    queue = SimpleQueue()
+    stop = threading.Event()
+    profile = getattr(brain, "voice_profile", None)
+
+    def produce() -> None:
+        tone = spoken_delivery.set(delivery)
+        try:
+            for sentence in sentences:
+                if stop.is_set() or epoch != playback_epoch():
+                    break
+
+                def emit(path, _queue=queue) -> None:
+                    _queue.put(({"ok": True, "wav": str(path)}, str(path)))
+
+                try:
+                    count = synthesize_stream(sentence, profile, emit)
+                except Exception:
+                    count = 0
+                if not count:
+                    queue.put(({"ok": False}, ""))
+                    break
+        finally:
+            spoken_delivery.reset(tone)
+            queue.put(None)
+
+    worker = threading.Thread(target=produce, name="zeno-tts-prefetch", daemon=True)
+    worker.start()
+    try:
+        while True:
+            item = queue.get()
+            if item is None:
+                break
+            result, name = item
+            try:
+                if stop.is_set() or epoch != playback_epoch():
+                    break
+                if not result.get("ok"):
+                    _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+                    break
+                if not play_wav(_Path(name)):
+                    _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+                    break
+            finally:
+                try:
+                    _Path(name).unlink(missing_ok=True)
+                except Exception:
+                    pass
+    finally:
+        stop.set()
 
 
 def _speak_reply(brain, text: str, delivery: str = "natural") -> None:
@@ -713,9 +800,13 @@ def _speak_reply(brain, text: str, delivery: str = "natural") -> None:
         observer = playback_observer.set(_begin_playback)
         tone = spoken_delivery.set(delivery)
         try:
-            result = _speak(text, getattr(brain, "voice_profile", None))
-            if epoch == playback_epoch() and (not result.get("ok") or result.get("played") is False):
-                _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
+            sentences = _spoken_sentences(text)
+            if len(sentences) > 1 or len(text) > 120:
+                _speak_pipelined(sentences, brain, delivery, epoch)
+            else:
+                result = _speak(text, getattr(brain, "voice_profile", None))
+                if epoch == playback_epoch() and (not result.get("ok") or result.get("played") is False):
+                    _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
         except Exception:
             _speech_state["error"] = "Spoken reply failed. Check sound output in Voice Studio."
         finally:
@@ -770,6 +861,8 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
         return
     woke, directive = split_wake_word(text)
     now = time.time()
+    _turn_mono = time.monotonic()
+    _speech_state["first_audio_at"] = 0.0
     follow = _followup_seconds()
     deadline = float(_stream_state.get("awake_deadline") or 0.0)
     if deadline <= 0:
@@ -814,6 +907,7 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
     reply = ""
     delivery = "natural"
     early = False
+    turn: dict = {}
     try:
         brain._speaking = True
         turn = run_turn(brain, directive, "voice", early_voice=True, wait_for_speech=True)
@@ -831,6 +925,18 @@ def _handle_utterance(brain, text: str, heard_at: float | None = None) -> None:
         finally:
             brain._speaking = False
             _resume_awake_window(now, deadline, follow)
+            try:
+                from .latency import record as _latency_record
+
+                _first_audio = float(_speech_state.get("first_audio_at") or 0.0)
+                _latency_record({
+                    "brain_ms": turn.get("brain_ms") if isinstance(turn, dict) else None,
+                    "first_audio_ms": ((_first_audio - _turn_mono) * 1000
+                                       if _first_audio >= _turn_mono > 0 else None),
+                    "total_ms": (time.monotonic() - _turn_mono) * 1000,
+                })
+            except Exception:
+                pass
 
 
 _interrupt_busy = threading.Lock()

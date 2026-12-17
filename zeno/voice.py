@@ -15,6 +15,7 @@ low-pass. Pitch is floored at 0.75 — below that speech turns cartoonish.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import re
@@ -23,13 +24,14 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
-from .config import CONFIG_DIR, DATA_DIR, ROOT, load_settings
+from .config import CONFIG_DIR, DATA_DIR, ROOT, hidden_subprocess_kwargs, load_settings
 
 TARGET_SR = 22050
 PITCH_FLOOR = 0.75
@@ -56,10 +58,12 @@ _BUILTIN_PROFILES = {
                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                        "pitch": 0.88, "intensity": 0.45, "rate": 1,
                        "edge_rate": "+6%"},
+    # The user's Jarvis-like voice: Ryan + warp character stays, only the
+    # pace is lifted (was -15% Edge / -4 SAPI: slow and cold).
     "zeno_whisper": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                         "pitch": 0.9, "intensity": 0.3, "rate": -4,
-                         "edge_rate": "-15%"},
+                         "pitch": 0.9, "intensity": 0.3, "rate": -1,
+                         "edge_rate": "+5%"},
     "zeno_cold": {"edge_voice": "en-GB-ThomasNeural", "engine": "edge",
                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                       "pitch": 0.80, "intensity": 0.9, "rate": -2},
@@ -69,8 +73,12 @@ _BUILTIN_PROFILES = {
     "zeno_natural": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
                          "sapi_voice": "Microsoft David Desktop", "piper_model": "",
                          "pitch": 1.0, "intensity": 0.0, "rate": 0},
+    "zeno_jarvis": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
+                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
+                        "pitch": 0.96, "intensity": 0.12, "rate": 0,
+                        "edge_rate": "+2%"},
 }
-SAMPLE_LINE = "I’m here. Say what’s on your mind, and we’ll take it from there."
+SAMPLE_LINE = "Hey, there you are. I’m here — and I noticed you came back. What’s on your mind?"
 
 
 # ── profiles ───────────────────────────────────────────────────────────────
@@ -192,7 +200,7 @@ def sapi_voices() -> list[str]:
              "Add-Type -AssemblyName System.Speech; "
              "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
              "$s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }"],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
         return [ln.strip() for ln in (out.stdout or "").splitlines() if ln.strip()]
     except Exception:
         return []
@@ -260,7 +268,81 @@ def _resample(samples: list[float], factor: float) -> list[float]:
     return out
 
 
+def _resample_np(arr, factor: float):
+    import numpy as np
+
+    if factor == 1.0 or len(arr) == 0:
+        return arr.copy()
+    out_len = max(1, int(len(arr) / factor))
+    positions = np.arange(out_len, dtype=np.float64) * factor
+    return np.interp(positions, np.arange(len(arr), dtype=np.float64), arr)
+
+
+def _lowpass_np(signal, coeff: float):
+    """One-pole lowpass (same recurrence as the Python loop) via a truncated
+    exponential kernel — C-speed convolution instead of a Python loop."""
+    import numpy as np
+
+    kernel = coeff * (1.0 - coeff) ** np.arange(256, dtype=np.float64)
+    return np.convolve(signal, kernel)[:len(signal)]
+
+
+def _warp_samples_np(samples: list[float], sr: int, pitch: float, intensity: float) -> list[float]:
+    """Vectorized twin of the pure-Python warp: identical stages/math,
+    dramatically less per-sentence latency on the reply path."""
+    import numpy as np
+
+    pitch = max(PITCH_FLOOR, min(1.5, pitch))
+    arr = np.asarray(samples, dtype=np.float64)
+    x = _resample_np(arr, pitch)
+    if intensity <= 0 or len(x) == 0:
+        return x.tolist()
+    inten = max(0.0, min(1.0, intensity))
+    n = len(x)
+    sub = _resample_np(x, 0.5)[:n]
+    lp = _lowpass_np(sub, 0.18)
+    mixed = x + 0.38 * inten * lp
+    d_late = max(1, int(0.021 * sr))
+    if d_late < n:
+        mixed[d_late:] += 0.28 * inten * x[:-d_late]
+    d1 = max(1, int(0.0085 * sr))
+    d2 = max(1, int(0.0132 * sr))
+    g1, g2 = 0.35 * inten, -0.22 * inten
+    ring = 0.06 * inten * x * np.sin(2 * np.pi * 46 * np.arange(n) / sr)
+    comb = mixed + ring
+    if d1 < n:
+        comb[d1:] += g1 * mixed[:-d1]
+    if d2 < n:
+        comb[d2:] += g2 * mixed[:-d2]
+    knee = 0.45
+    drive = 1.0 + 1.6 * inten
+    norm = float(np.tanh(drive * knee)) / knee
+    excess = np.clip((np.abs(comb) - knee) / 0.55, 0.0, 1.0) * inten
+    sat = np.tanh(drive * comb) / (norm * drive)
+    wet = (1.0 - excess) * comb + excess * sat
+    lp2 = _lowpass_np(wet, 0.45 + 0.3 * inten)
+    out = (1.0 - inten * 0.55) * x + (inten * 0.55) * lp2
+    peak = float(np.max(np.abs(out))) if n else 0.0
+    out *= 0.89 / (peak or 1.0)
+    fade = min(int(0.005 * sr), max(1, n // 20))
+    if 0 < fade <= n:
+        ramp = np.ones(n)
+        ramp[:fade] *= np.arange(fade, dtype=np.float64) / fade
+        ramp[n - fade:] *= np.arange(fade - 1, -1, -1, dtype=np.float64) / fade
+        out *= ramp
+    return out.tolist()
+
+
 def warp_samples(samples: list[float], sr: int, pitch: float = 0.78,
+                 intensity: float = 0.65) -> list[float]:
+    try:
+        import numpy  # noqa: F401
+    except Exception:
+        return _warp_samples_py(samples, sr, pitch, intensity)
+    return _warp_samples_np(samples, sr, pitch, intensity)
+
+
+def _warp_samples_py(samples: list[float], sr: int, pitch: float = 0.78,
                  intensity: float = 0.65) -> list[float]:
     """Villain warp: deep pitch + sub weight + subtle comb + peak saturation."""
     pitch = max(PITCH_FLOOR, min(1.5, pitch))  # floor: below 0.75 = cartoon
@@ -272,19 +354,24 @@ def warp_samples(samples: list[float], sr: int, pitch: float = 0.78,
     # Octave-down sub layer (lowpassed half-rate copy), mixed underneath.
     sub = _resample(x, 0.5)
     sub_g = 0.38 * inten
+    # Layered late copy (~21 ms, the reference Ultron "many voices" layer):
+    # a second, slightly delayed voice underneath makes the metallic mask.
+    d_late = max(1, int(0.021 * sr))
     mixed = []
     lp = 0.0
     for i in range(n):
         s = sub[i] if i < len(sub) else 0.0
         lp += 0.18 * (s - lp)
-        mixed.append(x[i] + sub_g * lp)
+        late = x[i - d_late] if i >= d_late else 0.0
+        mixed.append(x[i] + sub_g * lp + 0.28 * inten * late)
     # Feed-forward comb resonance — subtle shell (felt, not heard as effect).
     d1 = max(1, int(0.0085 * sr))
     d2 = max(1, int(0.0132 * sr))
     g1, g2 = 0.35 * inten, -0.22 * inten
     comb = []
     for i in range(n):
-        v = mixed[i]
+        # Faint 46 Hz ring modulation: digital buzz inside the mask.
+        v = mixed[i] + 0.06 * inten * x[i] * math.sin(2 * math.pi * 46 * i / sr)
         if i - d1 >= 0:
             v += g1 * mixed[i - d1]
         if i - d2 >= 0:
@@ -338,11 +425,95 @@ def estimate_pitch_hz(samples: list[float], sr: int) -> float:
 # ── synthesis engines (each writes a wav; Edge decodes via miniaudio/ffmpeg) ─
 
 # Chosen per reply; voice previews and manual speech keep the selected profile.
+# Values are (SAPI rate delta, Edge rate delta %, Edge pitch, SAPI pitch).
+# Edge deltas are ADDED to the profile's own edge_rate, so the selected
+# voice (e.g. Whisper at +5%) keeps its character and just gets faster or
+# slower per emotion — never replaced by the delivery's absolute rate.
 spoken_delivery: ContextVar[str] = ContextVar("spoken_delivery", default="natural")
 _DELIVERY = {
-    "gentle": (-1, "-7%", "-4Hz", "lower"),
-    "bright": (1, "+5%", "+8Hz", "higher"),
+    "natural": (0, 0, "", "normal"),
+    "gentle": (-4, -10, "-5%", "lower"),
+    "bright": (2, 6, "+10%", "higher"),
+    "excited": (2, 6, "+10%", "higher"),
+    "proud": (2, 4, "+8%", "higher"),
+    "playful": (2, 4, "+7%", "higher"),
+    "annoyed": (3, 6, "+3%", "higher"),
+    "possessive": (0, -3, "-4%", "lower"),
+    "hurt": (-3, -10, "-6%", "lower"),
+    "worried": (-3, -8, "-5%", "lower"),
+    "grateful": (1, 1, "+5%", "higher"),
+    "relieved": (0, -2, "+3%", "higher"),
+    "apologetic": (-3, -8, "-4%", "lower"),
+    "sleepy": (-5, -14, "-8%", "lower"),
 }
+
+
+def _delivery_for_current() -> tuple:
+    return _DELIVERY.get(spoken_delivery.get(), (0, 0, "", "normal"))
+
+
+def _profile_edge_pct(profile: dict) -> int:
+    raw = str(profile.get("edge_rate") or "").strip()
+    try:
+        return int(raw.rstrip("%"))
+    except ValueError:
+        return 0
+
+
+def combined_edge_rate(profile: dict) -> str:
+    """Profile Edge rate plus the current emotion's delta, as '+N%'."""
+    _, edge_delta, _, _ = _delivery_for_current()
+    total = _profile_edge_pct(profile) + int(edge_delta or 0)
+    return f"{total:+d}%" if total else ""
+
+
+class _SapiWorker:
+    """One persistent hidden PowerShell worker serves every SAPI synth,
+    instead of paying PowerShell + System.Speech startup per reply.
+    Any failure kills it and the caller falls back to the one-shot script."""
+
+    def __init__(self):
+        self._proc = None
+        self._lock = threading.Lock()
+
+    def _ensure(self):
+        if self._proc is not None and self._proc.poll() is None:
+            return self._proc
+        script = Path(__file__).parent / "sapi_worker.ps1"
+        if not script.exists():
+            raise FileNotFoundError(script)
+        self._proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, encoding="utf-8", errors="replace", **hidden_subprocess_kwargs())
+        return self._proc
+
+    def synth(self, text: str, profile: dict, out_wav: Path, rate: int, pitch: str) -> bool:
+        with self._lock:
+            try:
+                proc = self._ensure()
+                payload = json.dumps({
+                    "voice": str(profile.get("sapi_voice") or ""),
+                    "rate": rate, "pitch": pitch,
+                    "text": text, "out": str(out_wav),
+                }, ensure_ascii=False)
+                proc.stdin.write(payload + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()
+                if not line or line.strip() != "OK":
+                    raise RuntimeError("sapi worker refused")
+                return out_wav.exists() and out_wav.stat().st_size > 1000
+            except Exception:
+                try:
+                    if self._proc is not None:
+                        self._proc.kill()
+                except Exception:
+                    pass
+                self._proc = None
+                return False
+
+
+_SAPI_WORKER = _SapiWorker()
 
 
 def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
@@ -351,8 +522,10 @@ def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
     script = Path(__file__).parent / "sapi_synth.ps1"
     if not script.exists():
         return False
-    rate_delta, _, _, pitch = _DELIVERY.get(spoken_delivery.get(), (0, "", "", "normal"))
+    rate_delta, _, _, pitch = _delivery_for_current()
     rate = max(-10, min(10, int(profile.get("rate", -1)) + rate_delta))
+    if _SAPI_WORKER.synth(text, profile, out_wav, rate, pitch):
+        return True
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
                                      encoding="utf-8") as tf:
         tf.write(text)
@@ -364,7 +537,7 @@ def _synth_sapi(text: str, profile: dict, out_wav: Path) -> bool:
              "-OutFile", str(out_wav),
              "-VoiceName", str(profile.get("sapi_voice") or ""),
              "-Rate", str(rate), "-Pitch", pitch],
-            capture_output=True, text=True, timeout=8)
+            capture_output=True, text=True, timeout=8, **hidden_subprocess_kwargs())
         return r.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000
     except Exception:
         return False
@@ -392,7 +565,7 @@ def _mp3_to_wav_samples(mp3_path: Path) -> list[float] | None:
         tmp = mp3_path.with_suffix(".ff.wav")
         r = subprocess.run(["ffmpeg", "-y", "-i", str(mp3_path),
                             "-ar", str(TARGET_SR), "-ac", "1", str(tmp)],
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=5, **hidden_subprocess_kwargs())
         if r.returncode == 0 and tmp.exists():
             samples, _ = read_wav_mono(tmp)
             tmp.unlink(missing_ok=True)
@@ -408,9 +581,10 @@ def _synth_edge(text: str, profile: dict, out_wav: Path) -> bool:
 
         async def _run():
             kwargs = {}
-            _, rate, pitch, _ = _DELIVERY.get(spoken_delivery.get(), (0, "", "", ""))
-            if rate or profile.get("edge_rate"):
-                kwargs["rate"] = rate or str(profile["edge_rate"])
+            _, _, pitch, _ = _delivery_for_current()
+            rate = combined_edge_rate(profile)
+            if rate:
+                kwargs["rate"] = rate
             if pitch:
                 kwargs["pitch"] = pitch
             await edge_tts.Communicate(
@@ -451,7 +625,7 @@ def _synth_piper(text: str, profile: dict, out_wav: Path) -> bool:
             r = subprocess.run(base + ["--model", str(model_path),
                                        "--output_file", str(out_wav)],
                                input=text.encode("utf-8"), capture_output=True,
-                               timeout=10)
+                               timeout=10, **hidden_subprocess_kwargs())
             if r.returncode == 0 and out_wav.exists():
                 return True
         except Exception:
@@ -463,7 +637,7 @@ def _synth_espeak(text: str, profile: dict, out_wav: Path) -> bool:
     if not shutil.which("espeak-ng"):
         return False
     r = subprocess.run(["espeak-ng", "-w", str(out_wav), text],
-                       capture_output=True, timeout=6)
+                       capture_output=True, timeout=6, **hidden_subprocess_kwargs())
     return r.returncode == 0 and out_wav.exists()
 
 
@@ -567,7 +741,7 @@ def play_wav(path: Path) -> bool:
             if exe:
                 args = [exe, str(path)] if player != "ffplay" else [exe, "-nodisp", "-autoexit", str(path)]
                 report_start()
-                return subprocess.run(args, capture_output=True, timeout=120).returncode == 0
+                return subprocess.run(args, capture_output=True, timeout=120, **hidden_subprocess_kwargs()).returncode == 0
     except Exception:
         return False
     return False
@@ -575,18 +749,181 @@ def play_wav(path: Path) -> bool:
 
 # ── top level ──────────────────────────────────────────────────────────────
 
+def warm() -> None:
+    """Import TTS libraries in the background (reference: OpenUltron's
+    voice warmup) so the first spoken reply is not late."""
+
+    def load() -> None:
+        for module in ("edge_tts", "miniaudio"):
+            try:
+                __import__(module)
+            except Exception:
+                pass
+
+    threading.Thread(target=load, name="zeno-voice-warm", daemon=True).start()
+
+
+def _edge_stream_emit(text: str, profile: dict, emit) -> None:
+    """Stream Edge mp3 chunks, decoding+warping partial segments as they
+    arrive. emit(path) is called per finished segment on this thread."""
+    import edge_tts
+    import miniaudio
+
+    _, _, pitch, _ = _delivery_for_current()
+    kwargs: dict = {}
+    rate = combined_edge_rate(profile)
+    if rate:
+        kwargs["rate"] = rate
+    if pitch:
+        kwargs["pitch"] = pitch
+    min_new = int(TARGET_SR * 0.8)
+    state = {"buf": bytearray(), "prev": 0, "last_try": 0}
+
+    def decode_all() -> list[float]:
+        decoded = miniaudio.decode(
+            bytes(state["buf"]), output_format=miniaudio.SampleFormat.SIGNED16,
+            nchannels=1, sample_rate=TARGET_SR)
+        raw = decoded.samples or b""
+        raw_bytes = bytes(raw)
+        # Partial-stream decodes can yield an odd trailing byte; trim to
+        # whole int16 frames or struct.unpack rejects the buffer.
+        raw_bytes = raw_bytes[:len(raw_bytes) // 2 * 2]
+        values = struct.unpack(f"<{len(raw_bytes) // 2}h", raw_bytes) if raw_bytes else ()
+        return [v / 32768.0 for v in values]
+
+    def emit_segment(samples: list[float]) -> None:
+        if not samples:
+            return
+        fd, name = tempfile.mkstemp(prefix="zeno-stream-", suffix=".wav")
+        import os as _os
+        _os.close(fd)
+        path = Path(name)
+        warped = warp_samples(samples, TARGET_SR,
+                              float(profile.get("pitch", 0.78)),
+                              float(profile.get("intensity", 0.65)))
+        write_wav_mono(path, warped, TARGET_SR)
+        emit(path)
+
+    async def _run() -> None:
+        comm = edge_tts.Communicate(
+            text, str(profile.get("edge_voice") or "en-GB-RyanNeural"), **kwargs)
+        async for chunk in comm.stream():
+            if chunk.get("type") != "audio":
+                continue
+            state["buf"] += chunk.get("data") or b""
+            # Decode at most every ~8 KB of new audio: Edge sends ~720-byte
+            # chunks, and re-decoding the whole prefix per chunk would
+            # serialize the stream far behind realtime.
+            if len(state["buf"]) < 16384 or len(state["buf"]) - state["last_try"] < 8192:
+                continue
+            state["last_try"] = len(state["buf"])
+            try:
+                all_samples = decode_all()
+            except Exception:
+                continue
+            if len(all_samples) - state["prev"] >= min_new:
+                emit_segment(all_samples[state["prev"]:])
+                state["prev"] = len(all_samples)
+        try:
+            all_samples = decode_all()
+        except Exception:
+            return
+        if len(all_samples) > state["prev"]:
+            emit_segment(all_samples[state["prev"]:])
+
+    asyncio.run(asyncio.wait_for(_run(), timeout=30))
+
+
+def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> int:
+    """Streamed synthesis: emit wav segment paths via emit(path) as Edge
+    audio arrives (first segment long before a whole-utterance synth).
+    Falls back to one-shot synthesize() when Edge streaming is unavailable
+    or fails before its first segment. Returns segments emitted; the
+    caller owns (and unlinks) every emitted path."""
+    if emit is None:
+        raise ValueError("synthesize_stream requires an emit callback")
+    clean = " ".join(clean_for_speech(text or "").split()).strip()
+    if not clean:
+        return 0
+    if len(clean) > 900:
+        clean = clean[:900]
+    if profile_name is None:
+        try:
+            from .ears import looks_hindi
+
+            cur = current_profile()
+            if cur in ("zeno_villain", "zeno_prime", "zeno_natural") and looks_hindi(clean):
+                profile_name = "zeno_hindi"
+        except Exception:
+            pass
+    name, profile = get_profile(profile_name or current_profile())
+    emitted = 0
+
+    def _emit(path: Path) -> None:
+        nonlocal emitted
+        emitted += 1
+        emit(path)
+
+    from .config import interaction_settings
+
+    local = interaction_settings().get("local_only")
+    if not local and _has_edge_tts() and _has_miniaudio():
+        try:
+            _edge_stream_emit(clean, profile, _emit)
+            if emitted:
+                return emitted
+        except Exception:
+            if emitted:
+                return emitted
+    fd, tmp_name = tempfile.mkstemp(prefix="zeno-stream-fallback-", suffix=".wav")
+    import os as _os
+    _os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        result = synthesize(clean, profile_name, out_wav=tmp_path)
+    except Exception:
+        result = {"ok": False}
+    if result.get("ok"):
+        _emit(tmp_path)
+    else:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return emitted
+
+
 def synthesize(text: str, profile_name: str | None = None,
                out_wav: Path | None = None) -> dict:
-    """Synthesize + warp. Returns {ok, engine, profile, wav, seconds}."""
+    """Synthesize + warp. Returns {ok, engine, profile, wav, seconds}.
+
+    Short lines (greetings, emotional reactions) are cached by
+    text+profile+delivery+local-only, so a repeat plays instantly with
+    no TTS/network wait. Longer unique answers are never cached.
+    """
     name, profile = get_profile(profile_name or current_profile())
-    if sys.platform == "win32" and name == DEFAULT_PROFILE:
-        profile = {**profile, "engine": "sapi"}
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     out_wav = out_wav or (DATA_DIR / "voice_out.wav")
+    from .config import interaction_settings
+    local = interaction_settings().get("local_only")
+    cache_path: Path | None = None
+    if len(text or "") <= 200:
+        try:
+            payload = json.dumps(
+                [text, name, profile, spoken_delivery.get(), bool(local)],
+                sort_keys=True, default=str)
+            digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+            cache_path = DATA_DIR / "voice_cache" / f"{digest}.wav"
+            if cache_path.exists() and cache_path.stat().st_size > 1000:
+                shutil.copyfile(cache_path, out_wav)
+                secs = out_wav.stat().st_size / (TARGET_SR * 2)
+                return {"ok": True, "engine": "cache", "profile": name,
+                        "wav": str(out_wav), "seconds": round(float(secs), 2),
+                        "took_s": 0.0}
+        except Exception:
+            cache_path = None
     with tempfile.TemporaryDirectory(prefix="zeno-synth-") as folder:
         raw = Path(folder) / "raw.wav"
-        from .config import interaction_settings
-        local = interaction_settings().get("local_only")
         for eng_name, fn in _ordered_engines(profile):
             if local and eng_name == "edge-neural":
                 continue
@@ -595,6 +932,14 @@ def synthesize(text: str, profile_name: str | None = None,
                     t0 = time.time()
                     warp_wav(raw, out_wav, float(profile.get("pitch", 0.78)),
                              float(profile.get("intensity", 0.65)))
+                    if cache_path is not None:
+                        try:
+                            cache_path.parent.mkdir(parents=True, exist_ok=True)
+                            tmp_cache = cache_path.with_suffix(".tmp.wav")
+                            shutil.copyfile(out_wav, tmp_cache)
+                            tmp_cache.replace(cache_path)
+                        except Exception:
+                            pass
                     secs = (out_wav.stat().st_size / (TARGET_SR * 2)) if out_wav.exists() else 0
                     return {"ok": True, "engine": eng_name, "profile": name,
                             "wav": str(out_wav), "seconds": round(float(secs), 2),
@@ -607,6 +952,9 @@ def synthesize(text: str, profile_name: str | None = None,
 def clean_for_speech(text: str) -> str:
     """Strip markdown/symbols so TTS never reads '*', '-', '##' or URLs aloud."""
     t = text or ""
+    # Grounding citations are for readers, never for ears: "[S1]" must not
+    # be spoken as "S one" in chat replies.
+    t = re.sub(r"\[\s*S\d+(?:\s*,\s*S\d+)*\s*\]", "", t)
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
     t = re.sub(r"https?://\S+", "link", t)
     t = re.sub(r"www\.\S+", "link", t)

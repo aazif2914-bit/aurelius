@@ -5,15 +5,20 @@ Build:  pip install pyinstaller && pyinstaller Zeno.spec
 Output: dist/Zeno/Zeno.exe  (windowed desktop app; double-click to open the
 ZENO window. Terminal commands remain available via `python main.py ...`.)
 The spec bundles the zeno package, the pywebview desktop shell, SAPI helper
-scripts, assets and config examples. Optional engines
-(edge-tts/piper/playwright/vosk) are imported lazily and install on demand
-inside the app's voice setup.
+scripts, assets and config examples. Edge TTS is bundled (its lazy import
+in voice.py is otherwise missed, forcing the SAPI fallback); other
+optional engines (piper/playwright/vosk) install on demand inside the
+app's voice setup.
 """
 from os import environ
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
+# Edge TTS is imported lazily inside voice.py, so PyInstaller misses it
+# without an explicit collect: the frozen exe then silently fell back to
+# the slow/robotic SAPI voice (and flashed PowerShell) on every reply.
+_edge_datas, _edge_binaries, _edge_hidden = collect_all("edge_tts")
 
 datas = [
     ("zeno/ui", "zeno/ui"),
@@ -23,8 +28,10 @@ datas = [
     ("assets/logo.png", "assets"),
     ("assets/zeno.ico", "assets"),
     ("config/config.example.json", "config"),
+    ("config/persona.md", "config"),
     ("config/voices.example.json", "config"),
     ("zeno/sapi_synth.ps1", "zeno"),
+    ("zeno/sapi_worker.ps1", "zeno"),
     ("zeno/sapi_reco.ps1", "zeno"),
     ("README.md", "."),
     ("docs/USAGE.md", "docs"),
@@ -36,13 +43,15 @@ if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
     if not (model_path / "LICENSE").is_file() or not (model_path / "am/final.mdl").is_file():
         raise ValueError("The bundled Vosk model requires its files and Apache license.")
     datas.append((str(model_path), "vosk_model"))
-datas += _webview_datas
-hidden = collect_submodules("zeno") + ["PIL.Image", "PIL.ImageDraw", "sounddevice"] + _webview_hidden
+datas += _webview_datas + _edge_datas
+hidden = (collect_submodules("zeno")
+          + ["PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio"]
+          + _webview_hidden + _edge_hidden)
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    binaries=_webview_binaries + collect_dynamic_libs("vosk"),
+    binaries=_webview_binaries + _edge_binaries + collect_dynamic_libs("vosk"),
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],

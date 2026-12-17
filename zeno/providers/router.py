@@ -147,10 +147,10 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
                     with _route_lock:
                         _cooldown[identity] = time.monotonic() + max(1, delay)
                     errors.append(f"{name}: rate limited")
+                    if mode == "auto":
+                        break
                 else:
                     errors.append(f"{name}: API request failed")
-                if mode == "auto":
-                    break
         if mode == "direct":
             raise ProviderError("unavailable", "Direct mode: no configured key worked. " + "; ".join(errors))
 

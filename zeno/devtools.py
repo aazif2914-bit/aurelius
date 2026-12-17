@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 
 import requests
 
-from .config import DATA_DIR
+from .config import hidden_subprocess_kwargs, DATA_DIR
 
 
 def git_check(path: str = ".") -> dict:
@@ -23,7 +23,7 @@ def git_check(path: str = ".") -> dict:
         return {"ok": False, "detail": f"not a git repo: {p}"}
     def run(*args):
         r = subprocess.run(["git", "-C", str(p), *args], capture_output=True,
-                           text=True, timeout=30)
+                           text=True, timeout=30, **hidden_subprocess_kwargs())
         return (r.stdout or "").strip()
     branch = run("rev-parse", "--abbrev-ref", "HEAD")
     status = run("status", "--short")
@@ -39,7 +39,7 @@ def git_check(path: str = ".") -> dict:
 
 def _is_git_dir(p: Path) -> bool:
     r = subprocess.run(["git", "-C", str(p), "rev-parse", "--is-inside-work-tree"],
-                       capture_output=True, text=True, timeout=15)
+                       capture_output=True, text=True, timeout=15, **hidden_subprocess_kwargs())
     return (r.stdout or "").strip() == "true"
 
 
@@ -89,7 +89,7 @@ def deploy_staging(path: str = ".", branch: str = "staging") -> dict:
         return {"ok": False, "detail": f"not a git repo: {p}"}
     try:
         r = subprocess.run(["git", "-C", str(p), "push", "origin", f"HEAD:{branch}"],
-                           capture_output=True, text=True, timeout=300)
+                           capture_output=True, text=True, timeout=300, **hidden_subprocess_kwargs())
         out = ((r.stdout or "") + (r.stderr or "")).strip()
         return {"ok": r.returncode == 0, "target": branch,
                 "detail": out[:500] or ("pushed" if r.returncode == 0 else "push failed")}
@@ -116,7 +116,7 @@ def run_dev_task(prompt: str, cwd: str = ".") -> dict:
                                        "puts it in data/tools)"}
     try:
         r = subprocess.run([exe, "run", prompt], cwd=str(Path(cwd).expanduser()),
-                           capture_output=True, text=True, timeout=900)
+                           capture_output=True, text=True, timeout=900, **hidden_subprocess_kwargs())
         return {"ok": r.returncode == 0,
                 "output": ((r.stdout or "") + (r.stderr or ""))[:3000]}
     except subprocess.TimeoutExpired:

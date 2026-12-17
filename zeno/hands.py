@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import hidden_subprocess_kwargs, DATA_DIR
 
 MACROS_FILE = DATA_DIR / "macros.json"
 
@@ -166,7 +166,7 @@ def list_windows(limit: int = 30) -> list[dict]:
                  "Get-Process | Where-Object {$_.MainWindowTitle} | "
                  "Select-Object -First 30 ProcessName,MainWindowTitle | "
                  "ForEach-Object { \"$($_.ProcessName)|$($_.MainWindowTitle)\" }"],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
             out = []
             for line in (r.stdout or "").splitlines():
                 if "|" in line:

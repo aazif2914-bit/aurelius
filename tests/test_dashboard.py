@@ -342,6 +342,12 @@ class DashboardHTTPTests(unittest.TestCase):
         self.assertEqual(start.call_args.args[1], "ctrl+space")
         self.assertIn("hotkey active", json.loads(body)["detail"])
 
+    def test_sensitive_read_endpoints_require_token(self):
+        for path in ("/api/approvals", "/api/briefing", "/api/privacy", "/api/audit", "/api/system", "/api/insights"):
+            self.assertEqual(self.request(path)[0], 401, path)
+            with urlopen(Request(self.base + path, headers={"X-Zeno-Token": self.token}), timeout=5) as response:
+                self.assertEqual(response.status, 200, path)
+
 
 if __name__ == "__main__":
     unittest.main()

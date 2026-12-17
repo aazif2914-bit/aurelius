@@ -162,3 +162,28 @@ class FeatureContracts(unittest.TestCase):
             self.assertEqual(video_build.last_job(video_id)["status"], "done")
             self.assertEqual(video_build.last_job(site_id)["status"], "partial")
             self.assertFalse(video_build.last_job(site_id)["preview_opened"])
+
+    def test_scheduler_audits_automation_errors_instead_of_swallowing(self):
+        from zeno import automation
+
+        with patch.object(automation, "check_rules", side_effect=RuntimeError("rule boom")):
+            results = scheduler.tick(self.memory)
+        self.assertTrue(any("rule boom" in str(item.get("automation_error", "")) for item in results))
+        audit_rows = self.memory.recent_audit(limit=10)
+        self.assertTrue(any(r["action"] == "automation_error" and "rule boom" in r["detail"] for r in audit_rows))
+
+    def test_open_chrome_profile_and_known_app_route_to_workstation(self):
+        state = {"profile": {"info_cache": {"Profile 2": {"name": "Abdul"}}}}
+        user_data = self.root / "ChromeUserData"
+        user_data.mkdir(parents=True, exist_ok=True)
+        (user_data / "Local State").write_text(__import__("json").dumps(state), encoding="utf-8")
+        with patch.object(workstation, "_chrome_user_data_dir", return_value=user_data), \
+             patch.object(workstation, "_chrome_executable", return_value="chrome.exe"), \
+             patch.object(workstation.subprocess, "Popen") as popen:
+            reply = self.brain.handle("open chrome abdul profile")
+        self.assertIn("Abdul", reply)
+        popen.assert_called_once()
+        self.assertIn("--profile-directory=Profile 2", popen.call_args.args[0])
+        with patch.object(workstation, "open_app", return_value={"ok": True, "detail": "launched calc"}) as oa:
+            self.assertIn("launched calc", self.brain.handle("open calculator"))
+            oa.assert_called_once_with("calculator")

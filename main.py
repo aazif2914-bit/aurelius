@@ -103,8 +103,10 @@ def _start_companion(brain: Brain) -> None:
     try:
         from zeno.companion import ensure_started
         from zeno.ears import warm_recognizer
+        from zeno.voice import warm as _warm_voice
 
         warm_recognizer()
+        _warm_voice()
         result = ensure_started(brain)
         print(f"[companion] {result.get('detail', 'status unknown')}")
     except Exception as exc:  # noqa: BLE001 - never block the app window

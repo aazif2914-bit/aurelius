@@ -5,6 +5,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from contextvars import ContextVar
 from pathlib import PurePath
 
@@ -100,6 +101,7 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
     token = active_thread.set(thread_id)
     from .speech_stream import EarlySpeech, current_speech
 
+    _started = time.perf_counter()
     delivery_stream = None
     speech_token = current_speech.set(None)
     try:
@@ -113,7 +115,7 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
 
         from .actions import ActionResult, action_result, requires_local_review
         from .ears import strip_leading_wake_word
-        from .persona import companion_detail, delivery_for
+        from .persona import companion_detail
 
         _, command = strip_leading_wake_word(text)
         detail = companion_detail(command) if not private and not attachments else None
@@ -141,11 +143,31 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
         reply = redact_reply(text, reply)
         names = [item["name"] for item in attachments or []] if not private else []
         turn = {"text": "" if private else text, "reply": reply, "channel": channel,
-                "thread_id": thread_id, "attachment_names": names}
+                "thread_id": thread_id, "attachment_names": names,
+                "brain_ms": round((time.perf_counter() - _started) * 1000)}
+        # Remember the channel so voice-only learning (wake variants,
+        # voiceprint gate) can tell spoken turns from typed ones.
+        try:
+            brain._turn_channel = channel
+        except Exception:
+            pass
         if delivery_stream and delivery_stream.finish(reply, wait=wait_for_speech):
             turn["spoken_early"] = True
         if channel in ("text", "voice") and not private:
-            turn["delivery"] = delivery_for(text, reply)
+            from .emotion import emotion_for
+
+            _state = None
+            try:
+                _load = getattr(brain, "_load_emotion_state", None)
+                _candidate = _load() if callable(_load) else None
+                # Duck-typed test doubles may hand back non-dicts; only a
+                # real mood dict participates (also avoids stray clock use).
+                _state = _candidate if isinstance(_candidate, dict) else None
+            except Exception:
+                _state = None
+            _emotion = emotion_for(text, reply, state=_state)
+            turn["delivery"] = _emotion
+            turn["emotion"] = _emotion
         if outcome:
             turn.update(status=outcome, approval_id=approval_id)
         if text and not private:

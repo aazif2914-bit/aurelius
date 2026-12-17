@@ -22,7 +22,7 @@ from pathlib import Path
 
 import requests
 
-from .config import DATA_DIR
+from .config import hidden_subprocess_kwargs, DATA_DIR
 
 BASELINE_FILE = DATA_DIR / "net_baseline.json"
 PIN_FILE = DATA_DIR / "pin_vault.json"
@@ -43,7 +43,7 @@ def _ping(ip: str) -> bool:
     flag = "-n" if sys.platform == "win32" else "-c"
     try:
         r = subprocess.run(["ping", flag, "1", "-w", "400" if sys.platform == "win32" else "400", ip],
-                           capture_output=True, timeout=5)
+                           capture_output=True, timeout=5, **hidden_subprocess_kwargs())
         return r.returncode == 0
     except Exception:
         return False
@@ -68,7 +68,7 @@ def scan_network(max_hosts: int = 254, workers: int = 32) -> dict:
     with ThreadPoolExecutor(max_workers=workers) as ex:
         list(ex.map(_ping, hosts))
     try:
-        r = subprocess.run(["arp", "-a"], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["arp", "-a"], capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
         devices = parse_arp(r.stdout or "")
     except Exception:
         devices = []
@@ -94,9 +94,9 @@ def listening_ports() -> dict:
     try:
         if sys.platform == "win32":
             r = subprocess.run(["netstat", "-ano"], capture_output=True,
-                               text=True, timeout=30)
+                               text=True, timeout=30, **hidden_subprocess_kwargs())
             return {"ok": True, "sources": parse_listeners(r.stdout or "")}
-        r = subprocess.run(["ss", "-tlnp"], capture_output=True, text=True, timeout=30)
+        r = subprocess.run(["ss", "-tlnp"], capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
         rows = []
         for line in (r.stdout or "").splitlines()[1:]:
             if "LISTEN" in line:

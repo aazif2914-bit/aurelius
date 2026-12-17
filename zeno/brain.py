@@ -8,7 +8,9 @@ approvals queue (memory.request_action enforces the tiers).
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
 
 from .agents import agent_for_command
 from .brief import build_briefing
@@ -20,7 +22,7 @@ from .keys_hub import status_lines, test_keys
 from .learning import (learn_instagram_post, learn_youtube_channel,
                        learn_youtube_video, watch_instagram_account)
 from .memory import Memory
-from .persona import SYSTEM_PROMPT
+from .persona import SYSTEM_PROMPT, emotion_instruction, load_system_prompt
 from .providers.base import ProviderError
 from .providers.router import call_brain, routing_purpose
 from .screen import (active_window_title, describe_screen, recent_screen_text,
@@ -98,6 +100,23 @@ class Brain:
         except Exception:
             self.voice_on = False
         self.voice_profile: str | None = None
+        self._emotion_state: dict | None = None
+        self._last_emotion = "natural"
+
+    def _load_emotion_state(self) -> dict:
+        from .emotion import decay_state, load_state
+
+        if self._emotion_state is None:
+            self._emotion_state = load_state()
+        else:
+            self._emotion_state = decay_state(self._emotion_state)
+        return self._emotion_state
+
+    def _save_emotion_state(self, state: dict) -> None:
+        from .emotion import save_state
+
+        self._emotion_state = state
+        save_state(state)
 
     def _exec_if_auto(self, action: str, approval_id: int) -> str | None:
         """Autonomy policy: execute a queued approval now and return its
@@ -130,20 +149,28 @@ class Brain:
         thread_id = active_thread.get()
         from .memory import _CONVERSATION_STOP_WORDS
 
+        # Fast path for ordinary spoken chat: a leaner prompt reaches the
+        # first token sooner (Zoey-style short prompt). Grounded/screen/
+        # attachment turns keep the fuller context.
+        purpose0 = routing_purpose(user_text)
+        _fast_chat = purpose0 == "chat" and not use_screen and not attachments
         terms = [word for word in dict.fromkeys(re.findall(r"[^\W_]{3,}", user_text.lower()))
                  if word not in _CONVERSATION_STOP_WORDS][:8]
-        recalled = self.memory.recall(" ".join(terms), limit=5) if terms else []
+        recalled = self.memory.recall(
+            " ".join(terms), limit=3 if _fast_chat else 5) if terms else []
         profile = self.memory.companion_details()
         sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile}.values())
         older_turns = self.memory.recall_turns(user_text, thread_id=thread_id)
-        recent_turns = self.memory.recent_turns(limit=8, thread_id=thread_id)
+        recent_turns = self.memory.recent_turns(
+            limit=4 if _fast_chat else 8, thread_id=thread_id)
         sources.extend({"text": item["text"], "source": f"Attachment: {item['name']}"}
                        for item in attachments or [])
         context_turns = {turn["id"]: turn for turn in older_turns}
         sources.extend({"text": turn["text"][:1200], "source": f"conversation #{turn['id']}"}
                        for turn in context_turns.values())
+        _turn_chars = 300 if _fast_chat else 800
         context = "\n".join(
-            f"User: {turn['text'][:800]}\nZeno: {turn['reply'][:900]}"
+            f"User: {turn['text'][:_turn_chars]}\nZeno: {turn['reply'][:_turn_chars + 100]}"
             for turn in recent_turns
         )
         screen_text = ""
@@ -156,7 +183,7 @@ class Brain:
             except Exception:
                 screen_text = ""
         block = sources_block(sources)
-        system = SYSTEM_PROMPT
+        system = load_system_prompt()
         if use_screen:
             user_prompt = (
                 f"SOURCES:\n{block or '(none)'}\n\n"
@@ -181,8 +208,23 @@ class Brain:
                 "RECENT CONVERSATION (context only, earlier assistant replies are not sources):\n"
                 f"{context}\n\nBACKGROUND FOR THIS TURN:\n{user_prompt}"
             )
-        user_prompt += ("\n\nCURRENT REQUEST (answer this directly; earlier material is context only):\n"
-                        + user_text)
+        if context or block or use_screen:
+            # Recency emphasis only when the request is embedded in a
+            # larger prompt; for a plain fast chat the prompt already IS
+            # the request, so repeating it just wastes first-token time.
+            user_prompt += ("\n\nCURRENT REQUEST (answer this directly; earlier material is context only):\n"
+                            + user_text)
+        try:
+            from .emotion import emotion_for as _emotion_for
+
+            _emotion = _emotion_for(user_text, state=self._load_emotion_state())
+        except Exception:
+            _emotion = "natural"
+        self._last_emotion = _emotion
+        _tone = emotion_instruction(_emotion, int((self._emotion_state or {}).get("intensity") or 1))
+        if _tone:
+            user_prompt += f"\n\nTONE FOR THIS REPLY:\n{_tone}"
+        _chat_started = time.perf_counter()
         try:
             from .providers.base import reply_budget, reply_text_sink
             from .speech_stream import current_speech
@@ -195,6 +237,9 @@ class Brain:
                     res = call_brain(user_prompt, system=system, purpose=purpose)
             finally:
                 reply_text_sink.reset(token)
+            logging.getLogger(__name__).debug(
+                "chat provider answered in %.2fs (purpose=%s, emotion=%s)",
+                time.perf_counter() - _chat_started, purpose, _emotion)
             raw = res.get("content") or ""
         except ProviderError as e:
             self.memory.audit("zeno", "chat_failed", str(e)[:200])
@@ -209,6 +254,61 @@ class Brain:
 
     # -- commands -------------------------------------------------------------
     def handle(self, text: str) -> str:
+        """Emotion-aware entry point. Pure emotional moments (pain-free
+        greetings, thanks, apologies, a wrong name, short good news) are
+        answered instantly and locally; a wrong name in front of a real
+        directive becomes a scolding prefix on the normal reply."""
+        from .emotion import (addresses_correctly, misname_for,
+                              record_misname, record_positive,
+                              strip_vocative)
+        from .initiative import emotional_reply, misname_correction
+
+        self._last_emotion = "natural"
+        raw = (text or "").strip()
+        if not raw:
+            return self._handle_inner(text)
+        state = self._load_emotion_state()
+        mis = None
+        try:
+            mis = misname_for(raw)
+        except Exception:
+            mis = None
+        if mis:
+            early = emotional_reply(raw, self.memory, state, misname=mis)
+            if early:
+                reply, emotion, new_state = early
+                self._last_emotion = emotion
+                self._save_emotion_state(new_state)
+                return reply
+            token, kind = mis
+            updated = record_misname(state, token, kind)
+            rung = min(3, int(updated.get("intensity") or 1))
+            pending = misname_correction(token, kind, rung, updated)
+            self._last_emotion = updated["mood"]
+            self._save_emotion_state(updated)
+            result = self._handle_inner(strip_vocative(raw, token))
+            if isinstance(result, ActionResult):
+                return ActionResult(f"{pending} {result}", result.status, result.approval_id)
+            return f"{pending} {result}"
+        # Instant local reactions for pure emotional moments.
+        try:
+            early = emotional_reply(raw, self.memory, state)
+        except Exception:
+            early = None
+        if early:
+            reply, emotion, new_state = early
+            self._last_emotion = emotion
+            self._save_emotion_state(new_state)
+            return reply
+        # Saying the name right softens any sulk before the normal reply.
+        try:
+            if addresses_correctly(raw) and int(state.get("misname_count") or 0) > 0:
+                self._save_emotion_state(record_positive(state, "correct-name"))
+        except Exception:
+            pass
+        return self._handle_inner(text)
+
+    def _handle_inner(self, text: str) -> str:
         t = (text or "").strip()
         low = t.lower()
         try:  # "Hey Zeno, <command>" typed/spoken with the wake phrase attached
@@ -253,16 +353,30 @@ class Brain:
         local = local_request(self, t)
         if local is not None:
             return local
-        if low in ("hi", "hey", "hello", "yo", "zeno", "hey zeno", "hi zeno",
-                   "hello zeno", "yes zeno", "yes"):
-            return greeting(m)
-        if low in ("thanks", "thank you", "thanks zeno", "thank you zeno"):
-            return "Anytime."
-        if low == "help":
-            return HELP
-        if low in ("agents", "agent army", "army", "departments"):
+        # Exact-match instant intents (registry): word -> handler, checked
+        # in one place instead of scattered precedence-sensitive branches.
+        def _greet() -> str:
+            _state = self._load_emotion_state()
+            _reply = greeting(m, _state)
+            self._save_emotion_state(_state)
+            self._last_emotion = str(_state.get("mood") or "natural")
+            return _reply
+
+        def _agents() -> str:
             from .orchestrator import agents_status_text
             return agents_status_text(m)
+
+        _exact_intents: dict[str, object] = {}
+        for _word in ("hi", "hey", "hello", "yo", "zeno", "hey zeno", "hi zeno",
+                      "hello zeno", "yes zeno", "yes"):
+            _exact_intents[_word] = _greet
+        for _word in ("thanks", "thank you", "thanks zeno", "thank you zeno"):
+            _exact_intents[_word] = lambda: "Anytime."
+        _exact_intents["help"] = lambda: HELP
+        for _word in ("agents", "agent army", "army", "departments"):
+            _exact_intents[_word] = _agents
+        if low in _exact_intents:
+            return _exact_intents[low]()  # type: ignore[operator]
         if low.startswith("objective status"):
             bits = low.split()
             oid = int(bits[2]) if len(bits) > 2 and bits[2].isdigit() else None
@@ -637,6 +751,19 @@ class Brain:
             from .workstation import open_app
             r = open_app(m.resolve_app_alias(t[9:].strip()))
             return f"{r['detail']}, Boss." if r["ok"] else f"Could not open that, Boss: {r['detail']}"
+        _chrome_m = re.match(r"^(?:open|launch|start)\s+chrome(?:\s+(?:with\s+)?(.+))?$", t, re.I)
+        if _chrome_m:
+            from .workstation import open_chrome_profile
+            r = open_chrome_profile((_chrome_m.group(1) or "").strip())
+            return f"Right away — {r['detail']}." if r["ok"] else f"Boss, {r['detail']}"
+        _app_m = re.match(r"^(?:open|launch|start)\s+([a-z0-9 ._+-]{2,40})$", low)
+        if _app_m:
+            from .workstation import APP_ALIASES, open_app
+            candidate = _app_m.group(1).strip()
+            resolved = m.resolve_app_alias(candidate)
+            if candidate in APP_ALIASES or resolved != candidate:
+                r = open_app(resolved)
+                return f"Right away — {r['detail']}." if r["ok"] else f"Boss, {r['detail']}"
         if low.startswith("files "):
             from .workstation import list_files
             r = list_files(t[6:].strip() or ".")

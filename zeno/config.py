@@ -15,6 +15,15 @@ from functools import wraps
 from pathlib import Path
 
 
+def hidden_subprocess_kwargs() -> dict:
+    """Subprocess kwargs that keep console windows from flashing over the
+    desktop app (the frozen exe is windowed; a child console app would
+    otherwise pop a PowerShell/cmd window before every spoken reply)."""
+    if sys.platform != "win32":
+        return {}
+    return {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
+
+
 def _base_root() -> Path:
     # Frozen (PyInstaller): state/config live beside Zeno.exe, not in _internal.
     if getattr(sys, "frozen", False):

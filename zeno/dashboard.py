@@ -64,6 +64,12 @@ def make_handler(brain):
         def _json(self, body, code=200):
             return self._send(json.dumps(body), code)
 
+        def _require_token(self, message: str = "Reload the dashboard to continue.") -> bool:
+            if self.headers.get("X-Zeno-Token") == _token:
+                return True
+            self._json({"error": message}, 401)
+            return False
+
         def _studio_allowed(self) -> bool:
             host = self.headers.get("Host", "")
             port = self.server.server_port
@@ -101,14 +107,14 @@ def make_handler(brain):
                 items = m.workspace_items("appearance")
                 return self._json({"theme": items[0]["value"] if items else "original"})
             if u.path == "/api/studio":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to view your workspace."}, 401)
+                if not self._require_token("Reload the dashboard to view your workspace."):
+                    return None
                 from .studio import summary
 
                 return self._json(summary(m))
             if u.path == "/api/attention":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard."}, 401)
+                if not self._require_token("Reload the dashboard."):
+                    return None
                 from .initiative import suggestion
                 return self._json({"notice": suggestion(m)})
             if u.path == "/api/system-console":
@@ -134,18 +140,22 @@ def make_handler(brain):
                 return self._json({"status": key_status(), "providers": list(PROVIDER_NAMES),
                                    "custom": {"base_url": ep["base_url"], "model": ep["model"]}})
             if u.path == "/api/approvals":
+                if not self._require_token("Reload the dashboard to view approvals."):
+                    return None
                 return self._json({"approvals": m.pending_approvals()})
             if u.path == "/api/briefing":
+                if not self._require_token("Reload the dashboard to view your briefing."):
+                    return None
                 return self._json({"text": build_briefing(m)})
             if u.path == "/api/reminders":
                 from .workstation import due_reminders
 
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to view reminders."}, 401)
+                if not self._require_token("Reload the dashboard to view reminders."):
+                    return None
                 return self._json({"reminders": due_reminders()})
             if u.path == "/api/schedules":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to view schedules."}, 401)
+                if not self._require_token("Reload the dashboard to view schedules."):
+                    return None
                 schedules = [job for job in m.list_jobs()
                              if job["kind"] == "scheduled_command" and
                              not private_input(job["name"].removeprefix("cmd:"))]
@@ -159,21 +169,21 @@ def make_handler(brain):
                 enabled = load_settings().get("boot_greeting", True)
                 return self._json({"welcome": welcome(m) if enabled else None})
             if u.path == "/api/memory":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload Zeno to view saved memory."}, 401)
+                if not self._require_token("Reload Zeno to view saved memory."):
+                    return None
                 return self._json({"facts": m.recall(parse_qs(u.query).get("q", [""])[0], limit=30)})
             if u.path == "/api/threads/active":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to open your conversation."}, 401)
+                if not self._require_token("Reload the dashboard to open your conversation."):
+                    return None
                 return self._json({"id": m.active_conversation()})
             if u.path == "/api/threads":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to view conversations."}, 401)
+                if not self._require_token("Reload the dashboard to view conversations."):
+                    return None
                 query = parse_qs(u.query).get("q", [""])[0].strip()[:200]
                 return self._json({"threads": m.list_threads(query)})
             if u.path == "/api/conversation":
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to view your conversation."}, 401)
+                if not self._require_token("Reload the dashboard to view your conversation."):
+                    return None
                 params = parse_qs(u.query)
                 query = params.get("q", [""])[0].strip()
                 if "thread" in params:
@@ -196,14 +206,22 @@ def make_handler(brain):
                 # A failed provider check is a completed report, not a transport error.
                 return self._json({"ok": ok, "report": report})
             if u.path == "/api/privacy":
+                if not self._require_token("Reload the dashboard to view privacy facts."):
+                    return None
                 return self._json({"facts": m.facts_by_source()})
             if u.path == "/api/audit":
+                if not self._require_token("Reload the dashboard to view the audit log."):
+                    return None
                 return self._json({"audit": m.recent_audit(limit=30)})
             if u.path == "/api/system":
+                if not self._require_token("Reload the dashboard to view system status."):
+                    return None
                 from .workstation import system_status
                 # The dashboard needs memory/disk, not the slow Windows battery probe.
                 return self._json({"system": system_status(include_battery=False)})
             if u.path == "/api/insights":
+                if not self._require_token("Reload the dashboard to view insights."):
+                    return None
                 from .perception import memory_graph, proactive_suggestions
                 from .workstation import system_status
                 try:
@@ -226,14 +244,16 @@ def make_handler(brain):
             if u.path == "/api/content/jobs":
                 from .video_build import recent_jobs
 
-                if self.headers.get("X-Zeno-Token") != _token:
-                    return self._json({"error": "Reload the dashboard to view jobs."}, 401)
+                if not self._require_token("Reload the dashboard to view jobs."):
+                    return None
                 return self._json({"jobs": recent_jobs()})
             if u.path == "/api/tools":
                 from .tools_catalog import catalog
 
                 return self._json({"tools": catalog()})
             if u.path == "/api/phone-companion":
+                if not self._require_token("Reload the dashboard to view phone pairing."):
+                    return None
                 return self._json(companion_phone.status())
             if u.path == "/api/devices":
                 from .service_setup import probe, statuses

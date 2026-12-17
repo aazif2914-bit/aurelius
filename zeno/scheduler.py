@@ -45,13 +45,6 @@ def tick(memory, brain=None) -> list[dict]:
     from .workstation import due_reminders
 
     results.extend({"reminder": r["text"], "due_at": r["due_at"]} for r in due_reminders())
-    for w in memory.list_watchers(due_only=True):
-        try:
-            results.append({"watcher": w["id"], "platform": w["platform"],
-                            "target": w["target"], "result": run_watcher(memory, w)})
-        except Exception as e:  # noqa: BLE001 - one bad watcher must not kill the tick
-            memory.touch_watcher(w["id"])
-            results.append({"watcher": w["id"], "error": str(e)[:300]})
     for j in memory.due_jobs():
         if (brain is None and j["kind"] == "scheduled_command") or not memory.claim_job(j):
             continue
@@ -79,8 +72,20 @@ def tick(memory, brain=None) -> list[dict]:
             results.append({"morning_routine": run_morning_routine(memory, brain=brain)})
         if consolidation_due():
             results.append({"consolidation": consolidate_memory(memory)})
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001 - log and continue to watchers
+        detail = str(e)[:300]
+        try:
+            memory.audit("scheduler", "automation_error", detail)
+        except Exception:
+            pass
+        results.append({"automation_error": detail})
+    for w in memory.list_watchers(due_only=True):
+        try:
+            results.append({"watcher": w["id"], "platform": w["platform"],
+                            "target": w["target"], "result": run_watcher(memory, w)})
+        except Exception as e:  # noqa: BLE001 - one bad watcher must not kill the tick
+            memory.touch_watcher(w["id"])
+            results.append({"watcher": w["id"], "error": str(e)[:300]})
     return results
 
 

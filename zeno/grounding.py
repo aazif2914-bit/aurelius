@@ -69,10 +69,15 @@ def compose_grounded_reply(raw_answer: str, sources: list[dict]) -> str:
         text = re.sub(r"[ \t]*\[S#?\d+\]", "", text).strip()
     if not text:
         return ABSTAIN
-    from .persona import is_persona_leak  # local import: avoid cycle
+    from .persona import fix_persona_leak, is_persona_leak  # local import: avoid cycle
 
     if is_persona_leak(text):
-        return ABSTAIN
+        # Reference behaviour (OpenUltron _persona): rewrite the model's
+        # self-description into Zeno's identity and keep the answer,
+        # rather than discarding the whole reply as an abstention.
+        text = fix_persona_leak(text).strip()
+        if not text or is_persona_leak(text):
+            return ABSTAIN
     if sources:
         lower = text.lower()
         if any(p in lower for p in _ABSTAIN_PHRASES):

@@ -94,9 +94,14 @@ class TestGrounding(unittest.TestCase):
         out = grounding.compose_grounded_reply("Standing by, Boss. What's our next move?", [])
         self.assertIn("Standing by", out)
 
-    def test_compose_rejects_persona_leak(self):
+    def test_compose_rewrites_persona_leak(self):
+        # Reference (OpenUltron _persona): rewrite the model's identity
+        # into Zeno's in place and keep the answer, don't abstain.
         out = grounding.compose_grounded_reply("I'm Muse Ember, running in OpenCode.", [])
-        self.assertEqual(out, grounding.ABSTAIN)
+        self.assertIn("Zeno", out)
+        self.assertNotIn("Muse", out)
+        self.assertNotIn("OpenCode", out)
+        self.assertNotEqual(out, grounding.ABSTAIN)
 
 
 class TestPersonaAndKeys(unittest.TestCase):
@@ -264,6 +269,23 @@ class TestRouterFallback(unittest.TestCase):
                             side_effect=lambda p: "k" if p == "gemini" else ""):
                 res = call_brain("hi")
             self.assertEqual(res["via"], "direct-gemini")
+
+    def test_auto_fails_over_to_next_direct_key_on_non_rate_limit_error(self):
+        from zeno.providers import router
+        from zeno.providers.base import ProviderError
+
+        with mock.patch.object(router, "load_settings", return_value={"mode": "auto"}), \
+             mock.patch.object(router, "interaction_settings", return_value={"prefer_ollama": False}), \
+             mock.patch.object(router, "resolve_key",
+                               side_effect=lambda p: "k" if p in ("gemini", "claude") else ""), \
+             mock.patch.object(router, "call_direct",
+                               side_effect=[ProviderError("auth", "bad gemini key"),
+                                            {"content": "From Claude", "via": "direct-claude"}]) as direct, \
+             mock.patch.object(router, "call_service") as service:
+            res = router.call_brain("hello")
+        self.assertEqual(res["content"], "From Claude")
+        self.assertEqual(direct.call_count, 2)
+        service.assert_not_called()
 
 
 if __name__ == "__main__":

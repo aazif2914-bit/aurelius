@@ -7,6 +7,22 @@ from contextvars import ContextVar
 
 _reply_deadline = ContextVar("reply_deadline", default=None)
 
+_SESSION = None
+
+
+def http_session():
+    """One shared requests session: keeps TLS connections warm between
+    replies instead of paying a handshake on every provider call."""
+    global _SESSION
+    if _SESSION is None:
+        import requests
+        from requests.adapters import HTTPAdapter
+
+        _SESSION = requests.Session()
+        _SESSION.mount("https://", HTTPAdapter(pool_connections=4, pool_maxsize=8))
+        _SESSION.mount("http://", HTTPAdapter(pool_connections=4, pool_maxsize=8))
+    return _SESSION
+
 
 @contextmanager
 def reply_budget(seconds):

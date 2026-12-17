@@ -204,6 +204,9 @@ class Memory:
         # share this connection safely; every public method is serialized.
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        if str(self.db_path) != ":memory:":
+            self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=5000")
         self.conn.executescript(SCHEMA)
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(conversation)")}
         for column, declaration in (
@@ -235,22 +238,9 @@ class Memory:
         self._redact_legacy_commands()
         self.conn.commit()
         self._lock = threading.RLock()
-        for _name in ("remember", "recall", "fact_count", "save_turn",
-                      "recent_turns", "recall_turns", "clear_turns", "add_knowledge",
-                      "list_threads", "get_thread", "create_thread", "update_thread",
-                      "delete_thread", "thread_turns", "active_conversation", "set_active_conversation",
-                      "save_companion_detail", "companion_details",
-                      "workspace_items", "workspace_item", "save_workspace_item", "remove_workspace_item",
-                      "resolve_app_alias", "set_workspace_schedule", "merge_sync_items",
-                      "knowledge_seen", "knowledge_count", "youtube_captions_known", "save_youtube", "add_watcher",
-                      "list_watchers", "approve_watcher", "touch_watcher",
-                      "request_action", "pending_approvals", "decide", "get_approval",
-                      "claim_approval", "finish_approval", "refresh_objective",
-                      "add_job", "list_jobs", "due_jobs", "touch_job", "claim_job", "audit", "recent_audit",
-                      "purge_facts", "facts_by_source", "change_fact", "recover_workflows",
-                      "create_objective", "update_objective", "get_objective",
-                      "list_objectives", "create_objective_task",
-                      "update_objective_task", "list_objective_tasks"):
+        for _name, _attr in type(self).__dict__.items():
+            if _name.startswith("_") or _name == "close" or not callable(_attr):
+                continue
             _fn = getattr(self, _name)
 
             def _wrap(fn=_fn):

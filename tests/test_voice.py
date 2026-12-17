@@ -62,6 +62,27 @@ class TestProfiles(unittest.TestCase):
         _, natural = voice.get_profile()
         self.assertEqual((natural["pitch"], natural["intensity"]), (1.0, 0.0))
 
+    def test_whisper_keeps_jarvis_character_but_is_faster(self):
+        # The selected Whisper voice (Ryan + warp) stays in the list; only
+        # its pace was lifted from -15% Edge / -4 SAPI.
+        _, whisper = voice.get_profile("zeno_whisper")
+        self.assertEqual(whisper["edge_voice"], "en-GB-RyanNeural")
+        self.assertEqual((whisper["pitch"], whisper["intensity"]), (0.9, 0.3))
+        self.assertEqual(whisper["edge_rate"], "+5%")
+        self.assertEqual(whisper["rate"], -1)
+        self.assertEqual(whisper["engine"], "edge")
+
+    def test_emotion_rates_combine_with_profile_rate(self):
+        _, whisper = voice.get_profile("zeno_whisper")
+        cases = {"natural": "+5%", "excited": "+11%", "annoyed": "+11%",
+                 "possessive": "+2%", "gentle": "-5%", "sleepy": "-9%"}
+        for delivery, expected in cases.items():
+            token = voice.spoken_delivery.set(delivery)
+            try:
+                self.assertEqual(voice.combined_edge_rate(whisper), expected, delivery)
+            finally:
+                voice.spoken_delivery.reset(token)
+
     def test_engine_preference_order(self):
         order = [name for name, _ in voice._ordered_engines({"engine": "piper"})]
         self.assertEqual(order[0], "piper")
@@ -182,10 +203,14 @@ class TestBrainVoiceCommands(unittest.TestCase):
 
     def test_greetings_and_leading_wake_word(self):
         import zeno.config as cfg
+        from zeno import emotion
 
-        with mock.patch.object(cfg, "CONFIG_DIR", Path(self.tmp.name)):
-            self.assertIn("listening", self.brain.handle("hey"))
-            self.assertIn("listening", self.brain.handle("Hey Zeno"))
+        with mock.patch.object(cfg, "CONFIG_DIR", Path(self.tmp.name)), \
+                mock.patch.object(emotion, "_STATE_PATH", Path(self.tmp.name) / "emotion.json"):
+            greeting = self.brain.handle("hey")
+            self.assertTrue(greeting)
+            self.assertTrue("here" in greeting or "listening" in greeting)
+            self.assertIn("here", self.brain.handle("Hey Zeno"))
             self.assertIn("Anytime", self.brain.handle("thanks"))
             out = self.brain.handle("hey zeno voice off")
             self.assertIn("Voice off", out)

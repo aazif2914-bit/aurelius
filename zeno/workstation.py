@@ -16,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import hidden_subprocess_kwargs, DATA_DIR
 
 REMINDERS_FILE = DATA_DIR / "reminders.json"
 _reminder_lock = threading.RLock()
@@ -49,6 +49,70 @@ def open_app(name: str) -> dict:
         return {"ok": True, "detail": f"launched {alias}"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": f"could not launch {target!r}: {e}"}
+
+
+def _chrome_user_data_dir() -> Path:
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA", "")
+        return Path(local) / "Google" / "Chrome" / "User Data"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Google" / "Chrome"
+    return Path.home() / ".config" / "google-chrome"
+
+
+def _chrome_executable() -> str:
+    if sys.platform == "win32":
+        for candidate in (
+            Path(os.environ.get("PROGRAMFILES", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("PROGRAMFILES(X86)", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+        return shutil.which("chrome") or shutil.which("chrome.exe") or "chrome.exe"
+    return shutil.which("google-chrome") or shutil.which("chromium") or "google-chrome"
+
+
+def open_chrome_profile(profile_query: str = "") -> dict:
+    """Open Chrome, optionally targeting a named profile from Local State."""
+    query = re.sub(r"\b(?:profile|account)\b", "", (profile_query or "").strip(), flags=re.I).strip(" .,'\"")
+    if not query:
+        return open_app("chrome")
+    state_file = _chrome_user_data_dir() / "Local State"
+    matched_dir = ""
+    matched_name = ""
+    available: list[str] = []
+    try:
+        if state_file.is_file():
+            info = json.loads(state_file.read_text(encoding="utf-8")).get("profile", {}).get("info_cache", {})
+            q_low = query.lower()
+            for folder, meta in info.items():
+                if not isinstance(meta, dict):
+                    continue
+                labels = [str(meta.get(k) or "").strip() for k in ("name", "shortcut_name", "gaia_name", "user_name")]
+                display = next((x for x in labels if x), folder)
+                available.append(display)
+                if q_low == folder.lower() or any(q_low == x.lower() for x in labels if x):
+                    matched_dir, matched_name = folder, display
+                    break
+                if any(q_low in x.lower() for x in labels if x):
+                    matched_dir, matched_name = folder, display
+    except Exception:
+        pass
+    if not matched_dir:
+        avail_hint = f" Available profiles: {', '.join(available[:8])}." if available else ""
+        return {"ok": False, "detail": f"couldn't find a Chrome profile matching {query!r}.{avail_hint}"}
+    exe = _chrome_executable()
+    try:
+        subprocess.Popen(
+            [exe, f"--profile-directory={matched_dir}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **hidden_subprocess_kwargs(),
+        )
+        return {"ok": True, "detail": f"opened Chrome with the {matched_name} profile"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"could not launch Chrome profile {matched_name!r}: {e}"}
 
 
 SEARCH_SITES = {
@@ -95,7 +159,7 @@ def list_processes(limit: int = 25) -> list[dict]:
     try:
         if sys.platform == "win32":
             r = subprocess.run(["tasklist", "/FO", "CSV", "/NH"],
-                               capture_output=True, text=True, timeout=30)
+                               capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
             out = []
             for line in (r.stdout or "").splitlines():
                 parts = [p.strip('"') for p in line.split('","')]
@@ -105,7 +169,7 @@ def list_processes(limit: int = 25) -> list[dict]:
                     break
             return out
         r = subprocess.run(["ps", "-eo", "pid,comm"], capture_output=True,
-                           text=True, timeout=30)
+                           text=True, timeout=30, **hidden_subprocess_kwargs())
         out = []
         for line in (r.stdout or "").splitlines()[1:]:
             bits = line.split(None, 1)
@@ -127,10 +191,10 @@ def kill_process(name_or_pid: str) -> dict:
         if sys.platform == "win32":
             args = ["taskkill", "/PID", target] if target.isdigit() \
                 else ["taskkill", "/IM", target, "/F"]
-            r = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            r = subprocess.run(args, capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
         else:
             args = ["kill", target] if target.isdigit() else ["pkill", "-f", target]
-            r = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            r = subprocess.run(args, capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
         ok = r.returncode == 0
         return {"ok": ok, "detail": (r.stdout or r.stderr or "").strip()[:200]}
     except Exception as e:  # noqa: BLE001
@@ -233,15 +297,15 @@ def clipboard_get() -> str:
         if sys.platform == "win32":
             r = subprocess.run(["powershell", "-NoProfile", "-Command",
                                 "Get-Clipboard -Raw"], capture_output=True,
-                               text=True, timeout=20)
+                               text=True, timeout=20, **hidden_subprocess_kwargs())
             return r.stdout or ""
         if sys.platform == "darwin":
-            r = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=15)
+            r = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=15, **hidden_subprocess_kwargs())
             return r.stdout or ""
         for tool in ("xclip", "wl-paste"):
             if shutil.which(tool):
                 args = [tool, "-selection", "clipboard", "-o"] if tool == "xclip" else [tool]
-                r = subprocess.run(args, capture_output=True, text=True, timeout=15)
+                r = subprocess.run(args, capture_output=True, text=True, timeout=15, **hidden_subprocess_kwargs())
                 return r.stdout or ""
     except Exception:
         pass
@@ -256,17 +320,17 @@ def clipboard_set(text: str) -> bool:
             tmp.write_text(text, encoding="utf-8")
             r = subprocess.run(["powershell", "-NoProfile", "-Command",
                                 f"Get-Content -Raw '{tmp}' | Set-Clipboard"],
-                               capture_output=True, timeout=20)
+                               capture_output=True, timeout=20, **hidden_subprocess_kwargs())
             return r.returncode == 0
         if sys.platform == "darwin":
-            r = subprocess.run(["pbcopy"], input=text.encode(), timeout=15)
+            r = subprocess.run(["pbcopy"], input=text.encode(), timeout=15, **hidden_subprocess_kwargs())
             return r.returncode == 0
         if shutil.which("xclip"):
             r = subprocess.run(["xclip", "-selection", "clipboard"],
-                               input=text.encode(), timeout=15)
+                               input=text.encode(), timeout=15, **hidden_subprocess_kwargs())
             return r.returncode == 0
         if shutil.which("wl-copy"):
-            r = subprocess.run(["wl-copy"], input=text.encode(), timeout=15)
+            r = subprocess.run(["wl-copy"], input=text.encode(), timeout=15, **hidden_subprocess_kwargs())
             return r.returncode == 0
     except Exception:
         pass
@@ -310,7 +374,7 @@ def system_status(include_battery: bool = True) -> dict:
                                 "(Get-CimInstance Win32_Battery | Select-Object -First 1 "
                                 "BatteryStatus,EstimatedChargeRemaining | "
                                 "ForEach-Object { \"$($_.BatteryStatus):$($_.EstimatedChargeRemaining)\" })"],
-                               capture_output=True, text=True, timeout=20)
+                               capture_output=True, text=True, timeout=20, **hidden_subprocess_kwargs())
             battery = (r.stdout or "").strip()
         except Exception:
             battery = ""
@@ -350,13 +414,13 @@ def set_volume(level: int | None = None, mute: bool | None = None) -> dict:
                       + "".join("$w.SendKeys([char]174);" for _ in range(50))
                       + "".join("$w.SendKeys([char]175);" for _ in range(steps)))
             r = subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                               capture_output=True, timeout=30)
+                               capture_output=True, timeout=30, **hidden_subprocess_kwargs())
             return {"ok": r.returncode == 0, "detail": f"volume steps={steps} (approx {level}%)"}
         if mute is not None:
             key = "[char]173" if mute else "[char]175"
             script = f"(New-Object -ComObject WScript.Shell).SendKeys({key})"
             r = subprocess.run(["powershell", "-NoProfile", "-Command", script],
-                               capture_output=True, timeout=30)
+                               capture_output=True, timeout=30, **hidden_subprocess_kwargs())
             return {"ok": r.returncode == 0, "detail": "muted" if mute else "unmuted"}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": str(e)[:200]}
@@ -614,7 +678,7 @@ def set_brightness(level: int) -> dict:
     ps = (f"(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods)"
           f".WmiSetBrightness(1,{level})")
     r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
     ok = r.returncode == 0
     return {"ok": ok, "level": level,
             "detail": "brightness set" if ok else ((r.stderr or r.stdout or "failed").strip()[:250])}
@@ -625,7 +689,7 @@ def wifi_set(on: bool) -> dict:
     if sys.platform != "win32":
         return {"ok": False, "detail": "Wi-Fi control is Windows-only"}
     cmd = ["netsh", "wlan", "disconnect"] if not on else ["netsh", "wlan", "connect", "name=*"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
     return {"ok": r.returncode == 0, "on": bool(on),
             "detail": ((r.stdout or "") + (r.stderr or "")).strip()[:250]}
 
