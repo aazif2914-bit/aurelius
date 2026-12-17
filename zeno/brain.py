@@ -14,7 +14,8 @@ import time
 
 from .agents import agent_for_command
 from .brief import build_briefing
-from .config import load_settings
+from .commands import COMMAND_REGISTRY
+from .config import interaction_settings, load_settings
 from .ecommerce import competitor_price, make_listing, profit, scout, store_status
 from .grounding import ABSTAIN, compose_grounded_reply, sources_block
 from .actions import AUTO_ACTIONS, ActionResult, action_result
@@ -142,6 +143,23 @@ class Brain:
         return ActionResult(f"Approval #{approval_id} required. Review it in Approvals.",
                             "waiting_approval", approval_id)
 
+    def _chat_context_limits(self) -> tuple[int, int, int, int, int]:
+        """Return (turn_limit, char_budget, turn_chars, recall_limit, older_limit)."""
+        inter = interaction_settings()
+        if not inter.get("adaptive_context", True):
+            return (20, 12_000, 1200, 10, 8)
+        from .config import resolve_key
+        from .providers.router import DIRECT_ORDER
+
+        has_direct_key = (
+            not inter.get("local_only")
+            and not inter.get("prefer_ollama")
+            and any(resolve_key(name) for name in DIRECT_ORDER)
+        )
+        if has_direct_key:
+            return (20, 12_000, 1200, 10, 8)
+        return (8, 4_500, 600, 5, 4)
+
     # -- grounded chat ------------------------------------------------------
     def chat(self, user_text: str, use_screen: bool = False, *, attachments: list[dict] | None = None) -> str:
         from .conversation import active_thread
@@ -149,21 +167,19 @@ class Brain:
         thread_id = active_thread.get()
         from .memory import _CONVERSATION_STOP_WORDS
 
-        purpose0 = routing_purpose(user_text)
+        turn_limit, _context_budget, _turn_chars, recall_limit, older_limit = self._chat_context_limits()
         terms = [word for word in dict.fromkeys(re.findall(r"[^\W_]{3,}", user_text.lower()))
                  if word not in _CONVERSATION_STOP_WORDS][:10]
-        recalled = self.memory.recall(" ".join(terms), limit=10) if terms else []
+        recalled = self.memory.recall(" ".join(terms), limit=recall_limit) if terms else []
         profile = self.memory.companion_details()
         sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile}.values())
-        older_turns = self.memory.recall_turns(user_text, limit=8, thread_id=thread_id)
-        recent_turns = self.memory.recent_turns(limit=20, thread_id=thread_id)
+        older_turns = self.memory.recall_turns(user_text, limit=older_limit, thread_id=thread_id)
+        recent_turns = self.memory.recent_turns(limit=turn_limit, thread_id=thread_id)
         sources.extend({"text": item["text"], "source": f"Attachment: {item['name']}"}
                        for item in attachments or [])
         context_turns = {turn["id"]: turn for turn in older_turns}
         sources.extend({"text": turn["text"][:1500], "source": f"conversation #{turn['id']}"}
                        for turn in context_turns.values())
-        _turn_chars = 1200
-        _context_budget = 12_000
         _turn_blocks: list[str] = []
         _used = 0
         for turn in reversed(recent_turns):
@@ -254,17 +270,38 @@ class Brain:
             user_prompt += f"\n\nTONE FOR THIS REPLY:\n{_tone}"
         _chat_started = time.perf_counter()
         try:
+            from .chat_tools import CHAT_TOOLS, execute_tool_call, needs_tool_support
             from .providers.base import reply_budget, reply_text_sink
             from .speech_stream import current_speech
 
             purpose = routing_purpose(user_text)
             early = current_speech.get() if purpose == "chat" and not use_screen and not attachments else None
+            use_tools = (
+                early is None and not use_screen and not attachments
+                and needs_tool_support(user_text)
+            )
             token = reply_text_sink.set(early.feed if early else None)
             try:
                 with reply_budget(60 if purpose == "chat" else None):
-                    res = call_brain(user_prompt, system=system, purpose=purpose)
+                    if use_tools:
+                        res = call_brain(user_prompt, system=system, tools=CHAT_TOOLS, purpose=purpose)
+                    else:
+                        res = call_brain(user_prompt, system=system, purpose=purpose)
             finally:
                 reply_text_sink.reset(token)
+            if res.get("tool_calls"):
+                tool_notes: list[str] = []
+                for tc in (res.get("tool_calls") or [])[:4]:
+                    out = execute_tool_call(self, str(tc.get("name") or ""), tc.get("arguments"))
+                    tool_notes.append(f"[{tc.get('name', 'tool')}] {out}")
+                    sources.append({"text": out[:1500], "source": f"tool:{tc.get('name', 'tool')}"})
+                if tool_notes:
+                    followup = (
+                        f"{user_prompt}\n\nTOOL RESULTS:\n"
+                        + "\n".join(tool_notes)
+                        + "\n\nAnswer the user's request naturally using the tool results above."
+                    )
+                    res = call_brain(followup, system=system, purpose=purpose)
             logging.getLogger(__name__).debug(
                 "chat provider answered in %.2fs (purpose=%s, emotion=%s)",
                 time.perf_counter() - _chat_started, purpose, _emotion)
@@ -405,6 +442,8 @@ class Brain:
             _exact_intents[_word] = _agents
         if low in _exact_intents:
             return _exact_intents[low]()  # type: ignore[operator]
+        if (registered := COMMAND_REGISTRY.dispatch(self, t, low)) is not None:
+            return registered
         if low.startswith("objective status"):
             bits = low.split()
             oid = int(bits[2]) if len(bits) > 2 and bits[2].isdigit() else None
@@ -415,16 +454,6 @@ class Brain:
             if not rows:
                 return "No objectives yet, Boss. Start one with `objective <goal>`."
             return "\n".join(f"#{o['id']} [{o['status']}] {o['objective'][:100]}" for o in rows)
-        _wf_plan = re.match(r"^(?:please\s+)?plan\s+(?:a\s+)?(?:business\s+)?workflow\s+(?:for|to)\s+(.+)$", t, re.I)
-        _wf_run = re.match(r"^(?:please\s+)?(?:run|start|create|build|automate)\s+(?:a\s+)?(?:business\s+)?workflow\s+(?:for|to)\s+(.+)$", t, re.I)
-        if _wf_plan:
-            from .orchestrator import run_objective
-            return run_objective(self, _wf_plan.group(1).strip(" .!?"), execute=False)
-        if _wf_run:
-            from .orchestrator import start_objective
-            oid = start_objective(self, _wf_run.group(1).strip(" .!?"))
-            return (f"Workflow #{oid} is queued. "
-                    f"Track it with `objective status {oid}` or in Workflows.")
         if low.startswith("objective now ") or low.startswith("objective ") or low.startswith("plan "):
             sync = low.startswith("objective now ")
             parts = t.split(None, 2 if sync else 1)
@@ -516,18 +545,6 @@ class Brain:
             scr = describe_screen("What is the user doing on this screen right now? Answer in one or two sentences.")
             return scr["text"]
         _vid_m = re.search(r"https?://[^\s'\"]+", t)
-        if _vid_m:
-            from .learning import youtube_video_id
-
-            _yt_url = _vid_m.group(0).strip(".,)")
-            _is_yt = bool(youtube_video_id(_yt_url))
-            _explain_triggers = ("explain", "summarize", "summarise", "what is this", "what's this",
-                                 "tell me about", "watch and explain", "breakdown", "break down")
-            if _is_yt and any(w in low for w in _explain_triggers) \
-                    and "watch and learn" not in low and "build" not in low and "website" not in low:
-                from .video_build import explain_video
-
-                return explain_video(m, _yt_url, t)
         _learn_triggers = ("watch and learn", "watch this video", "watch the video",
                            "learn from this video", "learn from the video",
                            "teach me from", "study this video")
@@ -801,19 +818,6 @@ class Brain:
             from .workstation import open_app
             r = open_app(m.resolve_app_alias(t[9:].strip()))
             return f"{r['detail']}, Boss." if r["ok"] else f"Could not open that, Boss: {r['detail']}"
-        _chrome_m = re.match(r"^(?:open|launch|start)\s+chrome(?:\s+(?:with\s+)?(.+))?$", t, re.I)
-        if _chrome_m:
-            from .workstation import open_chrome_profile
-            r = open_chrome_profile((_chrome_m.group(1) or "").strip())
-            return f"Right away — {r['detail']}." if r["ok"] else f"Boss, {r['detail']}"
-        _app_m = re.match(r"^(?:open|launch|start)\s+([a-z0-9 ._+-]{2,40})$", low)
-        if _app_m:
-            from .workstation import APP_ALIASES, open_app
-            candidate = _app_m.group(1).strip()
-            resolved = m.resolve_app_alias(candidate)
-            if candidate in APP_ALIASES or resolved != candidate:
-                r = open_app(resolved)
-                return f"Right away — {r['detail']}." if r["ok"] else f"Boss, {r['detail']}"
         if low.startswith("files "):
             from .workstation import list_files
             r = list_files(t[6:].strip() or ".")

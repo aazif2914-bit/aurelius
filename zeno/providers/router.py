@@ -126,7 +126,7 @@ def call_brain(prompt: str, system: str | None = None, tools=None,
             errors.append("Ollama: offline model unavailable")
             if mode == "ollama":
                 raise ProviderError(getattr(error, "kind", "unavailable"), errors[-1]) from error
-    if mode == "direct" or (mode == "auto" and purpose != "complex" and not tools):
+    if mode == "direct" or (mode == "auto" and purpose != "complex"):
         for name in DIRECT_ORDER:
             key = resolve_key(name)
             if not key:

@@ -348,6 +348,15 @@ class DashboardHTTPTests(unittest.TestCase):
             with urlopen(Request(self.base + path, headers={"X-Zeno-Token": self.token}), timeout=5) as response:
                 self.assertEqual(response.status, 200, path)
 
+    def test_sse_events_endpoint_streams_state_with_token(self):
+        self.assertEqual(self.request("/api/events?once=1")[0], 401)
+        with urlopen(f"{self.base}/api/events?once=1&token={self.token}", timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn("text/event-stream", response.headers.get("Content-Type", ""))
+            payload = response.read().decode("utf-8")
+        self.assertIn("event: state", payload)
+        self.assertIn('"status":', payload)
+
 
 if __name__ == "__main__":
     unittest.main()

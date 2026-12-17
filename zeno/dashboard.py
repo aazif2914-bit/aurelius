@@ -333,7 +333,63 @@ def make_handler(brain):
                 from .screen import watch_status
 
                 return self._json(watch_status())
+            if u.path == "/api/events":
+                qtoken = parse_qs(u.query).get("token", [""])[0]
+                if qtoken != _token and self.headers.get("X-Zeno-Token") != _token:
+                    return self._json({"error": "Reload the dashboard to stream events."}, 401)
+                self._stream_events(m, once=parse_qs(u.query).get("once", [""])[0] == "1")
+                return None
             return self._json({"error": "Not found"}, 404)
+
+        def _stream_events(self, m, once: bool = False):
+            import time
+            from .companion import status as companion_status
+            from .ears import streaming_status
+            from .video_build import recent_jobs
+
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close" if once else "keep-alive")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if once:
+                self.close_connection = True
+            stop_ev = getattr(self.server, "_stop_event", None)
+            last_payload = ""
+            last_ping = time.monotonic()
+            while not (stop_ev and stop_ev.is_set()):
+                try:
+                    mic = streaming_status()
+                    comp = companion_status()
+                    jobs = recent_jobs()
+                    status = {
+                        "facts": m.fact_count(),
+                        "knowledge": m.knowledge_count(),
+                        "pending_approvals": len(m.pending_approvals()),
+                        "watchers": m.list_watchers(),
+                    }
+                    payload = json.dumps({"mic": mic, "companion": comp, "jobs": jobs, "status": status})
+                    if payload != last_payload:
+                        self.wfile.write(f"event: state\ndata: {payload}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                        last_payload = payload
+                        last_ping = time.monotonic()
+                    elif time.monotonic() - last_ping >= 10:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                        last_ping = time.monotonic()
+                except (BrokenPipeError, ConnectionError, OSError):
+                    break
+                except Exception:
+                    break
+                if once:
+                    break
+                if stop_ev:
+                    if stop_ev.wait(0.35):
+                        break
+                else:
+                    time.sleep(0.35)
 
         def do_POST(self):
             try:
@@ -707,8 +763,20 @@ def make_handler(brain):
     return Handler
 
 
+class _DashboardServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, server_address, RequestHandlerClass):
+        self._stop_event = threading.Event()
+        super().__init__(server_address, RequestHandlerClass)
+
+    def shutdown(self):
+        self._stop_event.set()
+        super().shutdown()
+
+
 def serve(brain, host: str = "127.0.0.1", port: int = 8765) -> None:
-    server = ThreadingHTTPServer((host, port), make_handler(brain))
+    server = _DashboardServer((host, port), make_handler(brain))
     print(f"Zeno workspace: http://{host}:{port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
@@ -721,6 +789,6 @@ def serve(brain, host: str = "127.0.0.1", port: int = 8765) -> None:
 def serve_async(brain, host: str = "127.0.0.1", port: int = 8765):
     """Start the dashboard on a background thread for service mode."""
     import threading
-    server = ThreadingHTTPServer((host, port), make_handler(brain))
+    server = _DashboardServer((host, port), make_handler(brain))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

@@ -1,6 +1,7 @@
 const interactionControls = {
   'ops-only':'local_only', 'ops-local':'prefer_ollama', 'ops-early':'early_speech',
-  'ops-suggest':'suggestions', 'ops-quiet':'quiet_nights', 'ops-routines':'learn_routines'
+  'ops-suggest':'suggestions', 'ops-quiet':'quiet_nights', 'ops-routines':'learn_routines',
+  'ops-adaptive':'adaptive_context'
 };
 let opsLoading=false, opsSaving=false;
 const routes={gemini:'Gemini',claude:'Claude',openai:'OpenAI',groq:'Groq',deepseek:'DeepSeek',
@@ -35,6 +36,7 @@ function paintOps(data){
   $('ops-install').hidden=ollama.installed;
   if(!opsSaving){
     for(const [id,key] of Object.entries(interactionControls))$(id).checked=interaction[key];
+    if($('setting-adaptive'))$('setting-adaptive').checked=interaction.adaptive_context!==false;
     $('ops-local').disabled=interaction.local_only;
   }
   $('ops-profile').textContent=`${voiceName(voice.profile)} · ${voice.phase||'idle'}`;
@@ -61,6 +63,18 @@ for(const [id,key] of Object.entries(interactionControls)){
       setError('ops-error');
     }catch(error){input.checked=!wanted;setError('ops-error',error.message);}
     finally{input.disabled=false;opsSaving=false;loadSystemConsole();}
+  });
+}
+if($('setting-adaptive')){
+  $('setting-adaptive').addEventListener('change',async event=>{
+    const input=event.currentTarget,wanted=input.checked;
+    input.disabled=true;opsSaving=true;
+    try{
+      const result=await api('/api/system-console/settings',{adaptive_context:wanted});
+      input.checked=result.interaction.adaptive_context;
+      if($('ops-adaptive'))$('ops-adaptive').checked=result.interaction.adaptive_context;
+    }catch(error){input.checked=!wanted;notify(error.message);}
+    finally{input.disabled=false;opsSaving=false;}
   });
 }
 setInterval(()=>{if(activeView==='system'&&!document.hidden)loadSystemConsole();},4500);

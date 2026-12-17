@@ -4,10 +4,12 @@
 
 ![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-A local-first desktop companion for conversations, reminders, and connected tools. Original codebase, written from scratch
+A local-first Windows desktop AI co-pilot for automation, business workflows, live web & YouTube learning, document knowledge, and natural conversation. Original codebase, written from scratch
 (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
 
-[Download the Windows build](https://github.com/aazif2914/zeno/releases/latest/download/Zeno-Windows-x64.zip)
+[Download the Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/latest/download/Zeno-Windows-x64.zip)
+
+> **Windows first launch:** Use `ZenoSetup-x64.exe` for one-click Start Menu installation without extracted-DLL blocks. If Windows SmartScreen warns on an unsigned release, click **More info → Run anyway**.
 
 ### Hands-free voice
 
@@ -45,8 +47,9 @@ company mode, autostart, troubleshooting).
 - **Companion** — an animated presence that responds to real listening,
   thinking, and speaking states. Talk or type, continue hands-free after
   saying “Hey Zeno,” and keep separate conversations you can name, pin, and search.
-- **Files and daily actions** — ask about selected text files, set a reminder
-  from the dashboard, and see action results and approvals in the conversation.
+- **Files, documents, and daily actions** — index local PDFs, Word `.docx` files, and notes (`learn file <path>`, `read pdf <path>`) into sourced memory, launch apps or Chrome profiles (`open chrome <profile>`), set reminders, and review approvals in conversation.
+- **Adaptive context & tool-calling** — toggle **Adaptive context** in Settings/System to scale history from 4,500 chars on free/local routes to 12,000+ chars when keyed (or turn off for full 12,000+ chars everywhere). Chat automatically invokes memory, reminders, apps, live web search, and workflows when needed.
+- **Live web & YouTube/Shorts explanation** — paste a web URL or ask live internet questions, or ask Zeno to explain any YouTube video or Short (`explain <youtube-or-shorts-url>`) with notes saved straight to memory.
 - **Automatic model routing** — configured API keys handle ordinary chat.
   Coding and workflows go to OpenCode, which also handles chat when no key
   is available or a provider is rate limited.

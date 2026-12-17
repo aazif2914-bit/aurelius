@@ -213,6 +213,7 @@
               <label class="ops-switch"><input type="checkbox" id="ops-suggest"> Show timely suggestions</label>
               <label class="ops-switch"><input type="checkbox" id="ops-quiet"> Pause suggestions from 10 pm to 8 am</label>
               <label class="ops-switch"><input type="checkbox" id="ops-routines"> Suggest routines based on local activity</label>
+              <label class="ops-switch"><input type="checkbox" id="ops-adaptive"> Adaptive context (4.5k free / 12k keyed)</label>
             </section>
             <section class="ops-panel" aria-label="Laptop resources">
               <h2>Local resources</h2><dl class="ops-metrics">
@@ -335,6 +336,7 @@
         <div class="setting-row"><div><h2>Appearance</h2><p class="muted">Choose an accent for Companion and the workspace.</p></div>
           <label for="studio-theme">Palette</label><select id="studio-theme"><option value="original">Original</option><option value="amber">Amber</option><option value="ice">Ice</option></select>
         </div>
+        <div class="setting-row"><div><h2>Adaptive context</h2><p class="muted">Scale chat memory between 4,500 chars on free/local models and 12,000+ chars when keyed. Turn off for full 12,000+ chars everywhere.</p></div><label class="switch"><input type="checkbox" id="setting-adaptive" aria-label="Adaptive context"><span></span></label></div>
         <section class="model-panel" aria-labelledby="model-heading">
           <div class="section-heading"><h2 id="model-heading">Brain model</h2><span class="muted" id="model-source">OpenCode desktop</span></div>
           <p class="muted model-copy">Choose the OpenCode model Zeno tries for conversation and workflow planning.</p>

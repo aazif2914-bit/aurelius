@@ -290,6 +290,7 @@ class TestRouterFallback(unittest.TestCase):
     def test_chat_retains_large_context_and_auto_learns_user_facts(self):
         import tempfile
         from pathlib import Path
+        from zeno import config as cfg
         from zeno.brain import Brain
         from zeno.conversation import run_turn
         from zeno.memory import Memory
@@ -300,12 +301,44 @@ class TestRouterFallback(unittest.TestCase):
                 brain = Brain(mem)
                 for idx in range(12):
                     mem.save_turn(f"Turn {idx}: " + ("x" * 600), f"Reply {idx}: " + ("y" * 500), "text")
-                with mock.patch("zeno.brain.call_brain", return_value={"content": "Got it!"}) as cb:
+                with mock.patch("zeno.brain.interaction_settings", return_value={"adaptive_context": False}), \
+                     mock.patch("zeno.brain.call_brain", return_value={"content": "Got it!"}) as cb:
                     run_turn(brain, "I'm building a school automation project and I love Python", "text")
                 prompt_sent = cb.call_args.args[0]
                 self.assertGreater(len(prompt_sent), 10_000)
                 recalled = mem.recall("school automation", limit=5)
                 self.assertTrue(any("school automation" in f["text"].lower() for f in recalled))
+                with mock.patch("zeno.brain.interaction_settings", return_value={"adaptive_context": True, "local_only": False, "prefer_ollama": False}), \
+                     mock.patch.object(cfg, "resolve_key", return_value=""), \
+                     mock.patch("zeno.brain.call_brain", return_value={"content": "Compact!"}) as cb_free:
+                    brain.chat("hello again")
+                self.assertLess(len(cb_free.call_args.args[0]), 6_500)
+            finally:
+                mem.close()
+
+    def test_chat_tool_calling_document_ingestion_and_registry(self):
+        import tempfile
+        from pathlib import Path
+        from zeno.brain import Brain
+        from zeno.commands import COMMAND_REGISTRY
+        from zeno.memory import Memory
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            doc = Path(td) / "notes.md"
+            doc.write_text("Zeno school demo covers automation workflows and live research.", encoding="utf-8")
+            mem = Memory(Path(td) / "tools.db")
+            try:
+                brain = Brain(mem)
+                ingested = brain.handle(f"learn file {doc}")
+                self.assertIn("Indexed notes.md", ingested)
+                self.assertTrue(any(c["name"] == "document_ingest" for c in COMMAND_REGISTRY.list_commands()))
+                with mock.patch("zeno.brain.call_brain", side_effect=[
+                    {"content": "", "tool_calls": [{"name": "recall_memory", "arguments": {"query": "school demo"}}]},
+                    {"content": "Your notes say it covers automation workflows and live research."},
+                ]) as cb:
+                    reply = brain.chat("check memory for what my school demo covers")
+                self.assertIn("automation workflows", reply)
+                self.assertEqual(cb.call_count, 2)
             finally:
                 mem.close()
 

@@ -81,7 +81,7 @@ async function busy(button, label, fn) {
 }
 const titles={system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -1434,12 +1434,78 @@ $('cloud-vision').addEventListener('change',async event=>{
   finally{input.disabled=false;}
 });
 
-queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();});
+let sseConnected=false, eventSource=null;
+function applyStatusState(status){
+  setConnected(true);
+  $('facts-count').textContent=new Intl.NumberFormat().format(status.facts||0);
+  $('knowledge-count').textContent=new Intl.NumberFormat().format(status.knowledge||0);
+  const watchers=status.watchers||[];$('watcher-count').textContent=String(watchers.filter(w=>w.approved).length);
+  updateInbox(status.pending_approvals||0);renderWatchers(watchers);
+}
+function applyCompanionState(status){
+  companionSettings={...companionSettings,...(status.settings||{})};
+  serverWakeActive=!!status.active;
+  syncCompanionButtons();
+  const stream=status.streaming||{};
+  if(activeView!=='home')presenceStream=stream;
+  if($('companion-status'))$('companion-status').textContent=companionSettings.mic_enabled===false?'Microphone off.':status.active
+    ? (stream.awake?'Listening now — awake and waiting for your directive.':'Listening in the background for “Hey Zeno”.')
+    : (companionSettings.always_listening?'Companion is starting or paused. Tap Start background ears.':'Companion listening is off. Turn Always listening on.');
+  if($('companion-engine'))$('companion-engine').textContent='Ears: '+(stream.engine&&stream.engine!=='none'?stream.engine:'no speech engine')+(status.mode&&status.mode!=='off'?` · ${status.mode}`:'');
+  $('companion-heard').textContent=stream.error||stream.speech_error||
+    (status.active&&stream.last_wake_check)||'Say “Hey Zeno” followed by a message.';
+  $('mic-button').setAttribute('aria-pressed',String(serverWakeActive));
+  refreshAppState();
+}
+function applyMicStream(status){
+  presenceStream=status||{};
+  refreshAppState();
+  const bar=$('mic-level-bar'), text=$('mic-level-text');
+  if(!bar||!text||activeView!=='voice')return;
+  const pct=Math.min(100,Math.round((status.level||0)*300));
+  bar.style.width=pct+'%';
+  text.textContent=companionSettings.mic_enabled===false?'Microphone off.':status.active
+    ? `Microphone level: ${pct}% · ${status.awake?'awake — listening for your directive':pct>5?'hearing you':'streaming, waiting for speech'} · ${status.engine||'asr'}`
+    : (status.available?'Microphone level: companion is paused — turn Always listening on':'Microphone level: streaming unavailable (install sounddevice)');
+  if(status.mic_enabled===false)text.textContent='Microphone off.';
+  else if(status.error)text.textContent='Microphone stream error: '+status.error;
+}
+function applyJobsState(jobs){
+  const list=$('content-jobs');if(!list||activeView!=='tools')return;
+  list.replaceChildren();
+  for(const job of jobs||[]){
+    const row=node('article','item-row'), body=node('div','item-body');
+    body.append(node('h3','',job.title),node('p','',outcomeLabel(job.status)+' · '+job.detail),
+                node('p','muted',job.path||job.id));
+    row.append(body);list.append(row);
+  }
+  if(!list.children.length)list.append(node('p','muted','No content jobs in this session.'));
+}
+function connectEventStream(){
+  if(typeof EventSource==='undefined'||!ZENO_TOKEN)return;
+  try{
+    if(eventSource)eventSource.close();
+    eventSource=new EventSource('/api/events?token='+encodeURIComponent(ZENO_TOKEN));
+    eventSource.addEventListener('open',()=>{sseConnected=true;});
+    eventSource.addEventListener('state',ev=>{
+      sseConnected=true;
+      try{
+        const data=JSON.parse(ev.data||'{}');
+        if(data.status)applyStatusState(data.status);
+        if(data.companion)applyCompanionState(data.companion);
+        if(data.mic)applyMicStream(data.mic);
+        if(data.jobs)applyJobsState(data.jobs);
+      }catch(_){}
+    });
+    eventSource.addEventListener('error',()=>{sseConnected=false;});
+  }catch(_){sseConnected=false;}
+}
+queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();connectEventStream();});
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);
-setInterval(()=>{if(!document.hidden){loadStatus();if(activeView==='home')loadReminders();}},30000);
-setInterval(()=>{if(!document.hidden&&activeView==='tools')loadJobs();},4000);
+setInterval(()=>{if(!document.hidden&&!sseConnected){loadStatus();if(activeView==='home')loadReminders();}},30000);
+setInterval(()=>{if(!document.hidden&&!sseConnected&&activeView==='tools')loadJobs();},4000);
 setInterval(()=>{if(!document.hidden&&activeView==='army')loadArmy();},5000);
-setInterval(()=>{if(!document.hidden&&activeView==='voice')loadMicLevel();},700);
-setInterval(()=>{if(!document.hidden)loadCompanion();},3000);
+setInterval(()=>{if(!document.hidden&&!sseConnected&&activeView==='voice')loadMicLevel();},700);
+setInterval(()=>{if(!document.hidden&&!sseConnected)loadCompanion();},3000);
 setInterval(()=>{if(!document.hidden&&activeView==='home'&&!chatBusy&&!backendListening)loadConversation();},1800);
-setInterval(pollMicLive,150);
+setInterval(()=>{if(!sseConnected)pollMicLive();},250);

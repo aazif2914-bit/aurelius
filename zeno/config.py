@@ -161,7 +161,8 @@ def interaction_settings() -> dict:
             "local_only": block.get("local_only", False) is True,
             "learn_routines": block.get("learn_routines", False) is True,
             "early_speech": block.get("early_speech", True) is True,
-            "prefer_ollama": block.get("prefer_ollama", False) is True}
+            "prefer_ollama": block.get("prefer_ollama", False) is True,
+            "adaptive_context": block.get("adaptive_context", True) is True}
 
 
 @_mutates_settings

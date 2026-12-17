@@ -19,8 +19,15 @@ _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
 # without an explicit collect: the frozen exe then silently fell back to
 # the slow/robotic SAPI voice (and flashed PowerShell) on every reply.
 _edge_datas, _edge_binaries, _edge_hidden = collect_all("edge_tts")
-_yt_api_datas, _yt_api_binaries, _yt_api_hidden = collect_all("youtube_transcript_api")
-_pypdf_datas, _pypdf_binaries, _pypdf_hidden = collect_all("pypdf")
+def _safe_collect(pkg: str):
+    try:
+        return collect_all(pkg)
+    except Exception:
+        return [], [], []
+
+
+_yt_api_datas, _yt_api_binaries, _yt_api_hidden = _safe_collect("youtube_transcript_api")
+_pypdf_datas, _pypdf_binaries, _pypdf_hidden = _safe_collect("pypdf")
 
 datas = [
     ("zeno/ui", "zeno/ui"),

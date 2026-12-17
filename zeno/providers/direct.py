@@ -130,7 +130,7 @@ def _claude(prompt: str, system: str | None, tools=None,
 
 
 def _gemini(prompt: str, system: str | None,
-            image_b64: str | None = None) -> dict:
+            tools=None, image_b64: str | None = None) -> dict:
     key = resolve_key("gemini")
     if not key:
         raise ProviderError("auth", "no key filled for gemini (Keys Hub)")
@@ -141,14 +141,34 @@ def _gemini(prompt: str, system: str | None,
     payload: dict = {"contents": [{"parts": parts}]}
     if system:
         payload["systemInstruction"] = {"parts": [{"text": system}]}
+    if tools:
+        payload["tools"] = [{
+            "functionDeclarations": [
+                {
+                    "name": t["name"],
+                    "description": t.get("description", ""),
+                    "parameters": t.get("parameters") or {"type": "object", "properties": {}},
+                }
+                for t in tools
+            ]
+        }]
     r = requests.post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
         params={"key": key}, json=payload, timeout=request_timeout(90, 15))
     _check_status(r, 'gemini')
+    resp_parts = []
     try:
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        resp_parts = r.json()["candidates"][0]["content"].get("parts") or []
     except Exception:
-        text = ""
+        resp_parts = []
+    text = "".join(p.get("text", "") for p in resp_parts if isinstance(p, dict) and p.get("text"))
+    tool_calls = []
+    for p in resp_parts:
+        fc = p.get("functionCall") if isinstance(p, dict) else None
+        if isinstance(fc, dict) and fc.get("name"):
+            tool_calls.append({"id": "", "name": fc["name"], "arguments": fc.get("args") or {}})
+    if tool_calls:
+        return {"content": text.strip(), "model": model, "via": "direct-gemini", "tool_calls": tool_calls}
     return finish(text, model, "direct-gemini")
 
 
@@ -189,7 +209,7 @@ def call_direct(provider: str, prompt: str, system: str | None,
     if p == "claude":
         return _claude(prompt, system, tools=tools, image_b64=image_b64)
     if p == "gemini":
-        return _gemini(prompt, system, image_b64=image_b64)
+        return _gemini(prompt, system, tools=tools, image_b64=image_b64)
     if p in OPENAI_COMPAT or p == "custom":
         return _openai_compat(p, prompt, system, tools=tools, image_b64=image_b64)
     raise ProviderError("auth", f"unknown direct provider {provider!r}")

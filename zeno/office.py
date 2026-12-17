@@ -157,3 +157,46 @@ def extract_pdf_text(path: str, max_chars: int = 4000) -> dict:
         return {"ok": False, "detail": str(e)[:250]}
     text = "\n".join((p.extract_text() or "") for p in reader.pages)
     return {"ok": True, "pages": len(reader.pages), "text": text[:max_chars]}
+
+
+def ingest_document(memory, path: str) -> dict:
+    """Extract text from a local PDF, DOCX, or UTF-8 text file and store sourced facts."""
+    src = Path((path or "").strip().strip('"').strip("'"))
+    if not src.is_file():
+        return {"ok": False, "detail": f"File not found: {src}"}
+    ext = src.suffix.lower()
+    raw = ""
+    if ext == ".pdf":
+        res = extract_pdf_text(str(src), max_chars=24_000)
+        if not res.get("ok"):
+            return res
+        raw = res.get("text") or ""
+    elif ext == ".docx":
+        try:
+            from docx import Document
+        except ImportError:
+            return _missing("python-docx", "python-docx")
+        try:
+            doc = Document(str(src))
+            raw = "\n".join(p.text for p in doc.paragraphs if p.text.strip())[:24_000]
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "detail": str(e)[:250]}
+    elif ext in {".txt", ".md", ".csv", ".log", ".json"}:
+        try:
+            raw = src.read_text(encoding="utf-8", errors="replace")[:24_000]
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "detail": str(e)[:250]}
+    else:
+        return {"ok": False, "detail": f"Unsupported file type {ext!r}. Use PDF, DOCX, TXT, MD, CSV, LOG, or JSON."}
+    clean = " ".join(raw.split()).strip()
+    if not clean:
+        return {"ok": False, "detail": f"No readable text found in {src.name}."}
+    source_tag = str(src.resolve())
+    memory.add_knowledge("document", source_tag, source_tag, src.name, raw[:20_000])
+    chunks = [clean[i:i + 900] for i in range(0, len(clean), 900)][:12]
+    added = 0
+    for idx, chunk in enumerate(chunks, 1):
+        added += memory.remember(f"{src.name} [{idx}]: {chunk}", source=source_tag, topic=src.stem[:80]) > 0
+    memory.audit("office", "ingest_document", f"{src.name} facts={added}")
+    return {"ok": True, "title": src.name, "facts": added, "chars": len(clean),
+            "preview": clean[:400], "detail": f"Indexed {src.name}: {added} new sourced facts saved."}
