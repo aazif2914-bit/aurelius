@@ -128,7 +128,8 @@ class WakeServiceTests(unittest.TestCase):
 
         with patch("zeno.ears._capture_turn", side_effect=fake_listen), \
              patch("zeno.ears.mic_enabled", return_value=True), \
-             patch("zeno.ears._streaming_available", return_value=False):
+             patch("zeno.ears._streaming_available", return_value=False), \
+             patch("zeno.ears.sys.platform", "win32"):
             r = ears.start_wake_service(brain)
             self.assertTrue(r["ok"])
             thread = ears._wake_service["thread"]
