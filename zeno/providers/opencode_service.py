@@ -19,6 +19,7 @@ from pathlib import Path
 
 import requests
 
+from ..config import hidden_subprocess_kwargs
 from ..persona import frame_for_service, is_persona_leak
 from .base import request_timeout, cleanup_timeout, ProviderError, finish, is_free_limit_text
 
@@ -36,7 +37,7 @@ def list_models(refresh: bool = False) -> list[str]:
         return []
     try:
         out = subprocess.run([cli, "models"], capture_output=True, text=True,
-                             timeout=40)
+                             timeout=40, **hidden_subprocess_kwargs())
         models = sorted({line.strip() for line in (out.stdout or "").splitlines()
                          if "/" in line.strip() and " " not in line.strip()},
                         key=lambda m: (m.split("/", 1)[0], m))
@@ -78,7 +79,8 @@ def discover_service_url() -> str:
         return ""
     try:
         out = subprocess.run([cli, "api", "get", "/api/info"],
-                             capture_output=True, text=True, timeout=request_timeout(20, 5))
+                             capture_output=True, text=True, timeout=request_timeout(20, 5),
+                             **hidden_subprocess_kwargs())
         data = json.loads(out.stdout or "{}")
         inner = data.get("data") if isinstance(data, dict) else None
         for src in (inner or {}, data if isinstance(data, dict) else {}):

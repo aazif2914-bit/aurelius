@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from ..config import hidden_subprocess_kwargs
 from ..persona import frame_for_service, is_persona_leak
 from .base import request_timeout, cleanup_timeout, ProviderError, finish, is_free_limit_text
 
@@ -49,7 +50,7 @@ def ensure_server(base_url: str) -> str:
         raise ProviderError("unavailable", "opencode CLI not on PATH and no server running")
     subprocess.Popen(
         [exe, "serve", "--hostname", "127.0.0.1", "--port", str(_port_of(base))],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **hidden_subprocess_kwargs())
     for _ in range(20):
         time.sleep(request_timeout(0.75))
         try:

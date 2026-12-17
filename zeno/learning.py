@@ -24,6 +24,8 @@ from pathlib import Path
 
 import requests
 
+from .config import hidden_subprocess_kwargs
+
 HEADERS = {"User-Agent": "Mozilla/5.0 (ZENO learner)"}
 YT_ID_RE = re.compile(r"(?:v=|youtu\.be/|/shorts/)([\w-]{11})")
 YT_CHANNEL_RE = re.compile(r"youtube\.com/(channel/UC[\w-]+|@[\w.\-]+|c/[\w.\-]+|user/[\w.\-]+)")
@@ -109,7 +111,7 @@ def _yt_transcript(video_id: str) -> str:
                      "--write-subs", "--write-auto-subs", "--sub-langs", "en.*",
                      "--sub-format", "vtt", "-o", "captions.%(ext)s",
                      f"https://youtube.com/watch?v={video_id}"],
-                    cwd=folder, capture_output=True, timeout=35, check=True)
+                    cwd=folder, capture_output=True, timeout=35, check=True, **hidden_subprocess_kwargs())
                 for path in sorted(Path(folder).glob("captions.*.vtt")):
                     if text := _caption_text(path):
                         return text
