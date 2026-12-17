@@ -195,3 +195,15 @@ class VideoBuildTests(unittest.TestCase):
         self.assertIn("Research done", out)
         self.assertTrue(self.memory.recall("Battery life tested"))
         self.assertTrue(self.memory.recall("ANC compared"))
+
+    def test_explain_youtube_short_watches_and_explains(self):
+        short_url = "https://www.youtube.com/shorts/dQw4w9WgXcQ"
+        with mock.patch.object(video_build, "watch_and_learn",
+                               return_value={"ok": True, "title": "Quick Demo Short", "coverage": "Captions", "facts": 1}), \
+             mock.patch.object(self.memory, "facts_by_source",
+                               return_value=[{"text": "Shows a 30-second automation tip."}]), \
+             mock.patch.object(video_build, "call_brain",
+                               return_value={"content": "This Short shows a quick 30-second automation trick."}):
+            reply = self.brain.handle(f"explain this youtube short {short_url}")
+        self.assertIn("automation trick", reply)
+        self.assertIn("Quick Demo Short", reply)

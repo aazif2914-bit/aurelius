@@ -149,30 +149,30 @@ class Brain:
         thread_id = active_thread.get()
         from .memory import _CONVERSATION_STOP_WORDS
 
-        # Fast path for ordinary spoken chat: a leaner prompt reaches the
-        # first token sooner (Zoey-style short prompt). Grounded/screen/
-        # attachment turns keep the fuller context.
         purpose0 = routing_purpose(user_text)
-        _fast_chat = purpose0 == "chat" and not use_screen and not attachments
         terms = [word for word in dict.fromkeys(re.findall(r"[^\W_]{3,}", user_text.lower()))
-                 if word not in _CONVERSATION_STOP_WORDS][:8]
-        recalled = self.memory.recall(
-            " ".join(terms), limit=3 if _fast_chat else 5) if terms else []
+                 if word not in _CONVERSATION_STOP_WORDS][:10]
+        recalled = self.memory.recall(" ".join(terms), limit=10) if terms else []
         profile = self.memory.companion_details()
         sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile}.values())
-        older_turns = self.memory.recall_turns(user_text, thread_id=thread_id)
-        recent_turns = self.memory.recent_turns(
-            limit=4 if _fast_chat else 8, thread_id=thread_id)
+        older_turns = self.memory.recall_turns(user_text, limit=8, thread_id=thread_id)
+        recent_turns = self.memory.recent_turns(limit=20, thread_id=thread_id)
         sources.extend({"text": item["text"], "source": f"Attachment: {item['name']}"}
                        for item in attachments or [])
         context_turns = {turn["id"]: turn for turn in older_turns}
-        sources.extend({"text": turn["text"][:1200], "source": f"conversation #{turn['id']}"}
+        sources.extend({"text": turn["text"][:1500], "source": f"conversation #{turn['id']}"}
                        for turn in context_turns.values())
-        _turn_chars = 300 if _fast_chat else 800
-        context = "\n".join(
-            f"User: {turn['text'][:_turn_chars]}\nZeno: {turn['reply'][:_turn_chars + 100]}"
-            for turn in recent_turns
-        )
+        _turn_chars = 1200
+        _context_budget = 12_000
+        _turn_blocks: list[str] = []
+        _used = 0
+        for turn in reversed(recent_turns):
+            entry = f"User: {turn['text'][:_turn_chars]}\nZeno: {turn['reply'][:_turn_chars + 200]}"
+            if _turn_blocks and _used + len(entry) > _context_budget:
+                break
+            _turn_blocks.append(entry)
+            _used += len(entry) + 1
+        context = "\n".join(reversed(_turn_blocks))
         screen_text = ""
         if use_screen:
             try:
@@ -182,6 +182,34 @@ class Brain:
                     sources.append({"text": scr["ocr"][:2000], "source": "screen-ocr"})
             except Exception:
                 screen_text = ""
+        if not use_screen and not attachments:
+            _chat_url_m = re.search(r"https?://[^\s'\"]+", user_text)
+            if _chat_url_m:
+                _live_url = _chat_url_m.group(0).strip(".,)")
+                if not re.search(r"(?:youtube\.com|youtu\.be)", _live_url, re.I):
+                    try:
+                        from .web_tasks import fetch_page
+
+                        page = fetch_page(_live_url)
+                        if page.get("ok") and page.get("text"):
+                            sources.append({"text": f"{page.get('title', '')}\n{page['text'][:3000]}".strip(),
+                                            "source": _live_url})
+                    except Exception:
+                        pass
+            elif re.search(
+                r"\b(?:search online|check online|on the internet|from the internet|"
+                r"latest news|current price|today['’]?s news|live score|latest version of)\b",
+                user_text, re.I,
+            ):
+                try:
+                    for item in (scout(user_text, limit=4) or [])[:4]:
+                        if item.get("url") and (item.get("snippet") or item.get("title")):
+                            sources.append({
+                                "text": f"{item.get('title', '')}. {item.get('snippet', '')}".strip(),
+                                "source": item["url"],
+                            })
+                except Exception:
+                    pass
         block = sources_block(sources)
         system = load_system_prompt()
         if use_screen:
@@ -233,7 +261,7 @@ class Brain:
             early = current_speech.get() if purpose == "chat" and not use_screen and not attachments else None
             token = reply_text_sink.set(early.feed if early else None)
             try:
-                with reply_budget(32 if purpose == "chat" else None):
+                with reply_budget(60 if purpose == "chat" else None):
                     res = call_brain(user_prompt, system=system, purpose=purpose)
             finally:
                 reply_text_sink.reset(token)
@@ -387,6 +415,16 @@ class Brain:
             if not rows:
                 return "No objectives yet, Boss. Start one with `objective <goal>`."
             return "\n".join(f"#{o['id']} [{o['status']}] {o['objective'][:100]}" for o in rows)
+        _wf_plan = re.match(r"^(?:please\s+)?plan\s+(?:a\s+)?(?:business\s+)?workflow\s+(?:for|to)\s+(.+)$", t, re.I)
+        _wf_run = re.match(r"^(?:please\s+)?(?:run|start|create|build|automate)\s+(?:a\s+)?(?:business\s+)?workflow\s+(?:for|to)\s+(.+)$", t, re.I)
+        if _wf_plan:
+            from .orchestrator import run_objective
+            return run_objective(self, _wf_plan.group(1).strip(" .!?"), execute=False)
+        if _wf_run:
+            from .orchestrator import start_objective
+            oid = start_objective(self, _wf_run.group(1).strip(" .!?"))
+            return (f"Workflow #{oid} is queued. "
+                    f"Track it with `objective status {oid}` or in Workflows.")
         if low.startswith("objective now ") or low.startswith("objective ") or low.startswith("plan "):
             sync = low.startswith("objective now ")
             parts = t.split(None, 2 if sync else 1)
@@ -478,6 +516,18 @@ class Brain:
             scr = describe_screen("What is the user doing on this screen right now? Answer in one or two sentences.")
             return scr["text"]
         _vid_m = re.search(r"https?://[^\s'\"]+", t)
+        if _vid_m:
+            from .learning import youtube_video_id
+
+            _yt_url = _vid_m.group(0).strip(".,)")
+            _is_yt = bool(youtube_video_id(_yt_url))
+            _explain_triggers = ("explain", "summarize", "summarise", "what is this", "what's this",
+                                 "tell me about", "watch and explain", "breakdown", "break down")
+            if _is_yt and any(w in low for w in _explain_triggers) \
+                    and "watch and learn" not in low and "build" not in low and "website" not in low:
+                from .video_build import explain_video
+
+                return explain_video(m, _yt_url, t)
         _learn_triggers = ("watch and learn", "watch this video", "watch the video",
                            "learn from this video", "learn from the video",
                            "teach me from", "study this video")

@@ -980,15 +980,17 @@ def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict
     text = " ".join(clean_for_speech(text).split()).strip()
     if not text:
         return {"ok": False, "engine": "", "profile": current_profile(), "wav": "", "seconds": 0}
-    if len(text) > 900:
-        text = text[:900]
+    if len(text) > 2400:
+        cut = text[:2400]
+        last_end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        text = cut[:last_end + 1].strip() if last_end > 600 else cut.rsplit(" ", 1)[0].strip()
     # Hindi auto-routing: Devanagari text speaks with the Hindi profile
     # unless the Boss explicitly picked a voice for this utterance.
     if profile_name is None:
         from .ears import looks_hindi
 
         cur = current_profile()
-        if cur in ("zeno_villain", "zeno_prime", "zeno_natural") \
+        if cur in ("zeno_villain", "zeno_prime", "zeno_natural", "zeno_jarvis") \
                 and looks_hindi(text):
             profile_name = "zeno_hindi"
     if not play:  # Tests and callers requesting a reusable WAV can keep it.

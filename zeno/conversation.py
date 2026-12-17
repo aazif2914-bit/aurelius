@@ -179,6 +179,14 @@ def run_turn(brain, text: str, channel: str, *, thread_id: int | None = None,
                 # The command may already have taken effect. Keep its reply.
                 logging.getLogger(__name__).exception("Unable to save conversation turn")
                 turn["history_warning"] = "This exchange couldn’t be saved."
+            if channel in ("text", "voice") and isinstance(brain.memory, Memory):
+                try:
+                    from .persona import extract_user_facts
+
+                    for fact in extract_user_facts(text):
+                        brain.memory.remember(fact, source=f"chat #{thread_id}", topic="user-profile")
+                except Exception:
+                    pass
         return turn
     finally:
         if delivery_stream:

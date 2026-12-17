@@ -23,7 +23,7 @@ from pathlib import Path
 
 import requests
 
-from .config import DATA_DIR, load_settings, resolve_key
+from .config import DATA_DIR, hidden_subprocess_kwargs, load_settings, resolve_key
 from .providers.base import ProviderError
 from .providers.router import call_brain
 
@@ -56,26 +56,33 @@ def _unique_site_dir(title: str) -> Path:
 
 
 def _download_video(url: str, work_dir: Path) -> Path | None:
-    """Download a <=360p mp4 via yt-dlp (PATH or module) into work_dir."""
-    exe_cmd: list[str] = []
-    ytdlp = shutil.which("yt-dlp")
-    if ytdlp:
-        exe_cmd = [ytdlp]
-    else:
-        try:
-            import yt_dlp  # noqa: F401
-
-            exe_cmd = [sys.executable, "-m", "yt_dlp"]
-        except Exception:
-            exe_cmd = []
-    if not exe_cmd:
-        return None
+    """Download a <=360p mp4 via yt-dlp (in-process first, PATH fallback)."""
     video_file = work_dir / "video.mp4"
     try:
+        import yt_dlp  # type: ignore
+
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noplaylist": True,
+            "format": "bv*[height<=360]+ba/best[height<=360]/worst",
+            "merge_output_format": "mp4",
+            "outtmpl": str(video_file),
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+        if video_file.exists() and video_file.stat().st_size > 10000:
+            return video_file
+    except Exception:
+        pass
+    ytdlp = shutil.which("yt-dlp")
+    if not ytdlp:
+        return None
+    try:
         subprocess.run(
-            [*exe_cmd, "-f", "bv*[height<=360]+ba/besta[height<=360]/worst",
+            [ytdlp, "-f", "bv*[height<=360]+ba/besta[height<=360]/worst",
              "--merge-output-format", "mp4", "-o", str(video_file), url],
-            capture_output=True, text=True, timeout=600)
+            capture_output=True, text=True, timeout=600, **hidden_subprocess_kwargs())
     except Exception:
         return None
     if video_file.exists() and video_file.stat().st_size > 10000:
@@ -93,7 +100,7 @@ def _prepare_clip(video_file: Path, out: Path, max_seconds: float) -> Path | Non
             [ffmpeg, "-y", "-i", str(video_file), "-t", f"{max_seconds:.0f}",
              "-vf", "scale=640:-2", "-c:v", "libx264", "-preset", "ultrafast",
              "-c:a", "aac", str(out)],
-            capture_output=True, text=True, timeout=300)
+            capture_output=True, text=True, timeout=300, **hidden_subprocess_kwargs())
     except Exception:
         return None
     if out.exists() and out.stat().st_size > 10000:
@@ -128,7 +135,7 @@ def extract_frames(url: str, work_dir: Path, max_frames: int = 5) -> list[Path]:
                     pr = subprocess.run(
                         [ffprobe, "-v", "error", "-show_entries", "format=duration",
                          "-of", "csv=p=0", str(video_file)],
-                        capture_output=True, text=True, timeout=30)
+                        capture_output=True, text=True, timeout=30, **hidden_subprocess_kwargs())
                     duration = float((pr.stdout or "0").strip() or 0)
                 except Exception:
                     duration = 0.0
@@ -140,7 +147,7 @@ def extract_frames(url: str, work_dir: Path, max_frames: int = 5) -> list[Path]:
                     subprocess.run(
                         [ffmpeg, "-y", "-ss", f"{at:.1f}", "-i", str(video_file),
                          "-frames:v", "1", "-q:v", "3", str(frame)],
-                        capture_output=True, text=True, timeout=60)
+                        capture_output=True, text=True, timeout=60, **hidden_subprocess_kwargs())
                 except Exception:
                     continue
                 if frame.exists() and frame.stat().st_size > 3000:
@@ -302,6 +309,39 @@ def watch_and_learn(memory, url: str) -> dict:
     return {"ok": True, "title": title, "via": via, "coverage": coverage,
             "facts": total, "detail": f"{coverage}: {total} new notes saved.",
             "path": "", "partial": via == "metadata"}
+
+
+def explain_video(memory, url: str, question: str = "") -> str:
+    """Watch a YouTube video or Short, save notes, and explain it directly."""
+    from .learning import youtube_video_id
+
+    vid = youtube_video_id(url or "")
+    if not vid:
+        return "That doesn't look like a YouTube video or Shorts link, Boss."
+    result = watch_and_learn(memory, url)
+    if not result.get("ok"):
+        return f"I couldn't watch that video yet, Boss: {result.get('detail', 'unavailable')}"
+    title = result.get("title") or f"Video {vid}"
+    coverage = result.get("coverage") or "Metadata only"
+    notes = memory.facts_by_source(url) if hasattr(memory, "facts_by_source") else []
+    if not notes and hasattr(memory, "recall"):
+        notes = memory.recall(title, limit=6)
+    excerpts = "\n".join(f"- {item.get('text', '')}" for item in notes[:6] if item.get("text"))
+    if excerpts:
+        try:
+            prompt = (
+                f"Video title: {title}\nCoverage: {coverage}\nUser request: {question or 'Explain this video clearly.'}\n\n"
+                f"NOTES FROM THE VIDEO:\n{excerpts[:4500]}\n\n"
+                "Explain what this YouTube video or Short covers clearly and conversationally, using only the notes above."
+            )
+            res = call_brain(prompt, purpose="chat", text_only=True)
+            content = (res.get("content") or "").strip()
+            if content:
+                return f"{content}\n\n({coverage} · saved to memory for {title})"
+        except Exception:
+            pass
+        return f"Here's what I got from {title} ({coverage}):\n{excerpts[:1800]}"
+    return f"I opened {title} ({coverage}), but couldn't pull captions or frames without a vision key or transcript."
 
 
 def _extract_html(text: str) -> str:

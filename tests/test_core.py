@@ -287,6 +287,49 @@ class TestRouterFallback(unittest.TestCase):
         self.assertEqual(direct.call_count, 2)
         service.assert_not_called()
 
+    def test_chat_retains_large_context_and_auto_learns_user_facts(self):
+        import tempfile
+        from pathlib import Path
+        from zeno.brain import Brain
+        from zeno.conversation import run_turn
+        from zeno.memory import Memory
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            mem = Memory(Path(td) / "ctx.db")
+            try:
+                brain = Brain(mem)
+                for idx in range(12):
+                    mem.save_turn(f"Turn {idx}: " + ("x" * 600), f"Reply {idx}: " + ("y" * 500), "text")
+                with mock.patch("zeno.brain.call_brain", return_value={"content": "Got it!"}) as cb:
+                    run_turn(brain, "I'm building a school automation project and I love Python", "text")
+                prompt_sent = cb.call_args.args[0]
+                self.assertGreater(len(prompt_sent), 10_000)
+                recalled = mem.recall("school automation", limit=5)
+                self.assertTrue(any("school automation" in f["text"].lower() for f in recalled))
+            finally:
+                mem.close()
+
+    def test_chat_uses_live_web_and_natural_workflow_routing(self):
+        import tempfile
+        from pathlib import Path
+        from zeno.brain import Brain
+        from zeno.memory import Memory
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            mem = Memory(Path(td) / "web.db")
+            try:
+                brain = Brain(mem)
+                with mock.patch("zeno.brain.scout", return_value=[{
+                    "title": "Live Update", "url": "https://example.org/news", "snippet": "Fresh result 2026."
+                }]), mock.patch("zeno.brain.call_brain", return_value={"content": "Fresh result 2026 [S1]."}) as cb:
+                    out = brain.chat("check online for the latest update")
+                self.assertIn("Fresh result", out)
+                self.assertIn("https://example.org/news", cb.call_args.args[0])
+                plan = brain.handle("plan a workflow for launching a school store")
+                self.assertIn("Objective:", plan)
+            finally:
+                mem.close()
+
 
 if __name__ == "__main__":
     unittest.main()

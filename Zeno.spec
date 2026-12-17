@@ -19,6 +19,8 @@ _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
 # without an explicit collect: the frozen exe then silently fell back to
 # the slow/robotic SAPI voice (and flashed PowerShell) on every reply.
 _edge_datas, _edge_binaries, _edge_hidden = collect_all("edge_tts")
+_yt_api_datas, _yt_api_binaries, _yt_api_hidden = collect_all("youtube_transcript_api")
+_pypdf_datas, _pypdf_binaries, _pypdf_hidden = collect_all("pypdf")
 
 datas = [
     ("zeno/ui", "zeno/ui"),
@@ -43,15 +45,16 @@ if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
     if not (model_path / "LICENSE").is_file() or not (model_path / "am/final.mdl").is_file():
         raise ValueError("The bundled Vosk model requires its files and Apache license.")
     datas.append((str(model_path), "vosk_model"))
-datas += _webview_datas + _edge_datas
+datas += _webview_datas + _edge_datas + _yt_api_datas + _pypdf_datas
 hidden = (collect_submodules("zeno")
-          + ["PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio"]
-          + _webview_hidden + _edge_hidden)
+          + ["PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio",
+             "yt_dlp", "openpyxl", "reportlab", "docx", "pptx"]
+          + _webview_hidden + _edge_hidden + _yt_api_hidden + _pypdf_hidden)
 
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    binaries=_webview_binaries + _edge_binaries + collect_dynamic_libs("vosk"),
+    binaries=_webview_binaries + _edge_binaries + _yt_api_binaries + _pypdf_binaries + collect_dynamic_libs("vosk"),
     datas=datas,
     hiddenimports=hidden,
     hookspath=[],
