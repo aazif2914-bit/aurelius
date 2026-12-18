@@ -12,6 +12,7 @@ app's voice setup.
 """
 from os import environ
 from pathlib import Path
+from xml.etree import ElementTree
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 _webview_datas, _webview_binaries, _webview_hidden = collect_all("webview")
@@ -72,6 +73,28 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
+
+installer_identity = ElementTree.parse(Path(SPECPATH) / "installer/ZenoSetup.manifest").find("{*}assemblyIdentity")
+product_version = installer_identity.attrib["version"]
+version_tuple = tuple(int(part) for part in product_version.split("."))
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=version_tuple, prodvers=version_tuple,
+                      mask=0x3f, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+    kids=[
+        StringFileInfo([StringTable("040904B0", [
+            StringStruct("FileDescription", "Zeno desktop companion"),
+            StringStruct("FileVersion", product_version),
+            StringStruct("OriginalFilename", "Zeno.exe"),
+            StringStruct("ProductName", "Zeno"),
+            StringStruct("ProductVersion", product_version),
+        ])]),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -86,6 +109,7 @@ exe = EXE(
     disable_windowed_traceback=False,
     argv_emulation=False,
     icon="assets/zeno.ico",
+    version=version_info,
 )
 
 coll = COLLECT(
