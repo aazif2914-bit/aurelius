@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.6]
+
+- Build workflow previews locally without model requests.
+- Show partial and denied tasks in workflow summaries.
+- Restore the existing Windows installation if its replacement cannot be put in place.
+
 ## [0.5.4]
 
 - Use saved names and projects in the welcome screen and spoken startup greeting.

@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 internal static class Setup
 {
-    private const string Version = "0.5.5";
+    private const string Version = "0.5.6";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Zeno";
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Zeno");
     private static readonly string Shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Zeno.lnk");
@@ -40,17 +40,11 @@ internal static class Setup
             try
             {
                 Extract(pending);
-                if (Directory.Exists(destination))
-                {
-                    try { Directory.Move(destination, backup); }
-                    catch (IOException) { throw new IOException("Close Zeno before updating or reinstalling this version."); }
-                }
-                Directory.Move(pending, destination);
+                InstallVersion(pending, destination, backup);
             }
             finally
             {
                 if (Directory.Exists(pending)) Directory.Delete(pending, true);
-                if (Directory.Exists(backup)) { try { Directory.Delete(backup, true); } catch { } }
             }
             File.WriteAllText(Path.Combine(Root, "install.marker"), "Zeno");
             string maintenance = Path.Combine(Root, "ZenoMaintenance.exe");
@@ -77,6 +71,36 @@ internal static class Setup
         {
             if (!verify) MessageBox.Show(error.Message, "Zeno Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
+        }
+    }
+
+    internal static void InstallVersion(string pending, string destination, string backup)
+    {
+        bool hasBackup = Directory.Exists(destination);
+        if (hasBackup)
+        {
+            try { Directory.Move(destination, backup); }
+            catch (IOException error) { throw new IOException("Close Zeno before updating or reinstalling this version.", error); }
+        }
+        try
+        {
+            Directory.Move(pending, destination);
+        }
+        catch
+        {
+            if (hasBackup)
+            {
+                try { Directory.Move(backup, destination); }
+                catch (Exception error)
+                {
+                    throw new IOException("Zeno could not restore the previous installation. Its files are still at " + backup, error);
+                }
+            }
+            throw;
+        }
+        if (hasBackup)
+        {
+            try { Directory.Delete(backup, true); } catch { }
         }
     }
 

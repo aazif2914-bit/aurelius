@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+from zeno.actions import ActionResult
 from zeno.agents import AGENTS, AGENT_BY_ID, DEPARTMENTS, DEPARTMENT_BY_ID, agents_by_department
 from zeno.brain import Brain
 from zeno.dashboard import serve_async
@@ -87,9 +88,25 @@ class OrchestratorTests(unittest.TestCase):
         self.assertTrue(any(f["source"] == "evolver" for f in improvements))
 
     def test_dry_run_executes_nothing(self):
-        report = run_objective(self.brain, "research competitors", execute=False)
-        self.brain.handle.assert_not_called()
-        self.assertIn("dry run", report)
+        for planner in ("auto", "llm"):
+            with self.subTest(planner=planner), \
+                 patch("zeno.orchestrator.load_settings", return_value={"planner": planner}), \
+                 patch("zeno.config.resolve_key", return_value="fixture"), \
+                 patch("zeno.providers.router.call_brain") as model:
+                report = run_objective(self.brain, "research competitors", execute=False)
+                model.assert_not_called()
+                self.brain.handle.assert_not_called()
+                self.assertIn("Live web research", report)
+                self.assertIn("dry run", report)
+
+    def test_summary_counts_partial_steps(self):
+        self.brain.handle.side_effect = lambda command: (
+            ActionResult("PNG slides only", "partial") if command.startswith("promo reel ") else ""
+        )
+        with patch("zeno.orchestrator.load_settings", return_value={"planner": "keyword"}):
+            report = run_objective(self.brain, "make a promo reel for Widget")
+        self.assertIn("1 partial", report.split("Run results:")[0])
+        self.assertIn("PNG slides only", report)
 
     def test_agent_status_reflects_audit(self):
         run_objective(self.brain, "check the store status today")

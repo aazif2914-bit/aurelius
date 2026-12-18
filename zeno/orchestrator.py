@@ -266,9 +266,11 @@ def _format_report(objective, plan, results, critic=None, proposals=None, guardi
         return "\n".join(lines)
     lines.append("\nSummary:")
     done_items = [r for r in results if r["status"] == "done" and str(r.get("output") or "").strip()]
-    lines.append(f"• {len(done_items)} completed, "
+    lines.append(f"• {sum(1 for r in results if r['status'] == 'done')} completed, "
+                 f"{sum(1 for r in results if r['status'] == 'partial')} partial, "
                  f"{sum(1 for r in results if r['status'] == 'waiting_approval')} waiting approval, "
-                 f"{sum(1 for r in results if r['status'] in ('failed', 'denied'))} failed.")
+                 f"{sum(1 for r in results if r['status'] == 'failed')} failed, "
+                 f"{sum(1 for r in results if r['status'] == 'denied')} denied.")
     for item in done_items[:3]:
         first_line = str(item["output"]).splitlines()[0][:180]
         lines.append(f"• {AGENT_BY_ID[item['agent_id']].name}: {first_line}")
@@ -377,10 +379,9 @@ def run_objective(brain, objective: str, execute: bool = True) -> str:
     if not text:
         return "Give me an objective, Boss — e.g. `objective research competitors and draft a listing for Widget`."
     memory.audit("orchestrator", "objective_received", text[:200])
-    plan = build_plan(text, brain=brain)
     if not execute:
-        return _format_report(text, plan, [], dry=True)
-    return _execute_plan(brain, text, plan)
+        return _format_report(text, build_plan(text), [], dry=True)
+    return _execute_plan(brain, text, build_plan(text, brain=brain))
 
 
 def start_objective(brain, objective: str) -> int:
