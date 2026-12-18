@@ -378,10 +378,18 @@
         <div id="circuit-result" class="circuit-result" aria-live="polite"></div>
       </section>
       <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
-        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Connect a provider with your own API key. Saved keys stay on this machine. For Custom endpoint, paste your provider's base URL and model name, then Save endpoint to connect.</p></div>
-        <div class="connection-note"><span data-icon="plug"></span><div><strong>Already using OpenCode?</strong><p>Zeno can use the desktop or local service. A key is only needed for providers that require one.</p></div></div>
-        <div class="section-heading"><h2>API providers</h2><button id="test-keys" class="secondary"><span data-icon="check"></span>Test saved keys</button></div><div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
-        <div class="section-heading"><h2>Connected services</h2><span class="muted">Live status + per-service test</span></div><div id="service-cards" class="device-grid" aria-live="polite"></div>
+        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Link your apps, devices, and model providers.</p></div>
+        <section class="connection-console" aria-label="Apps and devices">
+          <nav id="service-cards" class="connection-list" aria-label="Choose a connection"></nav>
+          <article id="service-detail" class="connection-detail" aria-label="Connection setup"></article>
+        </section>
+        <details class="connection-models">
+          <summary><span>Model providers</span><small>Keys for Gemini, Groq, OpenCode, and more</small></summary>
+          <div class="connection-models-body">
+            <div class="section-heading"><p class="muted">OpenCode Desktop can work with its own sign-in.</p><button id="test-keys" class="secondary" type="button">Test model keys</button></div>
+            <div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
+          </div>
+        </details>
       </section>
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>

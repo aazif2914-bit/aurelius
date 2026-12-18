@@ -29,10 +29,10 @@ class DashboardHTTPTests(unittest.TestCase):
         self.memory.close()
         self.temp.cleanup()
 
-    def request(self, path, body=None, raw=None, token=True):
+    def request(self, path, body=None, raw=None, token=None):
         data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
         headers = {"Content-Type": "application/json"}
-        if data is not None and token:
+        if token is True or (token is None and data is not None):
             headers["X-Zeno-Token"] = self.token
         request = Request(self.base + path, data=data, headers=headers)
         try:
@@ -88,6 +88,40 @@ class DashboardHTTPTests(unittest.TestCase):
                 status, _, body = self.request("/api/audio/settings",
                                                {"input_device": "Mic A", "output_device": "Spk B"})
                 self.assertEqual(json.loads(body)["audio"]["input_device"], "Mic A")
+
+    def test_connection_forms_save_secrets_without_returning_them(self):
+        import zeno.config as cfg
+
+        with patch.object(cfg, "CONFIG_DIR", Path(self.temp.name)), \
+             patch("zeno.service_setup._results", {}), \
+             patch("zeno.meta_api._get", return_value={"id": "17840123456", "username": "fixture"}) as profile:
+            cfg._write_settings({"discord": {"owner_ids": ["123456789012345678"], "legacy": True}})
+            self.assertEqual(self.request("/api/services/setup?service=discord", token=False)[0], 401)
+            status, _, body = self.request("/api/services/setup", {
+                "service": "discord", "fields": {"token": "fixture-discord-secret"},
+            })
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"fixture-discord-secret", body)
+            status, _, body = self.request("/api/services/setup?service=discord", token=True)
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(body)["fields"]["token"]["saved"])
+            self.assertNotIn(b"fixture-discord-secret", body)
+            self.assertTrue(cfg.load_settings()["discord"]["legacy"])
+            status, _, _ = self.request("/api/services/setup", {
+                "service": "discord", "fields": {"owner_ids": "bad id"},
+            })
+            self.assertEqual(status, 400)
+            self.assertEqual(cfg.load_settings()["discord"]["owner_ids"], ["123456789012345678"])
+
+            status, _, body = self.request("/api/services/setup", {
+                "service": "instagram", "fields": {"token": "fixture-meta-secret", "ig_user_id": "17840123456"},
+            })
+            self.assertEqual(status, 200)
+            self.assertNotIn(b"fixture-meta-secret", body)
+            self.assertEqual(cfg.resolve_key("meta"), "fixture-meta-secret")
+            status, _, body = self.request("/api/services/test", {"service": "instagram"})
+            self.assertEqual(json.loads(body)["state"], "Connected")
+            profile.assert_called_once_with("/17840123456", {"fields": "id,username"})
 
     def test_companion_and_model_settings_endpoints(self):
         import zeno.config as cfg

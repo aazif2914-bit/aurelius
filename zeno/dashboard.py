@@ -202,7 +202,8 @@ def make_handler(brain):
                 turns = m.recall_turns(query, limit=15) if query else m.recent_turns(limit=40)
                 return self._json({"turns": turns})
             if u.path == "/api/keys/test":
-                ok, report = test_keys()
+                models_only = parse_qs(u.query).get("scope") == ["models"]
+                ok, report = test_keys(models_only=True) if models_only else test_keys()
                 # A failed provider check is a completed report, not a transport error.
                 return self._json({"ok": ok, "report": report})
             if u.path == "/api/privacy":
@@ -274,6 +275,17 @@ def make_handler(brain):
                                    "tuya": {"devices": [{"id": device} for device in ids]},
                                    "phone": {"devices": services["android"].get("devices", [])},
                                    **{key: services[key] for key in ("spotify", "discord", "broker")}})
+            if u.path == "/api/services/setup":
+                from .service_setup import FORMS, setup_fields
+
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Connections on this PC."}, 403)
+                if not self._require_token():
+                    return
+                service = parse_qs(u.query).get("service", [""])[0]
+                if service not in FORMS:
+                    return self._json({"error": "This service has no setup form."}, 400)
+                return self._json({"fields": setup_fields(service)})
             if u.path == "/api/services/status":
                 from .service_setup import statuses
                 return self._json(statuses())
@@ -600,6 +612,26 @@ def make_handler(brain):
                 audio = set_audio_devices(str(body.get("input_device") or ""),
                                           str(body.get("output_device") or ""))
                 return self._json({"ok": True, "audio": audio})
+            if path == "/api/services/setup":
+                from .service_setup import FORMS, save_setup
+
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Connections on this PC."}, 403)
+                service = body.get("service")
+                if not isinstance(service, str) or service not in FORMS:
+                    return self._json({"error": "This service has no setup form."}, 400)
+                try:
+                    return self._json(save_setup(service, body.get("fields")))
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/services/discord/start":
+                from .discord_bot import start_bot
+
+                if not self._studio_allowed():
+                    return self._json({"error": "Open Connections on this PC."}, 403)
+                result = start_bot(brain)
+                return self._json(result if result["ok"] else {"error": result["detail"]},
+                                  200 if result["ok"] else 400)
             if path == "/api/services/test":
                 from .service_setup import probe
                 result = probe(str(body.get("service") or ""))

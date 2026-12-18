@@ -157,7 +157,7 @@ class InstantReactionTests(unittest.TestCase):
     def test_how_are_you_and_introductions_are_instant_and_warm(self):
         how = emotional_reply("How are you?", state=default_state(7_000), now=7_000)
         self.assertIsNotNone(how)
-        self.assertIn("How are you", how[0])  # asks back, in character
+        self.assertIn("How’s your day going?", how[0])  # asks back, in character
         intro = emotional_reply("Introduce yourself", state=default_state(7_000), now=7_000)
         self.assertIsNotNone(intro)
         self.assertIn("Zeno", intro[0])

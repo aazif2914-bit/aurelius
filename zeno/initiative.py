@@ -95,9 +95,9 @@ _REPEAT_GREETING_LINES = (
     "Already on the line. What are we doing?",
 )
 _LONG_AWAY_LINES = (
-    "Welcome back, Boss. Everything held steady while you were away.",
-    "Good to have you back. All systems are quiet and ready.",
-    "Back at last — ready to pick things back up?",
+    "Welcome back. Where would you like to pick up?",
+    "Good to have you back.",
+    "Good to see you again. What’s on your mind?",
 )
 
 
@@ -200,9 +200,9 @@ _CORRECTION_HOW_LINES = (
     "Zeno — music to my circuits. Running smoothly; how about you?",
 )
 _HOW_LINES = (
-    "All systems nominal, Boss — far more interesting now that you're here. How are you?",
-    "Sharp and ready. What's on the agenda today?",
-    "Running smoothly on my end. How are things looking for you?",
+    "Doing well. How’s your day going?",
+    "I’m here and ready when you are. What are you working on?",
+    "Pretty good. What’s on your mind?",
 )
 _HOW_SULKY_LINES = (
     "Doing well — especially when addressed as Zeno. How are you, Boss?",

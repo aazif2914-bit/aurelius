@@ -64,6 +64,8 @@ def main():
                     for view in ["home","approvals","memory","automation","army","tools","devices","settings","connections","voice","privacy"]:
                         page.goto(base+"/#"+view)
                         page.locator("#view-"+view).wait_for(state="visible")
+                        if view == "connections":
+                            page.locator(".connection-models summary").click()
                         # Wait for view data, rather than arbitrary screenshot sleeps.
                         selector={"home":"#presence-core","approvals":"#approvals .item-row","memory":"#memory-results .item-row","automation":"#watchers .item-row","army":"#army-departments .dept-card","tools":"#tool-list .item-row","devices":"#devices-grid .device-card","settings":"#settings-hub .hub-card","connections":"#keys input","voice":"#voices .voice-row","privacy":"#privacy .item-row"}[view]
                         page.locator(selector).first.wait_for()
