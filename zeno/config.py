@@ -116,7 +116,7 @@ def load_settings() -> dict:
         "always_listening": False, "voice_replies": True, "screen_watch": False,
         "followup_seconds": 12, "asr_model": "base.en",
     })
-    merged.setdefault("planner", "keyword")
+    merged.setdefault("planner", "auto")
     merged.setdefault("critic_llm", False)
     merged.setdefault("broker", {})
     merged.setdefault("ads", {})

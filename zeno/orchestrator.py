@@ -63,7 +63,9 @@ def _keyword_plan(objective: str) -> list[dict]:
 
     add("memory", "Recall sourced context", f"memory about {subject}")
 
-    if has("research", "competitor", "market", "trend", "scout", "rival", "opportunit"):
+    if has("research", "look up", "internet", "web"):
+        add("researcher", "Live web research", f"research {subject}")
+    elif has("competitor", "market", "trend", "scout", "rival", "opportunit"):
         add("researcher", "Scout sourced evidence", f"scout {subject}")
     if has("trad", "stock", "crypto", "portfolio", "invest", "quote", "backtest"):
         add("trader", "Review paper portfolio (simulation only)", "paper portfolio")
@@ -183,7 +185,17 @@ def _llm_plan(brain, objective: str) -> list[dict] | None:
 
 
 def build_plan(objective: str, brain=None) -> list[dict]:
-    if brain is not None and str(load_settings().get("planner") or "keyword").lower() == "llm":
+    mode = str(load_settings().get("planner") or "auto").lower()
+    use_llm = mode == "llm"
+    if mode == "auto" and brain is not None:
+        try:
+            from .config import resolve_key
+            from .providers.router import DIRECT_ORDER
+
+            use_llm = any(resolve_key(name) for name in DIRECT_ORDER)
+        except Exception:
+            use_llm = False
+    if brain is not None and use_llm:
         planned = _llm_plan(brain, objective)
         if planned:
             return planned
@@ -252,6 +264,14 @@ def _format_report(objective, plan, results, critic=None, proposals=None, guardi
             lines.append(f"• [{agent.department}] {agent.name}: {t['title']} — {route}")
         lines.append("\nRun it for real with `objective <goal>` (same text).")
         return "\n".join(lines)
+    lines.append("\nSummary:")
+    done_items = [r for r in results if r["status"] == "done" and str(r.get("output") or "").strip()]
+    lines.append(f"• {len(done_items)} completed, "
+                 f"{sum(1 for r in results if r['status'] == 'waiting_approval')} waiting approval, "
+                 f"{sum(1 for r in results if r['status'] in ('failed', 'denied'))} failed.")
+    for item in done_items[:3]:
+        first_line = str(item["output"]).splitlines()[0][:180]
+        lines.append(f"• {AGENT_BY_ID[item['agent_id']].name}: {first_line}")
     lines.append("\nRun results:")
     by_key = {(r["agent_id"], r["title"]): r for r in results}
     for t in plan:
@@ -287,6 +307,7 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
     pending_before = len(memory.pending_approvals())
     memory.audit("guardian", "check", f"pending approvals before objective: {pending_before}")
     results: list[dict] = []
+    prior_outputs: list[str] = []
 
     def _task_row(task, status, output="", approval_id=0):
         if objective_id and task_ids:
@@ -300,10 +321,13 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
         agent = AGENT_BY_ID[task["agent_id"]]
         _task_row(task, "running")
         if task["kind"] == "approval":
+            payload = dict(task.get("payload") or {})
+            if prior_outputs and "context" not in payload:
+                payload["context"] = "\n".join(prior_outputs[-4:])[:1800]
             ok_now, aid = memory.request_action(
                 task["approval_kind"],
                 f"[{agent.name}] {task['title']} — objective: {text[:140]}",
-                json.dumps(task["payload"]))
+                json.dumps(payload))
             _task_row(task, "waiting_approval", f"Approval #{aid} waiting.", aid)
             action = _APPROVAL_ACTION.get(task["approval_kind"])
             outcome = brain._exec_if_auto(action, aid) if action and autonomy_allows(action) else None
@@ -313,13 +337,19 @@ def _execute_plan(brain, text: str, plan: list[dict], objective_id: int | None =
                 outcome = action_result(outcome)
         else:
             try:
-                outcome = action_result(brain.handle(task["command"] or ""))
+                cmd = task["command"] or ""
+                if prior_outputs and cmd.startswith(("draft listing ", "promo reel ", "site forge ")):
+                    memory.remember(f"Workflow context for {text[:60]}: " + " | ".join(prior_outputs[-2:])[:600],
+                                    source="orchestrator", topic="workflow-context")
+                outcome = action_result(brain.handle(cmd))
             except Exception as error:
                 outcome = ActionResult(f"Failed: {str(error)[:250]}", "failed")
 
         memory.audit(agent.id, "run" if outcome.status == "done" else
                      "queued" if outcome.status == "waiting_approval" else outcome.status, task["title"])
         _task_row(task, outcome.status, outcome, outcome.approval_id)
+        if outcome.status == "done" and str(outcome).strip():
+            prior_outputs.append(f"[{agent.name}] {task['title']}: {str(outcome)[:400]}")
         results.append({**task, "status": outcome.status, "output": str(outcome),
                         "approval_id": outcome.approval_id})
 

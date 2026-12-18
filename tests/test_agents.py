@@ -72,7 +72,10 @@ class OrchestratorTests(unittest.TestCase):
         pending = self.memory.pending_approvals()
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0]["kind"], "post_social")
+        self.assertIn("Summary:", report)
         self.assertIn("queued", report)
+        payload = json.loads(pending[0]["payload"])
+        self.assertIn("context", payload)
         called = [c.args[0] for c in self.brain.handle.call_args_list if c.args]
         self.assertFalse(any("instagram post" in c for c in called))
 
