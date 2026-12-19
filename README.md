@@ -4,8 +4,7 @@
 
 ![tests](https://github.com/aazif2914/zeno/actions/workflows/tests.yml/badge.svg) ![license](https://img.shields.io/badge/license-MIT-blue)
 
-A local-first Windows desktop AI co-pilot for automation, business workflows, live web & YouTube learning, document knowledge, and natural conversation. Original codebase, written from scratch
-(see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
+A local-first desktop AI co-pilot for business operations, trading research, school management, student study, laptop & smart-home automation, and natural voice/text conversation. Original codebase, written from scratch (see `PROVENANCE.md`). Runs comfortably on a 2-core / 8 GB laptop.
 
 [Download the Windows Installer (`ZenoSetup-x64.exe`)](https://github.com/aazif2914/zeno/releases/latest/download/ZenoSetup-x64.exe) · [Portable ZIP (`Zeno-Windows-x64.zip`)](https://github.com/aazif2914/zeno/releases/latest/download/Zeno-Windows-x64.zip)
 
@@ -45,6 +44,10 @@ company mode, autostart, troubleshooting).
 
 ## What it does
 
+- **Role Modes (`zeno business mode`, `trader`, `school`, `student`, `default`)** — switch Zeno by voice or text (or in **Modes & Second Brain**) to tailor its focus, Second Brain priority, and quick tools for Founders/SMBs, Traders, School Management/Teachers, or Students.
+- **Linked Second Brain ("Two Brains, One Body")** — separate domain knowledge base (`data/domain_brain.sqlite3`) linked to Zeno's main memory across `trading`, `ecommerce`, `marketing`, `business`, `automation`, `academics`, `admin`, `events`, and `study`, with knowledge-graph links, starter packs, file ingestion (`brain2 ingest`), and automatic grounded recall in chat.
+- **Operational Suites & Backup** — persistent SQLite tools in `data/workspace_suite.sqlite3`: Founder **CRM deal pipeline** (`crm`, `deal add`, `deal due`), Trader **risk/position sizing & trade journal** (`risk`, `journal`), School **circulars, lesson plans & CSV attendance** (`circular`, `lesson`, `attendance`), Student **Leitner flashcards & exam tracker** (`cards`, `card due`, `exams`), one-click **Markdown report export** (`report`), and verified **SQLite backup/restore** (`backup create`, `backup restore`).
+- **Voice & Text Tool Calling** — natural replies and tool execution work in both voice and text chat: launch apps/Chrome profiles, inspect windows, queue approval-gated laptop/smart-home actions, search the live web, fetch market quotes/backtests, calculate ecommerce margins, and update your Second Brain or suites.
 - **Companion** — an animated presence that responds to real listening,
   thinking, and speaking states. Talk or type, continue hands-free after
   saying “Hey Zeno,” and keep separate conversations you can name, pin, and search.
