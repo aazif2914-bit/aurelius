@@ -1,9 +1,7 @@
-"""Voice setup: hear samples, pick manually, auto-install the chosen engine.
+"""Preview and select Jarvis, Zeno, or Friday.
 
-Setup NEVER fails hard: any download/install error falls back to the
-built-in Windows SAPI voice (or espeak-ng) and prints how to retry.
-Piper voice models are downloaded from upstream (rhasspy/piper-voices) at
-setup time — they are not bundled or redistributed in this repo.
+Online speakers use Edge neural synthesis. Existing Piper models and Windows
+voices remain available as the configured offline fallbacks.
 """
 from __future__ import annotations
 
@@ -24,14 +22,9 @@ PIPER_ONNX_URL = (
 PIPER_CONFIG_URL = PIPER_ONNX_URL + ".json"
 
 CANDIDATES = [
-    {"key": "villain", "profile": "zeno_villain",
-     "label": "Best sound — deep British neural + villain warp (online)"},
-    {"key": "offline", "profile": "zeno_offline",
-     "label": "Best offline — Piper deep male + villain warp (one-time 63 MB)"},
-    {"key": "sapi", "profile": "zeno_villain_sapi",
-     "label": "Instant — Windows built-in voice + villain warp (no download)"},
-    {"key": "natural", "profile": "zeno_natural",
-     "label": "Clean natural — same neural voice, no warp"},
+    {"key": "jarvis", "profile": "zeno_jarvis", "label": "Jarvis — British male, online neural voice"},
+    {"key": "zeno", "profile": "zeno", "label": "Zeno — American male, online with offline fallback"},
+    {"key": "friday", "profile": "zeno_friday", "label": "Friday — Irish female, online neural voice"},
 ]
 
 
@@ -102,7 +95,7 @@ def install_piper(out=print) -> bool:
 
 
 def install_candidate(key: str, out=print) -> bool:
-    if key == "villain" or key == "natural":
+    if key in ("jarvis", "zeno", "friday", "villain", "natural"):
         return install_edge(out=out)
     if key == "offline":
         return install_piper(out=out)
@@ -133,7 +126,7 @@ def run_setup(input_fn=input, out=print, preview: bool = True) -> str:
             install_candidate(cand["key"], out=out)
     while True:
         try:
-            raw = input_fn("Pick your voice [1-4, default 1]: ").strip()
+            raw = input_fn("Pick your voice [1-3, default 1]: ").strip()
         except (EOFError, KeyboardInterrupt):
             raw = "1"
         if raw == "" or raw == "1":
@@ -142,7 +135,7 @@ def run_setup(input_fn=input, out=print, preview: bool = True) -> str:
         if raw.isdigit() and 1 <= int(raw) <= len(CANDIDATES):
             chosen = CANDIDATES[int(raw) - 1]
             break
-        out("  Please enter 1-4.")
+        out("  Please enter 1-3.")
     profile = chosen["profile"]
     if chosen["key"] == "offline":
         from .voice import save_profile_override

@@ -1,16 +1,8 @@
-"""ZENO voice: free TTS engines + original DSP warp (deep commander tone).
+"""Three distinct assistant speakers with streaming neural synthesis.
 
-No voice cloning, no actor samples, no copyrighted audio. Engines:
-  1. Edge neural voices (free online; `pip install edge-tts miniaudio`)
-  2. Piper (free offline neural; `pip install piper-tts` + a voice model)
-  3. Windows SAPI (built in; zero install)
-  4. espeak-ng (Linux, if present)
-A profile's `engine` key picks the preferred engine; the rest are fallbacks.
-
-Warp v2 (original pure-Python DSP): pitch-down resampling (formants drop
-with pitch — the "bigger throat" menace), octave-down sub layer, subtle
-feed-forward comb resonance, soft-knee saturation on peaks only, gentle
-low-pass. Pitch is floored at 0.75 — below that speech turns cartoonish.
+Jarvis uses British Oliver, Zeno uses American Guy, and Friday uses Irish
+Emily. Zeno also supports offline synthesis. The legacy DSP helpers remain
+available for callers, while these profiles use natural pitch and no warp.
 """
 from __future__ import annotations
 
@@ -35,48 +27,53 @@ from .config import CONFIG_DIR, DATA_DIR, ROOT, hidden_subprocess_kwargs, load_s
 
 TARGET_SR = 22050
 PITCH_FLOOR = 0.75
-DEFAULT_PROFILE = "zeno_natural"
+DEFAULT_PROFILE = "zeno"
 _BUILTIN_PROFILES = {
-    "zeno_villain": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
-                         "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                         "pitch": 0.78, "intensity": 0.65, "rate": -1,
-                         "edge_rate": "-8%"},
-    "zeno_villain_sapi": {"edge_voice": "en-GB-RyanNeural", "engine": "sapi",
-                              "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                              "pitch": 0.78, "intensity": 0.6, "rate": -2},
-    "zeno_offline": {"edge_voice": "en-GB-RyanNeural", "engine": "piper",
-                         "sapi_voice": "Microsoft David Desktop",
-                         "piper_model": "data/piper_models/en_GB-alan-medium.onnx",
-                         "pitch": 0.80, "intensity": 0.55, "rate": -1},
-    "zeno_prime": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
-                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                       "pitch": 0.86, "intensity": 0.7, "rate": -1},
-    "zeno_hindi": {"edge_voice": "hi-IN-MadhurNeural", "engine": "edge",
-                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                       "pitch": 0.85, "intensity": 0.5, "rate": 0},
-    "zeno_alert": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
-                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                       "pitch": 0.88, "intensity": 0.45, "rate": 1,
-                       "edge_rate": "+6%"},
-    # The user's Jarvis-like voice: Ryan + warp character stays, only the
-    # pace is lifted (was -15% Edge / -4 SAPI: slow and cold).
-    "zeno_whisper": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
-                         "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                         "pitch": 0.9, "intensity": 0.3, "rate": -1,
-                         "edge_rate": "+5%"},
-    "zeno_cold": {"edge_voice": "en-GB-ThomasNeural", "engine": "edge",
-                      "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                      "pitch": 0.80, "intensity": 0.9, "rate": -2},
-    "zeno_brief": {"edge_voice": "en-US-GuyNeural", "engine": "edge",
-                       "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                       "pitch": 0.92, "intensity": 0.45, "rate": 0},
-    "zeno_natural": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
-                         "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                         "pitch": 1.0, "intensity": 0.0, "rate": 0},
-    "zeno_jarvis": {"edge_voice": "en-GB-RyanNeural", "engine": "edge",
-                        "sapi_voice": "Microsoft David Desktop", "piper_model": "",
-                        "pitch": 0.96, "intensity": 0.12, "rate": 0,
-                        "edge_rate": "+2%"},
+    "zeno_jarvis": {
+        "label": "Jarvis",
+        "description": "British male \u00b7 Ryan. Calm, clear delivery inspired by a cinematic assistant.",
+        "edge_voice": "en-GB-OliverNeural",
+        "sapi_voice": "Microsoft George",
+        "engine": "edge",
+        "pitch": 1.0,
+        "intensity": 0.0,
+        "rate": 0,
+        "edge_rate": "-2%",
+        "fallback_engines": [
+            "sapi"
+        ]
+    },
+    "zeno": {
+        "label": "Zeno",
+        "description": "American male \u00b7 Guy. Warm, conversational delivery. Offline Windows or Piper fallback.",
+        "edge_voice": "en-US-GuyNeural",
+        "sapi_voice": "Microsoft David Desktop",
+        "piper_model": "data/piper_models/en_GB-alan-medium.onnx",
+        "engine": "edge",
+        "pitch": 1.0,
+        "intensity": 0.0,
+        "rate": 0,
+        "edge_rate": "+0%",
+        "fallback_engines": [
+            "piper",
+            "sapi",
+            "espeak"
+        ]
+    },
+    "zeno_friday": {
+        "label": "Friday",
+        "description": "Irish female \u00b7 Emily. Direct, natural delivery inspired by a cinematic assistant.",
+        "edge_voice": "en-IE-EmilyNeural",
+        "sapi_voice": "Microsoft Zira Desktop",
+        "engine": "edge",
+        "pitch": 1.0,
+        "intensity": 0.0,
+        "rate": 0,
+        "edge_rate": "+0%",
+        "fallback_engines": [
+            "sapi"
+        ]
+    }
 }
 SAMPLE_LINE = "Good to see you. We can pick up where we left off, or start with whatever’s on your mind."
 
@@ -84,26 +81,33 @@ SAMPLE_LINE = "Good to see you. We can pick up where we left off, or start with 
 # ── profiles ───────────────────────────────────────────────────────────────
 
 def load_profiles() -> dict:
-    profiles = {k: dict(v) for k, v in _BUILTIN_PROFILES.items()}
-    for path in (CONFIG_DIR / "voices.example.json", CONFIG_DIR / "voices.json"):
-        try:
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf-8"))
-                for name, prof in (data or {}).items():
-                    merged = dict(profiles.get(name, {}))
-                    merged.update(prof or {})
-                    profiles[name] = merged
-        except Exception:
-            continue
+    profiles = {key: dict(value) for key, value in _BUILTIN_PROFILES.items()}
+    # Keep existing offline model locations while retiring speed/effect presets.
+    try:
+        data = json.loads((CONFIG_DIR / "voices.json").read_text(encoding="utf-8"))
+        for name, overrides in data.items():
+            if isinstance(overrides, dict) and _normalize_profile_name(name) == "zeno":
+                model = overrides.get("piper_model")
+                if isinstance(model, str) and model.strip():
+                    profiles["zeno"]["piper_model"] = model
+    except (OSError, ValueError, AttributeError):
+        pass
     return profiles
 
 
 def _normalize_profile_name(name: str) -> str:
-    """Map pre-rename profile ids (aurelius_*) onto current zeno_* ids."""
     n = (name or "").lower().strip()
     if n.startswith("aurelius_"):
         n = "zeno_" + n[len("aurelius_"):]
-    return n
+    aliases = {
+        "jarvis": "zeno_jarvis", "friday": "zeno_friday",
+        "zeno_villain": "zeno_jarvis", "zeno_prime": "zeno_jarvis",
+        "zeno_whisper": "zeno_jarvis", "zeno_cold": "zeno_jarvis",
+        "zeno_natural": "zeno", "zeno_brief": "zeno",
+        "zeno_offline": "zeno", "zeno_villain_sapi": "zeno",
+        "zeno_hindi": "zeno", "zeno_alert": "zeno",
+    }
+    return aliases.get(n, n)
 
 
 def get_profile(name: str | None = None) -> tuple[str, dict]:
@@ -209,7 +213,7 @@ def sapi_voices() -> list[str]:
 def voice_collection_report() -> str:
     profiles = load_profiles()
     engines = available_engines()
-    lines = ["VOICE COLLECTION (ZENO originals — free engines + DSP warp):"]
+    lines = ["VOICE COLLECTION — Jarvis, Zeno and Friday"]
     cur = current_profile()
     for name, p in profiles.items():
         lines.append(
@@ -588,7 +592,7 @@ def _synth_edge(text: str, profile: dict, out_wav: Path) -> bool:
             if pitch:
                 kwargs["pitch"] = pitch
             await edge_tts.Communicate(
-                text, str(profile.get("edge_voice") or "en-GB-RyanNeural"),
+                text, str(profile.get("edge_voice") or "en-GB-OliverNeural"),
                 **kwargs).save(str(out_wav) + ".mp3")
 
         asyncio.run(asyncio.wait_for(_run(), timeout=5))
@@ -663,12 +667,10 @@ _ENGINE_ORDER = ["edge", "piper", "sapi", "espeak"]
 
 
 def _ordered_engines(profile: dict) -> list[tuple[str, object]]:
-    order = list(_ENGINE_ORDER)
-    pref = str(profile.get("engine") or "").lower()
-    if pref in order:
-        order.remove(pref)
-        order.insert(0, pref)
-    return [_ENGINE_FUNCS[k] for k in order]
+    preferred = str(profile.get("engine") or "edge").lower()
+    fallback = profile.get("fallback_engines")
+    order = [preferred] + (fallback if isinstance(fallback, list) else list(_ENGINE_ORDER))
+    return [_ENGINE_FUNCS[key] for key in dict.fromkeys(order) if key in _ENGINE_FUNCS]
 
 
 # ── playback ───────────────────────────────────────────────────────────────
@@ -818,7 +820,7 @@ def _edge_stream_emit(text: str, profile: dict, emit) -> None:
 
     async def _run() -> None:
         comm = edge_tts.Communicate(
-            text, str(profile.get("edge_voice") or "en-GB-RyanNeural"), **kwargs)
+            text, str(profile.get("edge_voice") or "en-GB-OliverNeural"), **kwargs)
         async for chunk in comm.stream():
             if chunk.get("type") != "audio":
                 continue
@@ -859,15 +861,6 @@ def synthesize_stream(text: str, profile_name: str | None = None, emit=None) -> 
         return 0
     if len(clean) > 900:
         clean = clean[:900]
-    if profile_name is None:
-        try:
-            from .ears import looks_hindi
-
-            cur = current_profile()
-            if cur in ("zeno_villain", "zeno_prime", "zeno_natural") and looks_hindi(clean):
-                profile_name = "zeno_hindi"
-        except Exception:
-            pass
     name, profile = get_profile(profile_name or current_profile())
     emitted = 0
 
@@ -1004,15 +997,6 @@ def speak(text: str, profile_name: str | None = None, play: bool = True) -> dict
         cut = text[:2400]
         last_end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
         text = cut[:last_end + 1].strip() if last_end > 600 else cut.rsplit(" ", 1)[0].strip()
-    # Hindi auto-routing: Devanagari text speaks with the Hindi profile
-    # unless the Boss explicitly picked a voice for this utterance.
-    if profile_name is None:
-        from .ears import looks_hindi
-
-        cur = current_profile()
-        if cur in ("zeno_villain", "zeno_prime", "zeno_natural", "zeno_jarvis") \
-                and looks_hindi(text):
-            profile_name = "zeno_hindi"
     if not play:  # Tests and callers requesting a reusable WAV can keep it.
         return synthesize(text, profile_name)
     epoch = _playback_epoch

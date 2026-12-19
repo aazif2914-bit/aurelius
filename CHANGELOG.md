@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.8]
+
+- Replace the voice menu with Jarvis, Zeno and Friday using three different speakers.
+- Retire speed and effect duplicates and migrate old saved profile selections.
+- Fail clearly when a Windows speaker is missing instead of silently using the default voice.
+
+
 ## [0.5.7]
 
 - Recall saved personal preferences and include naturally shared facts in the local profile summary.

@@ -12,7 +12,7 @@ while ($line = [Console]::In.ReadLine()) {
   try {
     $p = $line | ConvertFrom-Json
     if ($p.voice) {
-      try { $s.SelectVoice([string]$p.voice) } catch { }
+      $s.SelectVoice([string]$p.voice)
     }
     $s.Rate = [int]$p.rate
     $text = [string]$p.text

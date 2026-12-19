@@ -527,3 +527,17 @@ so recall depends on what was saved and retrieved rather than every past message
 API provider cards link to each provider console and offer a single-key access
 check. Devices groups Wi-Fi phone pairing, Home Assistant, and optional USB
 access, with advanced device tools collapsed below.
+
+
+## Three voice choices
+
+Voice studio offers Jarvis (British male, Oliver), Zeno (American male, Guy), and
+Friday (Irish female, Emily). Each uses a separate neural speaker with natural
+pitch. Preview shows which synthesis engine produced the audio. These are
+cinematic-inspired presets, not reproductions of film dialogue recordings.
+
+Saved legacy profile selections migrate to these choices. Existing offline
+models remain available for Zeno. Jarvis and Friday require internet access or
+their configured Windows speaker. Missing Windows voices fail explicitly.
+
+Commands: `voice set jarvis`, `voice set zeno`, `voice set friday`.

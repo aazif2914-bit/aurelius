@@ -245,7 +245,8 @@ def make_handler(brain):
                 return self._json(status())
             if u.path == "/api/voice":
                 from .voice import available_engines, current_profile, load_profiles
-                return self._json({"profiles": list(load_profiles()), "current": current_profile(),
+                profiles = load_profiles()
+                return self._json({"profiles": list(profiles), "details": {key: {"label": value["label"], "description": value["description"]} for key, value in profiles.items()}, "current": current_profile(),
                                    "engines": ", ".join(f"{k}={'ready' if v else 'off'}" for k, v in available_engines().items())})
             if u.path == "/api/agents":
                 from .orchestrator import agent_status
@@ -790,7 +791,7 @@ def make_handler(brain):
                     if result.get("ok") and result.get("wav"):
                         return self._json({"ok": True, "engine": result["engine"],
                                            "wav_b64": base64.b64encode(Path(result["wav"]).read_bytes()).decode()})
-                return self._json({"error": "No voice engine is available. Run voice setup from the terminal."}, 503)
+                return self._json({"error": "This voice could not be generated. Check internet access or install its Windows voice. Choose Zeno for the general offline fallback."}, 503)
             return self._json({"error": "Not found"}, 404)
 
         def _speak_turn(self, text, reply, delivery="natural"):

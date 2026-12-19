@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 if ($VoiceName) {
-  try { $s.SelectVoice($VoiceName) } catch { Write-Warning "voice '$VoiceName' unavailable, using default" }
+  $s.SelectVoice($VoiceName)
 }
 $s.Rate = $Rate
 $s.Volume = 100

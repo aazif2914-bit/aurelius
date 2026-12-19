@@ -1,76 +1,47 @@
 {
-  "zeno_villain": {
-    "edge_voice": "en-GB-RyanNeural",
+  "zeno_jarvis": {
+    "label": "Jarvis",
+    "description": "British male \u00b7 Ryan. Calm, clear delivery inspired by a cinematic assistant.",
+    "edge_voice": "en-GB-OliverNeural",
+    "sapi_voice": "Microsoft George",
     "engine": "edge",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
-    "pitch": 0.78,
-    "intensity": 0.65,
-    "rate": -1,
-    "edge_rate": "-8%"
-  },
-  "zeno_villain_sapi": {
-    "edge_voice": "en-GB-RyanNeural",
-    "engine": "sapi",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
-    "pitch": 0.78,
-    "intensity": 0.6,
-    "rate": -2
-  },
-  "zeno_offline": {
-    "edge_voice": "en-GB-RyanNeural",
-    "engine": "piper",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "data/piper_models/en_GB-alan-medium.onnx",
-    "pitch": 0.8,
-    "intensity": 0.55,
-    "rate": -1
-  },
-  "zeno_prime": {
-    "edge_voice": "en-GB-RyanNeural",
-    "engine": "edge",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
-    "pitch": 0.86,
-    "intensity": 0.7,
-    "rate": -1
-  },
-  "zeno_cold": {
-    "edge_voice": "en-GB-ThomasNeural",
-    "engine": "edge",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
-    "pitch": 0.8,
-    "intensity": 0.9,
-    "rate": -2
-  },
-  "zeno_brief": {
-    "edge_voice": "en-US-GuyNeural",
-    "engine": "edge",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
-    "pitch": 0.92,
-    "intensity": 0.45,
-    "rate": 0
-  },
-  "zeno_natural": {
-    "edge_voice": "en-GB-RyanNeural",
-    "engine": "edge",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
     "pitch": 1.0,
     "intensity": 0.0,
-    "rate": 0
-  },
-  "zeno_jarvis": {
-    "edge_voice": "en-GB-RyanNeural",
-    "engine": "edge",
-    "sapi_voice": "Microsoft David Desktop",
-    "piper_model": "",
-    "pitch": 0.96,
-    "intensity": 0.12,
     "rate": 0,
-    "edge_rate": "+2%"
+    "edge_rate": "-2%",
+    "fallback_engines": [
+      "sapi"
+    ]
+  },
+  "zeno": {
+    "label": "Zeno",
+    "description": "American male \u00b7 Guy. Warm, conversational delivery. Offline Windows or Piper fallback.",
+    "edge_voice": "en-US-GuyNeural",
+    "sapi_voice": "Microsoft David Desktop",
+    "piper_model": "data/piper_models/en_GB-alan-medium.onnx",
+    "engine": "edge",
+    "pitch": 1.0,
+    "intensity": 0.0,
+    "rate": 0,
+    "edge_rate": "+0%",
+    "fallback_engines": [
+      "piper",
+      "sapi",
+      "espeak"
+    ]
+  },
+  "zeno_friday": {
+    "label": "Friday",
+    "description": "Irish female \u00b7 Emily. Direct, natural delivery inspired by a cinematic assistant.",
+    "edge_voice": "en-IE-EmilyNeural",
+    "sapi_voice": "Microsoft Zira Desktop",
+    "engine": "edge",
+    "pitch": 1.0,
+    "intensity": 0.0,
+    "rate": 0,
+    "edge_rate": "+0%",
+    "fallback_engines": [
+      "sapi"
+    ]
   }
 }

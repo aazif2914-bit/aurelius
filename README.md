@@ -200,7 +200,7 @@ model / model set <provider/model>   # OpenCode desktop brain model
 hotkey                               # global Ctrl+Space push-to-talk (pynput)
 voice test                           # hear the selected voice
 voice on                             # speak replies (REPL)
-voice list / voice set <profile>     # zeno_prime / _cold / _brief / _natural
+voice list / voice set <profile>     # jarvis / zeno / friday
 autostart on|off|status              # start ZENO automatically at login
 ```
 
@@ -212,14 +212,17 @@ candidate, you pick by number, and only the chosen engine auto-installs
 Windows voice, setup never breaks). Reopen anytime with `voice setup` or
 the dashboard Voice Studio (with a Preview button for every profile).
 
-- `zeno_villain` — Edge neural `en-GB-RyanNeural` + villain warp v2: pitch 0.78 (floored, never cartoonish), sub-octave weight, subtle comb resonance, peak-only saturation. The deep, calm commander.
-- `zeno_offline` — Piper deep male (`en_GB-alan-medium`, downloaded once) + warp. Works fully offline.
-- `zeno_villain_sapi` — built-in Windows voice + warp. Zero install.
-- `zeno_natural` (default) — natural speech at its original pitch.
+- **Jarvis** — British male neural speaker (Oliver), calm delivery.
+- **Zeno** — American male neural speaker (Guy), with an offline fallback.
+- **Friday** — Irish female neural speaker (Emily), direct delivery.
+
+These are assistant voice presets using named TTS speakers. Neural speech needs
+internet access. If a specific Windows fallback speaker is unavailable, the
+preview reports it instead of silently substituting the default voice.
 
 Engines are free (Edge neural / Piper / SAPI / espeak-ng) with automatic
 fallback. No voice cloning and no actor samples are used or shipped;
-profiles live in `config/voices.json` (see `voices.example.json`), Piper
+the three voices are defined in `zeno/voice.py`; offline model paths can be set in `config/voices.json`. Piper
 models download from upstream at setup and are not redistributed here.
 Test samples: `data/voice_*.wav`.
 

@@ -417,12 +417,12 @@ function voiceName(profile){return String(profile).replace(/^zeno_/, '').replace
 async function loadVoice() {
   try {
     loadMicStatus(); loadAudioDevices(); loadCompanion();
-    const data=await api('/api/voice',undefined,7000);$('selected-voice').textContent=voiceName(data.current||'No voice selected');$('voice-engines').textContent=data.engines||'No engines detected';$('voices').replaceChildren();
+    const data=await api('/api/voice',undefined,7000);$('selected-voice').textContent=data.details?.[data.current]?.label||voiceName(data.current||'No voice selected');$('voice-engines').textContent=data.engines||'No engines detected';$('voices').replaceChildren();
     for(const [index,profile] of (data.profiles||[]).entries()) {
-      const selected=profile===data.current,row=node('article','item-row voice-row'+(selected?' selected':'')),body=node('div','item-body'),title=node('h3','',voiceName(profile)),actions=node('div','item-actions');
+      const selected=profile===data.current,row=node('article','item-row voice-row'+(selected?' selected':'')),body=node('div','item-body'),title=node('h3','',data.details?.[profile]?.label||voiceName(profile)),actions=node('div','item-actions');
       if(selected)title.append(node('span','selected-label','Selected'));
-      body.append(title,node('p','',profile.includes('natural')?'Clean delivery, without the voice effect.':profile.includes('sapi')?'Built-in Windows voice with a deeper tone.':profile.includes('offline')?'Local synthesis with a deeper tone.':'Original voice profile · Engine fallback enabled'));
-      actions.append(action('Preview',async button=>{setError('voice-error');if(audio){audio.pause();audio=null;}try{await busy(button,'Preparing…',async()=>{const result=await api('/api/voice/preview',{profile},35000);if(!result.wav_b64)throw new Error('No audio was returned. Check the voice engine setup.');audio=new Audio('data:audio/wav;base64,'+result.wav_b64);try{await audio.play();}catch(error){throw new Error('Playback was blocked. Press Preview again to retry.');}notify('Playing '+voiceName(profile));});}catch(error){setError('voice-error',error.message);}},'secondary','play'));
+      body.append(title,node('p','',data.details?.[profile]?.description||'Voice profile'));
+      actions.append(action('Preview',async button=>{setError('voice-error');if(audio){audio.pause();audio=null;}try{await busy(button,'Preparing…',async()=>{const result=await api('/api/voice/preview',{profile},35000);if(!result.wav_b64)throw new Error('No audio was returned. Check the voice engine setup.');audio=new Audio('data:audio/wav;base64,'+result.wav_b64);try{await audio.play();}catch(error){throw new Error('Playback was blocked. Press Preview again to retry.');}notify('Playing '+(data.details?.[profile]?.label||voiceName(profile))+' · '+result.engine);});}catch(error){setError('voice-error',error.message);}},'secondary','play'));
       if(!selected)actions.append(action('Use voice',async button=>{setError('voice-error');try{await busy(button,'Selecting…',()=>api('/api/voice/set',{profile}));await loadVoice();notify('Voice selected: '+voiceName(profile));}catch(error){setError('voice-error',error.message);}}));
       row.append(node('span','voice-number',String(index+1).padStart(2,'0')),body,actions);$('voices').append(row);
     }
