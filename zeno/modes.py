@@ -20,21 +20,33 @@ class Mode:
     domains: tuple[str, ...]
     prompt_hint: str
     quick_commands: tuple[str, ...]
+    guide_steps: tuple[str, ...] = ()
+    sample_prompts: tuple[str, ...] = ()
 
 
 MODES: dict[str, Mode] = {
     "default": Mode(
         id="default",
         label="General",
-        tagline="Balanced personal companion, laptop control, smart home, and research.",
+        tagline="Personal companion, laptop & smart-home control, research, and daily planning.",
         domains=("general", "automation"),
         prompt_hint="",
         quick_commands=("briefing", "business mode", "trader mode", "school mode", "student mode", "brain2"),
+        guide_steps=(
+            "Talk or type naturally — Zeno runs web search, apps, reminders, and smart-home checks.",
+            "Switch into a specialized mode anytime by clicking a card above or saying its name.",
+            "Save reusable playbooks in Second Brain so every mode gets smarter over time.",
+        ),
+        sample_prompts=(
+            "Give me my daily briefing",
+            "Open VS Code on my laptop",
+            "Switch to business mode",
+        ),
     ),
     "business": Mode(
         id="business",
         label="Business",
-        tagline="Founder & SMB operations: CRM pipeline, unit economics, marketing, SOPs, and workflows.",
+        tagline="CRM pipeline, unit economics, marketing playbooks, SOPs, and founder workflows.",
         domains=("business", "ecommerce", "marketing", "automation"),
         prompt_hint=(
             "ACTIVE MODE — BUSINESS & FOUNDER OPS: Think like a sharp operator and business "
@@ -44,11 +56,21 @@ MODES: dict[str, Mode] = {
             "approval-gated. End open-ended strategy answers with one sharp next-action decision."
         ),
         quick_commands=("crm", "deal due", "profit 10 35 2 5", "brain2 list business", "report business", "backup create"),
+        guide_steps=(
+            "Add leads and clients in the CRM Pipeline with a deal value and next follow-up date.",
+            "Store pricing rules, SOPs, and ad playbooks in Second Brain under Business, Ecommerce, or Marketing.",
+            "Ask Zeno to check margins, queue workflows, or export a Markdown Business Report.",
+        ),
+        sample_prompts=(
+            "deal due",
+            "profit 12 39 2.5 5",
+            "Review my CRM pipeline and prioritize today's follow-ups",
+        ),
     ),
     "trader": Mode(
         id="trader",
         label="Trader",
-        tagline="Market research, risk sizing, trade journal, and paper backtests (simulation-first).",
+        tagline="Position sizing, trade journal, live quotes, and paper backtests (simulation-first).",
         domains=("trading", "business"),
         prompt_hint=(
             "ACTIVE MODE — TRADING DESK: Prioritize capital preservation, position sizing, clear "
@@ -58,11 +80,21 @@ MODES: dict[str, Mode] = {
             "(account size, risk %, stop) before sizing a trade."
         ),
         quick_commands=("risk 10000 1 100 95 112", "journal", "quote BTC", "backtest BTC 9 21", "brain2 list trading", "report trader"),
+        guide_steps=(
+            "Size every trade with the Risk Calculator before entering (account, risk %, entry, stop).",
+            "Log setups in your Trade Journal and close them to track win rate, net PnL, and profit factor.",
+            "Save strategy rules and checklists in Second Brain (Trading) for automatic chat recall.",
+        ),
+        sample_prompts=(
+            "quote BTC",
+            "backtest BTC 9 21",
+            "risk 10000 1 100 95 115",
+        ),
     ),
     "school": Mode(
         id="school",
         label="School",
-        tagline="School management & teachers: circulars, lesson plans, policy Q&A, attendance, and events.",
+        tagline="Circulars, lesson plans, policy Q&A with citations, attendance summaries, and events.",
         domains=("admin", "academics", "events"),
         prompt_hint=(
             "ACTIVE MODE — SCHOOL MANAGEMENT & TEACHERS: Communicate clearly, respectfully, and "
@@ -71,11 +103,21 @@ MODES: dict[str, Mode] = {
             "instead of guessing. Keep circulars, notices, and event plans printable and approval-ready."
         ),
         quick_commands=("notices", "circular <title> | <audience> | <body>", "lesson <subject> | <topic> | <grade>", "brain2 list admin", "report school", "backup create"),
+        guide_steps=(
+            "Upload handbooks, policies, or timetables into Second Brain (School Admin or Academics).",
+            "Draft circulars or 45-minute lesson plans below, then mark them Approved before sharing.",
+            "Paste CSV attendance rows (Name,P|A|L) in chat to get instant present/absent totals.",
+        ),
+        sample_prompts=(
+            "notices",
+            "lesson Physics | Newton's Laws | 10 | 45",
+            "attendance Alice,P; Bob,A; Cara,L; Dan,P",
+        ),
     ),
     "student": Mode(
         id="student",
         label="Student",
-        tagline="Exam mentor: flashcards, spaced-repetition quizzes, summaries, and assignment tracking.",
+        tagline="Spaced-repetition flashcards, exam tracking, step-by-step tutoring, and study notes.",
         domains=("study", "academics"),
         prompt_hint=(
             "ACTIVE MODE — STUDENT & EXAM MENTOR: Teach clearly step by step instead of just dumping "
@@ -83,6 +125,16 @@ MODES: dict[str, Mode] = {
             "diagnostic question, and turn notes/textbooks into flashcards or revision blocks when useful."
         ),
         quick_commands=("cards", "card due", "exams", "exam add <subject> | <title> | <YYYY-MM-DD>", "brain2 list study", "report student"),
+        guide_steps=(
+            "Add your upcoming exams and assignments with due dates and priority below.",
+            "Create flashcards (or use `card import`) and review due cards daily — Box 1 moves to Box 5.",
+            "Ask Zeno to explain weak topics step by step and quiz you before moving on.",
+        ),
+        sample_prompts=(
+            "card due",
+            "exams",
+            "Quiz me on my weakest topics and explain mistakes step by step",
+        ),
     ),
 }
 
@@ -170,6 +222,8 @@ def list_modes_payload() -> list[dict]:
             "tagline": MODES[mid].tagline,
             "domains": list(MODES[mid].domains),
             "quick_commands": list(MODES[mid].quick_commands),
+            "guide_steps": list(MODES[mid].guide_steps),
+            "sample_prompts": list(MODES[mid].sample_prompts),
             "active": mid == cur_id,
         }
         for mid in MODE_ORDER

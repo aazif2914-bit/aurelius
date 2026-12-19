@@ -169,107 +169,261 @@
         <div class="section-heading"><h2>Saved facts</h2><span class="muted" id="memory-count"></span></div><div id="memory-results" class="item-list" aria-live="polite"></div>
         <section id="memory-conversations" hidden><div class="section-heading"><h2>From your conversations</h2><span class="muted" id="memory-turn-count"></span></div><div id="memory-turns" class="item-list" aria-live="polite"></div></section>
       </section>
-      <section class="view" id="view-modes" aria-labelledby="modes-heading" hidden>
-        <div class="page-heading">
-          <h1 id="modes-heading">Modes &amp; Second Brain</h1>
-          <p>Switch Zeno between General, Business, Trader, School, and Student workflows, and manage the linked domain knowledge base.</p>
-        </div>
-        <div class="mode-strip" id="mode-buttons" role="group" aria-label="Workspace role mode"></div>
-        <p id="mode-status" class="muted" aria-live="polite"></p>
-        <div class="suite-actions">
-          <button type="button" class="secondary" id="sb-seed-btn">Load starter pack</button>
-          <button type="button" class="secondary" id="report-export-btn">Export Markdown report</button>
-          <button type="button" class="secondary" id="backup-create-btn">Create backup</button>
-        </div>
-        <p id="modes-feedback" class="muted" role="status" aria-live="polite"></p>
-        <div class="section-heading"><h2>Second Brain (linked domain knowledge)</h2><span class="muted" id="sb-count"></span></div>
-        <form id="sb-search-form" class="search-form">
-          <span data-icon="search"></span>
-          <label class="sr-only" for="sb-query">Search Second Brain</label>
-          <input type="search" id="sb-query" placeholder="Search strategies, playbooks, policies, notes…" autocomplete="off">
-          <select id="sb-domain-filter" aria-label="Filter by domain">
-            <option value="">All domains</option>
-            <option value="business">Business</option>
-            <option value="ecommerce">Ecommerce</option>
-            <option value="marketing">Marketing</option>
-            <option value="trading">Trading</option>
-            <option value="automation">Automation</option>
-            <option value="academics">Academics</option>
-            <option value="admin">School Admin</option>
-            <option value="events">Events</option>
-            <option value="study">Study</option>
-            <option value="general">General</option>
-          </select>
-          <button type="submit" class="secondary">Filter</button>
-        </form>
-        <div class="modes-grid">
-          <div class="studio-panel">
-            <h3>Stored knowledge</h3>
-            <div id="sb-entries" class="item-list" aria-live="polite"></div>
+      <section class="view modes-view" id="view-modes" aria-labelledby="modes-heading" hidden>
+        <header class="modes-header">
+          <div class="page-heading">
+            <h1 id="modes-heading">Modes &amp; Second Brain</h1>
+            <p>Pick a workspace mode to focus Zeno's answers, knowledge base, and tools. You can also say <code>zeno business mode</code> anytime.</p>
           </div>
-          <form id="sb-add-form" class="studio-panel studio-form">
-            <h3>Add to Second Brain</h3>
-            <label>Domain<select name="domain" id="sb-add-domain">
-              <option value="business">Business</option>
-              <option value="ecommerce">Ecommerce</option>
-              <option value="marketing">Marketing</option>
-              <option value="trading">Trading</option>
-              <option value="automation">Automation</option>
-              <option value="academics">Academics</option>
-              <option value="admin">School Admin</option>
-              <option value="events">Events</option>
-              <option value="study">Study</option>
-              <option value="general">General</option>
-            </select></label>
-            <label>Kind<select name="kind" id="sb-add-kind">
-              <option value="strategy">Strategy</option>
-              <option value="playbook">Playbook</option>
-              <option value="sop">SOP</option>
-              <option value="checklist">Checklist</option>
-              <option value="policy">Policy</option>
-              <option value="lesson">Lesson</option>
-              <option value="rule">Rule</option>
-              <option value="insight">Insight</option>
-              <option value="note">Note</option>
-            </select></label>
-            <label>Title<input name="title" id="sb-add-title" required maxlength="180" placeholder="e.g. Q1 Client Follow-Up Rule"></label>
-            <label>Tags<input name="tags" id="sb-add-tags" maxlength="200" placeholder="comma,separated,tags"></label>
-            <label>Content<textarea name="content" id="sb-add-content" rows="4" required maxlength="12000" placeholder="Steps, rules, metrics, or notes…"></textarea></label>
-            <button type="submit" class="primary">Save entry</button>
-          </form>
-        </div>
-        <div class="section-heading"><h2>Active workspace tools</h2><span class="muted" id="suite-summary"></span></div>
-        <div class="modes-grid">
-          <div class="studio-panel">
-            <h3>CRM Pipeline</h3>
-            <div id="suite-deals" class="item-list"></div>
-            <form id="suite-deal-form" class="studio-form">
-              <label>Contact / Deal<input id="deal-name" required maxlength="160" placeholder="Apex School / Pilot"></label>
-              <label>Company<input id="deal-company" maxlength="120" placeholder="Organization"></label>
-              <label>Value &amp; Due Date<input id="deal-value" type="number" step="0.01" placeholder="Value"><input id="deal-due" type="date"></label>
-              <label>Next action<input id="deal-next" maxlength="200" placeholder="Send proposal"></label>
-              <button type="submit" class="secondary">Add deal</button>
-            </form>
+          <span class="mode-active-chip" id="mode-active-chip" aria-live="polite">General</span>
+        </header>
+
+        <div class="mode-cards" id="mode-buttons" role="group" aria-label="Workspace role mode"></div>
+
+        <section class="mode-guide" id="mode-guide" aria-labelledby="mode-guide-title">
+          <div class="mode-guide-head">
+            <div>
+              <h2 id="mode-guide-title">Quick guide</h2>
+              <p class="muted" id="mode-status"></p>
+            </div>
+            <button type="button" class="text-button" id="mode-guide-toggle" aria-expanded="true" aria-controls="mode-guide-body">Hide guide</button>
           </div>
-          <div class="studio-panel">
-            <h3>Trade Journal · School · Study</h3>
-            <div id="suite-overview" class="item-list"></div>
-            <form id="suite-notice-form" class="studio-form">
-              <label>School Circular / Notice<input id="notice-title" required maxlength="180" placeholder="Circular title"></label>
-              <label>Audience<input id="notice-audience" maxlength="120" placeholder="Grade 10 Parents"></label>
-              <label>Body<textarea id="notice-body" rows="2" required maxlength="4000" placeholder="Notice details…"></textarea></label>
-              <button type="submit" class="secondary">Save draft circular</button>
-            </form>
-            <form id="suite-card-form" class="studio-form">
-              <label>Study Flashcard<input id="card-subject" maxlength="80" placeholder="Physics"></label>
-              <label>Question<input id="card-question" required maxlength="300" placeholder="State Newton's second law"></label>
-              <label>Answer<input id="card-answer" required maxlength="600" placeholder="F = ma"></label>
-              <button type="submit" class="secondary">Add flashcard</button>
-            </form>
+          <div id="mode-guide-body" class="mode-guide-body">
+            <ol id="mode-guide-steps" class="guide-steps"></ol>
+            <div class="guide-prompts-wrap">
+              <span class="guide-label">Try saying or running</span>
+              <div id="mode-guide-prompts" class="guide-prompts"></div>
+            </div>
           </div>
+        </section>
+
+        <p id="modes-feedback" class="modes-feedback" role="status" aria-live="polite" hidden></p>
+
+        <div class="modes-tabs" role="tablist" aria-label="Modes workspace sections">
+          <button type="button" role="tab" id="mtab-tools" class="modes-tab" data-mtab="tools" aria-selected="true" aria-controls="mpanel-tools">Workspace Tools</button>
+          <button type="button" role="tab" id="mtab-brain" class="modes-tab" data-mtab="brain" aria-selected="false" aria-controls="mpanel-brain">Second Brain <span class="tab-badge" id="sb-count">0</span></button>
+          <button type="button" role="tab" id="mtab-backup" class="modes-tab" data-mtab="backup" aria-selected="false" aria-controls="mpanel-backup">Reports &amp; Backup</button>
         </div>
-        <div class="section-heading"><h2>Backups</h2></div>
-        <div id="suite-backups" class="item-list"></div>
+
+        <section id="mpanel-tools" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-tools">
+          <div class="suite-switcher" role="group" aria-label="Suite view">
+            <button type="button" class="suite-chip" data-suite="business" aria-pressed="true">Business · CRM</button>
+            <button type="button" class="suite-chip" data-suite="trader" aria-pressed="false">Trader · Risk &amp; Journal</button>
+            <button type="button" class="suite-chip" data-suite="school" aria-pressed="false">School · Notices &amp; Lessons</button>
+            <button type="button" class="suite-chip" data-suite="student" aria-pressed="false">Student · Cards &amp; Exams</button>
+          </div>
+
+          <div class="suite-pane" id="suite-pane-business">
+            <div class="kpi-row" id="kpi-business"></div>
+            <div class="studio-panel suite-card">
+              <div class="panel-head">
+                <h3>Deal Pipeline</h3>
+                <span class="muted" id="deal-count-label"></span>
+              </div>
+              <div id="suite-deals" class="suite-list"></div>
+              <details class="collapsible-form">
+                <summary>+ Add deal or lead</summary>
+                <form id="suite-deal-form" class="studio-form clean-form">
+                  <div class="form-row-2">
+                    <label>Contact / Deal<input id="deal-name" required maxlength="160" placeholder="Apex School Pilot"></label>
+                    <label>Organization<input id="deal-company" maxlength="120" placeholder="Apex School"></label>
+                  </div>
+                  <div class="form-row-2">
+                    <label>Estimated value<input id="deal-value" type="number" step="0.01" min="0" placeholder="2500"></label>
+                    <label>Follow-up date<input id="deal-due" type="date"></label>
+                  </div>
+                  <label>Next action<input id="deal-next" maxlength="200" placeholder="Send pilot proposal"></label>
+                  <button type="submit" class="primary">Save deal</button>
+                </form>
+              </details>
+            </div>
+          </div>
+
+          <div class="suite-pane" id="suite-pane-trader" hidden>
+            <div class="kpi-row" id="kpi-trader"></div>
+            <div class="modes-grid">
+              <div class="studio-panel suite-card">
+                <div class="panel-head"><h3>Position Size Calculator</h3><span class="muted">Planning math</span></div>
+                <form id="risk-calc-form" class="studio-form clean-form">
+                  <div class="form-row-2">
+                    <label>Account size<input id="risk-account" type="number" step="0.01" min="1" value="10000" required></label>
+                    <label>Risk %<input id="risk-pct" type="number" step="0.1" min="0.1" max="100" value="1" required></label>
+                  </div>
+                  <div class="form-row-2">
+                    <label>Entry price<input id="risk-entry" type="number" step="any" min="0.0001" placeholder="100" required></label>
+                    <label>Stop price<input id="risk-stop" type="number" step="any" min="0.0001" placeholder="95" required></label>
+                  </div>
+                  <label>Target price (optional)<input id="risk-target" type="number" step="any" min="0.0001" placeholder="115"></label>
+                  <div id="risk-calc-result" class="calc-output" aria-live="polite">Enter entry and stop to calculate size and R:R.</div>
+                  <button type="submit" class="secondary">Calculate size</button>
+                </form>
+              </div>
+              <div class="studio-panel suite-card">
+                <div class="panel-head"><h3>Trade Journal</h3><span class="muted" id="journal-count-label"></span></div>
+                <div id="suite-journal" class="suite-list"></div>
+                <details class="collapsible-form">
+                  <summary>+ Log trade</summary>
+                  <form id="suite-journal-form" class="studio-form clean-form">
+                    <div class="form-row-2">
+                      <label>Symbol<input id="j-symbol" required maxlength="20" placeholder="BTC"></label>
+                      <label>Side<select id="j-side"><option value="long">Long</option><option value="short">Short</option></select></label>
+                    </div>
+                    <div class="form-row-2">
+                      <label>Entry<input id="j-entry" type="number" step="any" min="0.0001" required></label>
+                      <label>Stop<input id="j-stop" type="number" step="any" min="0.0001" required></label>
+                    </div>
+                    <div class="form-row-2">
+                      <label>Quantity<input id="j-qty" type="number" step="any" min="0.0001" required></label>
+                      <label>Strategy<input id="j-strategy" maxlength="80" placeholder="ORB / EMA"></label>
+                    </div>
+                    <button type="submit" class="primary">Log trade</button>
+                  </form>
+                </details>
+              </div>
+            </div>
+          </div>
+
+          <div class="suite-pane" id="suite-pane-school" hidden>
+            <div class="studio-panel suite-card">
+              <div class="panel-head"><h3>Circulars, Notices &amp; Lesson Plans</h3><span class="muted" id="notice-count-label"></span></div>
+              <div id="suite-notices" class="suite-list"></div>
+              <details class="collapsible-form">
+                <summary>+ Draft circular or lesson plan</summary>
+                <form id="suite-notice-form" class="studio-form clean-form">
+                  <div class="form-row-2">
+                    <label>Type<select id="notice-kind"><option value="circular">Circular / Notice</option><option value="lesson">Lesson Plan</option></select></label>
+                    <label>Audience / Grade<input id="notice-audience" maxlength="120" placeholder="Grade 10 Parents"></label>
+                  </div>
+                  <label>Title / Topic<input id="notice-title" required maxlength="180" placeholder="Annual Science Fair Schedule"></label>
+                  <label>Details (or Subject name for Lesson Plan)<textarea id="notice-body" rows="3" required maxlength="4000" placeholder="Date, time, venue, and required action…"></textarea></label>
+                  <button type="submit" class="primary">Save draft</button>
+                </form>
+              </details>
+            </div>
+          </div>
+
+          <div class="suite-pane" id="suite-pane-student" hidden>
+            <div class="kpi-row" id="kpi-student"></div>
+            <div class="modes-grid">
+              <div class="studio-panel suite-card">
+                <div class="panel-head"><h3>Due Flashcard Review</h3><span class="muted" id="card-due-label"></span></div>
+                <div id="card-reviewer" class="card-reviewer"></div>
+                <details class="collapsible-form">
+                  <summary>+ Add flashcard</summary>
+                  <form id="suite-card-form" class="studio-form clean-form">
+                    <label>Subject<input id="card-subject" maxlength="80" placeholder="Physics"></label>
+                    <label>Question<input id="card-question" required maxlength="300" placeholder="State Newton's second law"></label>
+                    <label>Answer<input id="card-answer" required maxlength="600" placeholder="F = ma"></label>
+                    <button type="submit" class="primary">Save flashcard</button>
+                  </form>
+                </details>
+              </div>
+              <div class="studio-panel suite-card">
+                <div class="panel-head"><h3>Exams &amp; Assignments</h3><span class="muted" id="exam-count-label"></span></div>
+                <div id="suite-assignments" class="suite-list"></div>
+                <details class="collapsible-form">
+                  <summary>+ Add exam or assignment</summary>
+                  <form id="suite-exam-form" class="studio-form clean-form">
+                    <div class="form-row-2">
+                      <label>Subject<input id="exam-subject" maxlength="80" placeholder="Chemistry"></label>
+                      <label>Priority<select id="exam-priority"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select></label>
+                    </div>
+                    <label>Title<input id="exam-title" required maxlength="180" placeholder="Organic Reactions Mock Test"></label>
+                    <label>Due date<input id="exam-due" type="date"></label>
+                    <button type="submit" class="primary">Save item</button>
+                  </form>
+                </details>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="mpanel-brain" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-brain" hidden>
+          <div class="brain-toolbar">
+            <form id="sb-search-form" class="search-form brain-search">
+              <span data-icon="search"></span>
+              <label class="sr-only" for="sb-query">Search Second Brain</label>
+              <input type="search" id="sb-query" placeholder="Search strategies, playbooks, policies, notes…" autocomplete="off">
+              <select id="sb-domain-filter" aria-label="Filter by domain">
+                <option value="">All domains</option>
+                <option value="business">Business</option>
+                <option value="ecommerce">Ecommerce</option>
+                <option value="marketing">Marketing</option>
+                <option value="trading">Trading</option>
+                <option value="automation">Automation</option>
+                <option value="academics">Academics</option>
+                <option value="admin">School Admin</option>
+                <option value="events">Events</option>
+                <option value="study">Study</option>
+                <option value="general">General</option>
+              </select>
+              <button type="submit" class="secondary">Search</button>
+            </form>
+            <button type="button" class="secondary" id="sb-seed-btn">Load starter packs</button>
+          </div>
+          <details class="collapsible-form brain-add-box">
+            <summary>+ Add knowledge entry</summary>
+            <form id="sb-add-form" class="studio-form clean-form">
+              <div class="form-row-2">
+                <label>Domain<select name="domain" id="sb-add-domain">
+                  <option value="business">Business</option>
+                  <option value="ecommerce">Ecommerce</option>
+                  <option value="marketing">Marketing</option>
+                  <option value="trading">Trading</option>
+                  <option value="automation">Automation</option>
+                  <option value="academics">Academics</option>
+                  <option value="admin">School Admin</option>
+                  <option value="events">Events</option>
+                  <option value="study">Study</option>
+                  <option value="general">General</option>
+                </select></label>
+                <label>Kind<select name="kind" id="sb-add-kind">
+                  <option value="strategy">Strategy</option>
+                  <option value="playbook">Playbook</option>
+                  <option value="sop">SOP</option>
+                  <option value="checklist">Checklist</option>
+                  <option value="policy">Policy</option>
+                  <option value="lesson">Lesson</option>
+                  <option value="rule">Rule</option>
+                  <option value="insight">Insight</option>
+                  <option value="note">Note</option>
+                </select></label>
+              </div>
+              <div class="form-row-2">
+                <label>Title<input name="title" id="sb-add-title" required maxlength="180" placeholder="Q1 Client Follow-Up Rule"></label>
+                <label>Tags<input name="tags" id="sb-add-tags" maxlength="200" placeholder="sales,followup,sop"></label>
+              </div>
+              <label>Content<textarea name="content" id="sb-add-content" rows="4" required maxlength="12000" placeholder="Clear steps, rules, metrics, or notes Zeno should recall…"></textarea></label>
+              <button type="submit" class="primary">Save entry</button>
+            </form>
+          </details>
+          <div id="sb-entries" class="brain-grid" aria-live="polite"></div>
+        </section>
+
+        <section id="mpanel-backup" class="modes-tabpanel" role="tabpanel" aria-labelledby="mtab-backup" hidden>
+          <div class="modes-grid">
+            <div class="studio-panel suite-card">
+              <h3>Export Markdown Report</h3>
+              <p class="muted">Save a clean, shareable summary file into <code>data/reports/</code> combining workspace items and Second Brain notes.</p>
+              <label class="field-stack">Report section
+                <select id="report-section-select">
+                  <option value="business">Business &amp; CRM</option>
+                  <option value="trader">Trading Desk</option>
+                  <option value="school">School Management</option>
+                  <option value="student">Student Study</option>
+                  <option value="brain2">Full Second Brain</option>
+                </select>
+              </label>
+              <button type="button" class="primary" id="report-export-btn">Export report</button>
+            </div>
+            <div class="studio-panel suite-card">
+              <h3>One-Click SQLite Backup</h3>
+              <p class="muted">Snapshots personal memory, Second Brain, and suite databases consistently into <code>data/backups/</code>.</p>
+              <button type="button" class="primary" id="backup-create-btn">Create backup now</button>
+              <div id="suite-backups" class="suite-list backup-list"></div>
+            </div>
+          </div>
+        </section>
       </section>
       <section class="view" id="view-automation" aria-labelledby="automation-heading" hidden>
         <div class="page-heading"><h1 id="automation-heading">Automations</h1><p>Keep Zeno ready and see the accounts you’ve asked it to watch.</p></div>

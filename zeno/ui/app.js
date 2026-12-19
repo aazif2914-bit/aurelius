@@ -1703,34 +1703,109 @@ function connectEventStream(){
     eventSource.addEventListener('error',()=>{sseConnected=false;});
   }catch(_){sseConnected=false;}
 }
-function setModesMsg(text){const el=$('modes-feedback');if(el)el.textContent=text||'';}
-async function loadModes(){
+let modesActiveSuite='business', modesFeedbackTimer=null, modesCardRevealed=false;
+function setModesMsg(text, isError=false){
+  const el=$('modes-feedback');if(!el)return;
+  clearTimeout(modesFeedbackTimer);
+  el.textContent=text||'';
+  el.hidden=!text;
+  el.classList.toggle('is-error',!!isError);
+  if(text&&!isError)modesFeedbackTimer=setTimeout(()=>{el.hidden=true;},4500);
+}
+function modesHeaders(json=false){
+  return json?{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN}:{'X-Zeno-Token':ZENO_TOKEN};
+}
+function setModesTab(tabId){
+  document.querySelectorAll('.modes-tab').forEach(btn=>{
+    const on=btn.dataset.mtab===tabId;
+    btn.setAttribute('aria-selected',on?'true':'false');
+  });
+  for(const k of ['tools','brain','backup']){
+    const panel=$('mpanel-'+k);if(panel)panel.hidden=(k!==tabId);
+  }
+}
+function setActiveSuitePane(suiteId){
+  modesActiveSuite=suiteId;
+  document.querySelectorAll('.suite-chip').forEach(btn=>{
+    btn.setAttribute('aria-pressed',btn.dataset.suite===suiteId?'true':'false');
+  });
+  for(const k of ['business','trader','school','student']){
+    const pane=$('suite-pane-'+k);if(pane)pane.hidden=(k!==suiteId);
+  }
+}
+function renderModeGuide(cur){
+  if(!cur)return;
+  if($('mode-active-chip'))$('mode-active-chip').textContent=cur.label+' mode';
+  if($('mode-guide-title'))$('mode-guide-title').textContent='Quick guide — '+cur.label+' mode';
+  if($('mode-status'))$('mode-status').textContent=cur.tagline||'';
+  const stepsEl=$('mode-guide-steps');
+  if(stepsEl){
+    stepsEl.replaceChildren();
+    for(const s of (cur.guide_steps||[]))stepsEl.append(node('li','',s));
+  }
+  const promptsEl=$('mode-guide-prompts');
+  if(promptsEl){
+    promptsEl.replaceChildren();
+    for(const p of (cur.sample_prompts||[])){
+      const chip=node('button','prompt-chip',p);
+      chip.type='button';
+      chip.title='Try this in chat';
+      chip.addEventListener('click',()=>{if(typeof compose==='function')compose(p);else{location.hash='#home';}});
+      promptsEl.append(chip);
+    }
+  }
+  if($('report-section-select')&&['business','trader','school','student'].includes(cur.id)){
+    $('report-section-select').value=cur.id;
+  }
+}
+function syncGuideToggle(){
+  const hidden=localStorage.getItem('zeno_hide_mode_guide')==='1';
+  if($('mode-guide-body'))$('mode-guide-body').hidden=hidden;
+  if($('mode-guide-toggle')){
+    $('mode-guide-toggle').setAttribute('aria-expanded',hidden?'false':'true');
+    $('mode-guide-toggle').textContent=hidden?'Show guide':'Hide guide';
+  }
+}
+function buildKpi(label,value){
+  const box=node('div','kpi-tile');
+  box.append(node('span','kpi-label',label),node('strong','kpi-value',String(value)));
+  return box;
+}
+async function loadModes(keepSuite=false){
   try{
     const [modeRes,sbRes,suiteRes]=await Promise.all([
-      fetch('/api/mode',{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json()),
+      fetch('/api/mode',{headers:modesHeaders()}).then(r=>r.json()),
       loadSecondBrainData(),
-      fetch('/api/suite',{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json())
+      fetch('/api/suite',{headers:modesHeaders()}).then(r=>r.json())
     ]);
     const bar=$('mode-buttons');
+    const cur=(modeRes.modes||[]).find(x=>x.active);
     if(bar){
       bar.replaceChildren();
       for(const m of (modeRes.modes||[])){
-        const btn=node('button',m.active?'primary mode-pill':'secondary mode-pill',m.label);
-        btn.type='button';
-        btn.setAttribute('aria-pressed',m.active?'true':'false');
-        btn.title=m.tagline;
-        btn.addEventListener('click',async()=>{
-          const res=await fetch('/api/mode',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({mode:m.id})}).then(r=>r.json());
-          if(res.ok){setModesMsg(m.label+' mode active.');loadModes();}else setModesMsg(res.error||'Could not switch mode.');
+        const card=node('button',m.active?'mode-card is-active':'mode-card');
+        card.type='button';
+        card.setAttribute('aria-pressed',m.active?'true':'false');
+        const head=node('span','mode-card-head');
+        head.append(node('strong','',m.label));
+        if(m.active)head.append(node('span','mode-card-badge','Active'));
+        card.append(head,node('span','mode-card-desc',m.tagline));
+        card.addEventListener('click',async()=>{
+          const res=await fetch('/api/mode',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({mode:m.id})}).then(r=>r.json());
+          if(res.ok){setModesMsg(m.label+' mode active.');modesCardRevealed=false;loadModes(false);}
+          else setModesMsg(res.error||'Could not switch mode.',true);
         });
-        bar.append(btn);
+        bar.append(card);
       }
-      const cur=(modeRes.modes||[]).find(x=>x.active);
-      if($('mode-status')&&cur)$('mode-status').textContent=cur.label+' mode — '+cur.tagline;
     }
+    if(cur){
+      renderModeGuide(cur);
+      if(!keepSuite)setActiveSuitePane(['business','trader','school','student'].includes(cur.id)?cur.id:'business');
+    }
+    syncGuideToggle();
     renderSecondBrain(sbRes);
     renderSuite(suiteRes);
-  }catch(err){setModesMsg('Could not load modes workspace.');}
+  }catch(_){setModesMsg('Could not load workspace modes.',true);}
 }
 async function loadSecondBrainData(){
   const dom=($('sb-domain-filter')&&$('sb-domain-filter').value)||'';
@@ -1738,28 +1813,36 @@ async function loadSecondBrainData(){
   const qs=new URLSearchParams();
   if(dom)qs.set('domain',dom);
   if(q)qs.set('q',q);
-  return fetch('/api/second-brain'+(qs.toString()?'?'+qs.toString():''),{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json());
+  return fetch('/api/second-brain'+(qs.toString()?'?'+qs.toString():''),{headers:modesHeaders()}).then(r=>r.json());
 }
 function renderSecondBrain(data){
   const list=$('sb-entries');if(!list)return;
   list.replaceChildren();
   const st=(data&&data.stats)||{total:0,links:0};
-  if($('sb-count'))$('sb-count').textContent=st.total+' entries · '+st.links+' links';
+  if($('sb-count'))$('sb-count').textContent=String(st.total||0);
   const entries=(data&&data.entries)||[];
-  if(!entries.length){list.append(node('p','muted','No matching entries yet. Add one or load a starter pack.'));return;}
+  if(!entries.length){
+    list.append(node('p','muted empty-note','No matching entries yet. Add one above or click Load starter packs.'));
+    return;
+  }
   for(const e of entries){
-    const row=node('article','item-row'),body=node('div','item-body');
-    body.append(node('h4','',`#${e.id} [${e.domain}/${e.kind}] ${e.title}`));
-    body.append(node('p','',String(e.content||'').slice(0,260)));
-    if(e.tags)body.append(node('p','muted','Tags: '+e.tags));
-    const del=node('button','text-button','Delete');
+    const card=node('article','brain-card');
+    const meta=node('div','brain-card-meta');
+    meta.append(node('span','domain-badge',e.domain),node('span','kind-tag',e.kind));
+    const body=node('div','brain-card-body');
+    body.append(node('h4','',e.title),node('p','',String(e.content||'').slice(0,260)));
+    if(e.tags)body.append(node('p','muted brain-tags',e.tags));
+    const del=node('button','text-button danger-link','Delete');
     del.type='button';
     del.addEventListener('click',async()=>{
-      await fetch('/api/second-brain/delete',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({id:e.id})});
+      await fetch('/api/second-brain/delete',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:e.id})});
+      setModesMsg('Removed entry #'+e.id+'.');
       renderSecondBrain(await loadSecondBrainData());
     });
-    row.append(body,del);
-    list.append(row);
+    const foot=node('div','brain-card-foot');
+    foot.append(node('span','muted','#'+e.id),del);
+    card.append(meta,body,foot);
+    list.append(card);
   }
 }
 function renderSuite(s){
@@ -1767,68 +1850,203 @@ function renderSuite(s){
   const ds=s.deal_summary||{total:0,open_value:0,won_value:0,due_today:0};
   const js=s.journal_stats||{total:0,open:0,win_rate_pct:0,net_pnl:0};
   const cs=s.card_stats||{total:0,due:0,mastered:0};
-  if($('suite-summary'))$('suite-summary').textContent=`${ds.total} deals · ${js.total} trades · ${(s.notices||[]).length} notices · ${cs.total} cards`;
+  const kb=$('kpi-business');
+  if(kb){kb.replaceChildren(buildKpi('Deals',ds.total),buildKpi('Open pipeline',ds.open_value),buildKpi('Won value',ds.won_value),buildKpi('Due today',ds.due_today));}
+  if($('deal-count-label'))$('deal-count-label').textContent=ds.total+' total';
   const deals=$('suite-deals');
   if(deals){
     deals.replaceChildren();
-    if(!(s.deals||[]).length)deals.append(node('p','muted','No deals yet.'));
-    for(const d of (s.deals||[]).slice(0,8)){
-      const row=node('article','item-row'),body=node('div','item-body');
-      body.append(node('h4','',`#${d.id} [${d.stage}] ${d.name}`),node('p','muted',`${d.company||'n/a'} · Value ${d.value} · Due ${d.due_date||'unset'}`));
-      row.append(body);deals.append(row);
+    if(!(s.deals||[]).length)deals.append(node('p','muted empty-note','No deals yet. Open "+ Add deal or lead" below.'));
+    for(const d of (s.deals||[]).slice(0,20)){
+      const row=node('article','suite-row'),info=node('div','suite-row-main');
+      info.append(node('h4','',d.name),node('p','muted',`${d.company||'Independent'} · Value ${d.value} · Due ${d.due_date||'unset'}${d.next_action?' · '+d.next_action:''}`));
+      const sel=node('select','inline-select');
+      sel.setAttribute('aria-label','Stage for '+d.name);
+      for(const st of ['lead','contacted','proposal','won','lost']){
+        const opt=new Option(st[0].toUpperCase()+st.slice(1),st,false,d.stage===st);sel.append(opt);
+      }
+      sel.addEventListener('change',async()=>{
+        const r=await fetch('/api/suite/deal/stage',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:d.id,stage:sel.value})}).then(x=>x.json());
+        if(r.ok){setModesMsg(`${d.name} moved to ${sel.value}.`);loadModes(true);}
+      });
+      row.append(info,sel);deals.append(row);
     }
   }
-  const ov=$('suite-overview');
-  if(ov){
-    ov.replaceChildren();
-    ov.append(node('p','muted',`Trading: ${js.total} trades (${js.open} open), win rate ${js.win_rate_pct}%, net PnL ${js.net_pnl}.`));
-    ov.append(node('p','muted',`School: ${(s.notices||[]).length} notice(s)/lesson(s) saved.`));
-    ov.append(node('p','muted',`Study: ${cs.total} flashcards (${cs.due} due, ${cs.mastered} mastered), ${(s.assignments||[]).length} pending exam(s)/assignment(s).`));
+  const kt=$('kpi-trader');
+  if(kt){kt.replaceChildren(buildKpi('Trades',js.total),buildKpi('Open',js.open),buildKpi('Win rate',js.win_rate_pct+'%'),buildKpi('Net PnL',js.net_pnl));}
+  if($('journal-count-label'))$('journal-count-label').textContent=js.total+' logged';
+  const jlist=$('suite-journal');
+  if(jlist){
+    jlist.replaceChildren();
+    if(!(s.journal||[]).length)jlist.append(node('p','muted empty-note','No trades logged yet. Use "+ Log trade" below.'));
+    for(const t of (s.journal||[]).slice(0,20)){
+      const row=node('article','suite-row'),info=node('div','suite-row-main');
+      const pnlTxt=t.pnl!==null&&t.pnl!==undefined?` · PnL ${t.pnl}`:'';
+      info.append(node('h4','',`${t.symbol} · ${t.side.toUpperCase()} (${t.status})`),node('p','muted',`Qty ${t.qty} · Entry ${t.entry} · Stop ${t.stop}${t.strategy?' · '+t.strategy:''}${pnlTxt}`));
+      row.append(info);
+      if(t.status==='open'){
+        const closeBtn=node('button','secondary compact-btn','Close');
+        closeBtn.type='button';
+        closeBtn.addEventListener('click',async()=>{
+          const raw=window.prompt('Exit price for '+t.symbol+':');
+          if(!raw)return;
+          const xp=Number(raw);
+          if(!Number.isFinite(xp)){setModesMsg('Enter a valid exit price.',true);return;}
+          const r=await fetch('/api/suite/journal/close',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:t.id,exit_price:xp})}).then(x=>x.json());
+          if(r.ok){setModesMsg(`Closed ${t.symbol} (PnL ${r.trade.pnl}).`);loadModes(true);}
+        });
+        row.append(closeBtn);
+      }
+      jlist.append(row);
+    }
+  }
+  const notices=s.notices||[];
+  if($('notice-count-label'))$('notice-count-label').textContent=notices.length+' saved';
+  const nlist=$('suite-notices');
+  if(nlist){
+    nlist.replaceChildren();
+    if(!notices.length)nlist.append(node('p','muted empty-note','No circulars or lesson plans yet.'));
+    for(const n of notices.slice(0,20)){
+      const row=node('article','suite-row'),info=node('div','suite-row-main');
+      info.append(node('h4','',`${n.title}`),node('p','muted',`${n.kind} · To: ${n.audience}`));
+      const sel=node('select','inline-select');
+      sel.setAttribute('aria-label','Status for '+n.title);
+      for(const st of ['draft','approved','archived'])sel.append(new Option(st[0].toUpperCase()+st.slice(1),st,false,n.status===st));
+      sel.addEventListener('change',async()=>{
+        const r=await fetch('/api/suite/notice/status',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:n.id,status:sel.value})}).then(x=>x.json());
+        if(r.ok){setModesMsg(`Notice #${n.id} marked ${sel.value}.`);loadModes(true);}
+      });
+      row.append(info,sel);nlist.append(row);
+    }
+  }
+  const ks=$('kpi-student');
+  if(ks){ks.replaceChildren(buildKpi('Cards',cs.total),buildKpi('Due now',cs.due),buildKpi('Mastered',cs.mastered),buildKpi('Pending exams',(s.assignments||[]).length));}
+  if($('card-due-label'))$('card-due-label').textContent=cs.due+' due';
+  const reviewer=$('card-reviewer');
+  if(reviewer){
+    reviewer.replaceChildren();
+    const due=s.cards_due||[];
+    if(!due.length){
+      reviewer.append(node('p','muted empty-note','All caught up! Add a flashcard below to start active recall.'));
+    }else{
+      const c=due[0];
+      const box=node('div','flashcard-box');
+      box.append(node('span','domain-badge',`${c.subject} · Box ${c.box}`),node('h4','',c.question));
+      if(modesCardRevealed){
+        box.append(node('p','flashcard-answer',c.answer));
+        const actions=node('div','flashcard-actions');
+        const miss=node('button','secondary compact-btn','Review again');
+        miss.type='button';
+        miss.addEventListener('click',async()=>{
+          await fetch('/api/suite/card/review',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:c.id,got_it:false})});
+          modesCardRevealed=false;setModesMsg('Moved back to Box 1.');loadModes(true);
+        });
+        const ok=node('button','primary compact-btn','Got it');
+        ok.type='button';
+        ok.addEventListener('click',async()=>{
+          const r=await fetch('/api/suite/card/review',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:c.id,got_it:true})}).then(x=>x.json());
+          modesCardRevealed=false;setModesMsg('Moved to Box '+((r.card&&r.card.box)||'')+'.');loadModes(true);
+        });
+        actions.append(miss,ok);box.append(actions);
+      }else{
+        const show=node('button','secondary compact-btn','Show answer');
+        show.type='button';
+        show.addEventListener('click',()=>{modesCardRevealed=true;renderSuite(s);});
+        box.append(show);
+      }
+      reviewer.append(box);
+    }
+  }
+  const alist=$('suite-assignments');
+  if($('exam-count-label'))$('exam-count-label').textContent=(s.assignments||[]).length+' pending';
+  if(alist){
+    alist.replaceChildren();
+    if(!(s.assignments||[]).length)alist.append(node('p','muted empty-note','No pending exams or assignments.'));
+    for(const a of (s.assignments||[]).slice(0,20)){
+      const row=node('article','suite-row'),info=node('div','suite-row-main');
+      info.append(node('h4','',`${a.subject} — ${a.title}`),node('p','muted',`Priority: ${a.priority} · Due ${a.due_date||'unset'}`));
+      const doneBtn=node('button','secondary compact-btn','Done');
+      doneBtn.type='button';
+      doneBtn.addEventListener('click',async()=>{
+        await fetch('/api/suite/assignment/done',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({id:a.id})});
+        setModesMsg('Marked done: '+a.title);loadModes(true);
+      });
+      row.append(info,doneBtn);alist.append(row);
+    }
   }
   const bk=$('suite-backups');
   if(bk){
     bk.replaceChildren();
-    if(!(s.backups||[]).length)bk.append(node('p','muted','No backups yet. Click Create backup above.'));
-    for(const b of (s.backups||[]).slice(0,10)){
-      bk.append(node('p','muted',`${b.name} (${b.bytes} bytes)`));
+    if(!(s.backups||[]).length)bk.append(node('p','muted empty-note','No backups yet. Click Create backup now above.'));
+    for(const b of (s.backups||[]).slice(0,12)){
+      const row=node('div','suite-row');
+      row.append(node('span','',b.name),node('span','muted',Math.max(1,Math.round((b.bytes||0)/1024))+' KB'));
+      bk.append(row);
     }
   }
 }
+document.querySelectorAll('.modes-tab').forEach(btn=>btn.addEventListener('click',()=>setModesTab(btn.dataset.mtab)));
+document.querySelectorAll('.suite-chip').forEach(btn=>btn.addEventListener('click',()=>setActiveSuitePane(btn.dataset.suite)));
+if($('mode-guide-toggle'))$('mode-guide-toggle').addEventListener('click',()=>{
+  const next=localStorage.getItem('zeno_hide_mode_guide')==='1'?'0':'1';
+  localStorage.setItem('zeno_hide_mode_guide',next);syncGuideToggle();
+});
+if($('risk-calc-form'))$('risk-calc-form').addEventListener('submit',ev=>{
+  ev.preventDefault();
+  const acct=Number($('risk-account').value),rpct=Number($('risk-pct').value),entry=Number($('risk-entry').value),stop=Number($('risk-stop').value),tp=Number($('risk-target').value||0);
+  const dist=Math.abs(entry-stop);
+  const out=$('risk-calc-result');
+  if(!(acct>0&&rpct>0&&dist>0)){out.textContent='Account and risk % must be > 0, and entry must differ from stop.';return;}
+  const riskAmt=acct*(rpct/100),units=riskAmt/dist,side=entry>stop?'Long':'Short';
+  let txt=`${side} · Size: ${units.toFixed(4)} units (value ${(units*entry).toFixed(2)}) · Risk: ${riskAmt.toFixed(2)} (${rpct}%)`;
+  if(tp>0)txt+=` · R:R: ${(Math.abs(tp-entry)/dist).toFixed(2)}`;
+  out.textContent=txt;
+});
 if($('sb-search-form'))$('sb-search-form').addEventListener('submit',async ev=>{ev.preventDefault();renderSecondBrain(await loadSecondBrainData());});
+if($('sb-domain-filter'))$('sb-domain-filter').addEventListener('change',async()=>renderSecondBrain(await loadSecondBrainData()));
 if($('sb-add-form'))$('sb-add-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
   const payload={domain:$('sb-add-domain').value,kind:$('sb-add-kind').value,title:$('sb-add-title').value.trim(),tags:$('sb-add-tags').value.trim(),content:$('sb-add-content').value.trim()};
-  const res=await fetch('/api/second-brain',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify(payload)}).then(r=>r.json());
-  if(res.ok){ev.target.reset();setModesMsg('Saved to Second Brain.');renderSecondBrain(await loadSecondBrainData());}else setModesMsg(res.error||'Could not save.');
+  const res=await fetch('/api/second-brain',{method:'POST',headers:modesHeaders(true),body:JSON.stringify(payload)}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Saved to Second Brain.');renderSecondBrain(await loadSecondBrainData());}else setModesMsg(res.error||'Could not save.',true);
 });
 if($('sb-seed-btn'))$('sb-seed-btn').addEventListener('click',async()=>{
-  const res=await fetch('/api/second-brain/seed',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({pack:'all'})}).then(r=>r.json());
+  const res=await fetch('/api/second-brain/seed',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({pack:'all'})}).then(r=>r.json());
   setModesMsg(`Loaded ${res.added||0} starter framework(s).`);renderSecondBrain(await loadSecondBrainData());
 });
 if($('report-export-btn'))$('report-export-btn').addEventListener('click',async()=>{
-  const m=await fetch('/api/mode',{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json());
-  const sec=(m.active&&m.active!=='default')?m.active:'business';
-  const res=await fetch('/api/report/export',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({section:sec})}).then(r=>r.json());
-  setModesMsg(res.ok?`Report exported: ${res.name||sec}`:(res.error||'Export failed.'));
+  const sec=($('report-section-select')&&$('report-section-select').value)||'business';
+  const res=await fetch('/api/report/export',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({section:sec})}).then(r=>r.json());
+  setModesMsg(res.ok?`Report exported: ${res.name||sec}`:(res.error||'Export failed.'),!res.ok);
 });
 if($('backup-create-btn'))$('backup-create-btn').addEventListener('click',async()=>{
-  const res=await fetch('/api/backup/create',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:'{}'}).then(r=>r.json());
-  setModesMsg(res.ok?`Backup created: ${res.name}`:(res.error||'Backup failed.'));loadModes();
+  const res=await fetch('/api/backup/create',{method:'POST',headers:modesHeaders(true),body:'{}'}).then(r=>r.json());
+  setModesMsg(res.ok?`Backup created: ${res.name}`:(res.error||'Backup failed.'),!res.ok);loadModes(true);
 });
 if($('suite-deal-form'))$('suite-deal-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
-  const res=await fetch('/api/suite/deal',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({name:$('deal-name').value,company:$('deal-company').value,value:Number($('deal-value').value||0),due_date:$('deal-due').value,next_action:$('deal-next').value})}).then(r=>r.json());
-  if(res.ok){ev.target.reset();setModesMsg('Deal added.');loadModes();}else setModesMsg(res.error||'Could not add deal.');
+  const res=await fetch('/api/suite/deal',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({name:$('deal-name').value,company:$('deal-company').value,value:Number($('deal-value').value||0),due_date:$('deal-due').value,next_action:$('deal-next').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Deal saved.');loadModes(true);}else setModesMsg(res.error||'Could not save deal.',true);
+});
+if($('suite-journal-form'))$('suite-journal-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const res=await fetch('/api/suite/journal',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({symbol:$('j-symbol').value,side:$('j-side').value,entry:Number($('j-entry').value),stop:Number($('j-stop').value),qty:Number($('j-qty').value),strategy:$('j-strategy').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Trade logged.');loadModes(true);}else setModesMsg(res.error||'Could not log trade.',true);
 });
 if($('suite-notice-form'))$('suite-notice-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
-  const res=await fetch('/api/suite/notice',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({kind:'circular',title:$('notice-title').value,audience:$('notice-audience').value,body:$('notice-body').value})}).then(r=>r.json());
-  if(res.ok){ev.target.reset();setModesMsg('Draft circular saved.');loadModes();}else setModesMsg(res.error||'Could not save circular.');
+  const res=await fetch('/api/suite/notice',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({kind:$('notice-kind').value,title:$('notice-title').value,audience:$('notice-audience').value,body:$('notice-body').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Draft saved.');loadModes(true);}else setModesMsg(res.error||'Could not save draft.',true);
 });
 if($('suite-card-form'))$('suite-card-form').addEventListener('submit',async ev=>{
   ev.preventDefault();
-  const res=await fetch('/api/suite/card',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({subject:$('card-subject').value||'General',question:$('card-question').value,answer:$('card-answer').value})}).then(r=>r.json());
-  if(res.ok){ev.target.reset();setModesMsg('Flashcard added.');loadModes();}else setModesMsg(res.error||'Could not add flashcard.');
+  const res=await fetch('/api/suite/card',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({subject:$('card-subject').value||'General',question:$('card-question').value,answer:$('card-answer').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Flashcard added.');loadModes(true);}else setModesMsg(res.error||'Could not add flashcard.',true);
+});
+if($('suite-exam-form'))$('suite-exam-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const res=await fetch('/api/suite/assignment',{method:'POST',headers:modesHeaders(true),body:JSON.stringify({subject:$('exam-subject').value||'General',title:$('exam-title').value,due_date:$('exam-due').value,priority:$('exam-priority').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Exam/assignment added.');loadModes(true);}else setModesMsg(res.error||'Could not add item.',true);
 });
 queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();connectEventStream();});
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);
