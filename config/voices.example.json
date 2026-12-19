@@ -1,7 +1,7 @@
 {
-  "zeno_jarvis": {
-    "label": "Jarvis",
-    "description": "British male \u00b7 Ryan. Calm, clear delivery inspired by a cinematic assistant.",
+  "zeno_oliver": {
+    "label": "Oliver",
+    "description": "British male \u00b7 Oliver. Calm, clear delivery.",
     "edge_voice": "en-GB-OliverNeural",
     "sapi_voice": "Microsoft George",
     "engine": "edge",
@@ -30,9 +30,9 @@
       "espeak"
     ]
   },
-  "zeno_friday": {
-    "label": "Friday",
-    "description": "Irish female \u00b7 Emily. Direct, natural delivery inspired by a cinematic assistant.",
+  "zeno_emily": {
+    "label": "Emily",
+    "description": "Irish female \u00b7 Emily. Direct, natural delivery.",
     "edge_voice": "en-IE-EmilyNeural",
     "sapi_voice": "Microsoft Zira Desktop",
     "engine": "edge",

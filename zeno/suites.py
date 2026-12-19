@@ -1,0 +1,610 @@
+"""Operational suites for Business/Founders, Traders, School Management, and Students.
+
+Uses its own SQLite database (data/workspace_suite.sqlite3) with short-lived
+connections so Windows never hits locked-file cleanup errors and every tool
+persists real structured data instead of flat chat notes.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import re
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
+from .config import DATA_DIR
+
+DEAL_STAGES = ("lead", "contacted", "proposal", "won", "lost")
+NOTICE_KINDS = ("circular", "notice", "lesson", "event")
+NOTICE_STATUSES = ("draft", "approved", "archived")
+LEITNER_DAYS = {1: 1, 2: 3, 3: 7, 4: 14, 5: 30}
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS deals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    company TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT 'lead',
+    value REAL NOT NULL DEFAULT 0.0,
+    next_action TEXT NOT NULL DEFAULT '',
+    due_date TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trade_journal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    entry REAL NOT NULL,
+    stop REAL NOT NULL,
+    target REAL,
+    qty REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    exit_price REAL,
+    pnl REAL,
+    strategy TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    closed_at REAL
+);
+CREATE TABLE IF NOT EXISTS school_notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL DEFAULT 'notice',
+    title TEXT NOT NULL,
+    audience TEXT NOT NULL DEFAULT 'All',
+    body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS flashcards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL DEFAULT 'General',
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    box INTEGER NOT NULL DEFAULT 1,
+    next_review_at REAL NOT NULL,
+    reviews INTEGER NOT NULL DEFAULT 0,
+    correct INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS assignments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL DEFAULT 'General',
+    title TEXT NOT NULL,
+    due_date TEXT NOT NULL DEFAULT '',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'pending',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+"""
+
+
+def position_size(
+    account: float,
+    risk_pct: float,
+    entry: float,
+    stop: float,
+    target: float | None = None,
+) -> dict:
+    """Exact risk-based position sizing (simulation/planning math only)."""
+    acct = float(account)
+    rpct = float(risk_pct)
+    ep = float(entry)
+    sp = float(stop)
+    if acct <= 0 or rpct <= 0 or rpct > 100:
+        return {"ok": False, "detail": "Account must be > 0 and risk % must be between 0 and 100."}
+    stop_dist = abs(ep - sp)
+    if stop_dist <= 0:
+        return {"ok": False, "detail": "Entry and stop price must be different."}
+    risk_amount = acct * (rpct / 100.0)
+    qty = risk_amount / stop_dist
+    notional = qty * ep
+    stop_pct = (stop_dist / ep * 100.0) if ep else 0.0
+    out = {
+        "ok": True,
+        "side": "long" if ep > sp else "short",
+        "account": round(acct, 2),
+        "risk_pct": round(rpct, 2),
+        "risk_amount": round(risk_amount, 2),
+        "entry": ep,
+        "stop": sp,
+        "stop_distance": round(stop_dist, 6),
+        "stop_pct": round(stop_pct, 2),
+        "units": round(qty, 6),
+        "position_value": round(notional, 2),
+    }
+    if target is not None and float(target) > 0:
+        tp = float(target)
+        reward_dist = abs(tp - ep)
+        out["target"] = tp
+        out["reward_amount"] = round(reward_dist * qty, 2)
+        out["risk_reward"] = round(reward_dist / stop_dist, 2)
+    return out
+
+
+def draft_circular(
+    title: str,
+    audience: str,
+    body: str,
+    *,
+    date_str: str = "",
+    sender: str = "School Administration",
+) -> str:
+    when = (date_str or "").strip() or date.today().isoformat()
+    return (
+        f"CIRCULAR / NOTICE\n"
+        f"Date: {when}\n"
+        f"To: {audience.strip() or 'All Students & Parents'}\n"
+        f"Subject: {title.strip()}\n\n"
+        f"{body.strip()}\n\n"
+        f"Issued by: {sender.strip() or 'School Administration'}\n"
+        f"Status: DRAFT — review and approve before distribution."
+    )
+
+
+def draft_lesson_plan(subject: str, topic: str, grade: str, duration_min: int = 45) -> str:
+    mins = max(15, min(180, int(duration_min or 45)))
+    intro = max(5, mins // 9)
+    core = max(10, mins // 3)
+    practice = max(10, mins // 3)
+    wrap = max(5, mins - intro - core - practice)
+    return (
+        f"LESSON PLAN — {subject.strip()}: {topic.strip()} (Grade {grade.strip()})\n"
+        f"Duration: {mins} minutes\n\n"
+        f"1. Hook & Prior Recall ({intro} min)\n"
+        f"   - Ask 1 quick question linking last class to {topic.strip()}.\n"
+        f"2. Core Concept ({core} min)\n"
+        f"   - Explain key principles of {topic.strip()} and walk through 1 worked example.\n"
+        f"3. Guided Practice ({practice} min)\n"
+        f"   - Students solve 2–3 graduated exercises individually or in pairs.\n"
+        f"4. Exit Check & Next Step ({wrap} min)\n"
+        f"   - 2-question quick check to verify mastery; assign focused follow-up practice."
+    )
+
+
+def attendance_summary(records_text: str) -> dict:
+    """Summarize CSV lines `Name,Status` (present/absent/late) without inventing data."""
+    rows = list(csv.reader(io.StringIO((records_text or "").replace(";", "\n"))))
+    present = absent = late = 0
+    absent_names: list[str] = []
+    for row in rows:
+        if len(row) < 2:
+            continue
+        name = row[0].strip()
+        status = row[1].strip().lower()
+        if not name or name.lower() in ("name", "student"):
+            continue
+        if status in ("p", "present"):
+            present += 1
+        elif status in ("a", "absent"):
+            absent += 1
+            absent_names.append(name)
+        elif status in ("l", "late"):
+            late += 1
+    total = present + absent + late
+    if total == 0:
+        return {"ok": False, "detail": "No valid rows found. Format: Name,P|A|L per line or separated by ';'."}
+    pct = round(((present + late) / total) * 100.0, 1)
+    return {
+        "ok": True,
+        "total": total,
+        "present": present,
+        "absent": absent,
+        "late": late,
+        "attendance_pct": pct,
+        "absent_names": absent_names,
+    }
+
+
+def parse_cards_from_text(text: str) -> list[tuple[str, str]]:
+    """Deterministically extract Q/A or Term: Definition pairs from notes."""
+    pairs: list[tuple[str, str]] = []
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        m_q = re.match(r"^(?:Q|Question)\s*[:.-]\s*(.+)$", ln, re.I)
+        if m_q and i + 1 < len(lines):
+            m_a = re.match(r"^(?:A|Answer)\s*[:.-]\s*(.+)$", lines[i + 1], re.I)
+            if m_a:
+                pairs.append((m_q.group(1).strip(), m_a.group(1).strip()))
+                i += 2
+                continue
+        if ":" in ln and not ln.startswith(("http://", "https://")):
+            left, right = ln.split(":", 1)
+            if 2 <= len(left.strip()) <= 100 and 3 <= len(right.strip()) <= 400:
+                pairs.append((f"What is {left.strip()}?", right.strip()))
+        i += 1
+    return pairs[:50]
+
+
+class WorkspaceSuite:
+    """Persistent operational suites backed by workspace_suite.sqlite3."""
+
+    def __init__(self, db_path: Path | str | None = None):
+        self._is_memory = str(db_path) == ":memory:"
+        self.db_path = Path(":memory:") if self._is_memory else (
+            Path(db_path) if db_path is not None else DATA_DIR / "workspace_suite.sqlite3"
+        )
+        if not self._is_memory:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._mem_conn = (
+            sqlite3.connect(":memory:", check_same_thread=False) if self._is_memory else None
+        )
+        if self._mem_conn is not None:
+            self._mem_conn.row_factory = sqlite3.Row
+        with self._connect() as conn:
+            conn.executescript(_SCHEMA)
+
+    @contextmanager
+    def _connect(self):
+        with self._lock:
+            if self._mem_conn is not None:
+                yield self._mem_conn
+                self._mem_conn.commit()
+                return
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                yield conn
+                conn.commit()
+            finally:
+                conn.close()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._mem_conn is not None:
+                try:
+                    self._mem_conn.close()
+                except Exception:
+                    pass
+                self._mem_conn = None
+
+    # ── Business / CRM pipeline ─────────────────────────────────────────────
+
+    def deal_add(
+        self,
+        name: str,
+        company: str = "",
+        value: float = 0.0,
+        due_date: str = "",
+        next_action: str = "",
+        stage: str = "lead",
+        notes: str = "",
+    ) -> int:
+        clean_name = (name or "").strip()[:160]
+        if not clean_name:
+            raise ValueError("Deal or contact name is required.")
+        st = (stage or "lead").strip().lower()
+        if st not in DEAL_STAGES:
+            st = "lead"
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO deals(name, company, stage, value, next_action, due_date, notes, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (clean_name, (company or "").strip()[:120], st, max(0.0, float(value or 0)),
+                 (next_action or "").strip()[:240], (due_date or "").strip()[:20],
+                 (notes or "").strip()[:600], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def deal_update_stage(self, deal_id: int, stage: str) -> bool:
+        st = (stage or "").strip().lower()
+        if st not in DEAL_STAGES:
+            raise ValueError(f"Stage must be one of: {', '.join(DEAL_STAGES)}.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE deals SET stage=?, updated_at=? WHERE id=?",
+                (st, time.time(), int(deal_id)),
+            )
+            return cur.rowcount > 0
+
+    def deal_list(self, stage: str | None = None, limit: int = 40) -> list[dict]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if stage:
+                rows = conn.execute(
+                    "SELECT * FROM deals WHERE stage=? ORDER BY updated_at DESC LIMIT ?",
+                    (stage.strip().lower(), lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM deals ORDER BY updated_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def deal_due(self, today: str | None = None) -> list[dict]:
+        cutoff = today or date.today().isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM deals WHERE stage NOT IN ('won','lost') "
+                "AND due_date != '' AND due_date <= ? ORDER BY due_date ASC",
+                (cutoff,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def deal_summary(self) -> dict:
+        deals = self.deal_list(limit=200)
+        by_stage = {s: 0 for s in DEAL_STAGES}
+        open_value = won_value = 0.0
+        for d in deals:
+            by_stage[d["stage"]] = by_stage.get(d["stage"], 0) + 1
+            if d["stage"] == "won":
+                won_value += float(d["value"])
+            elif d["stage"] != "lost":
+                open_value += float(d["value"])
+        return {
+            "total": len(deals),
+            "by_stage": by_stage,
+            "open_value": round(open_value, 2),
+            "won_value": round(won_value, 2),
+            "due_today": len(self.deal_due()),
+        }
+
+    # ── Trading Journal ─────────────────────────────────────────────────────
+
+    def journal_log(
+        self,
+        symbol: str,
+        side: str,
+        entry: float,
+        stop: float,
+        qty: float,
+        *,
+        target: float | None = None,
+        strategy: str = "",
+        notes: str = "",
+    ) -> int:
+        sym = (symbol or "").strip().upper()[:20]
+        sd = (side or "").strip().lower()
+        if not sym or sd not in ("long", "short"):
+            raise ValueError("Provide a symbol and side (long or short).")
+        if float(entry) <= 0 or float(qty) <= 0:
+            raise ValueError("Entry price and quantity must be positive.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO trade_journal(symbol, side, entry, stop, target, qty, strategy, notes, created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (sym, sd, float(entry), float(stop), float(target) if target else None,
+                 float(qty), (strategy or "").strip()[:120], (notes or "").strip()[:600], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def journal_close(self, trade_id: int, exit_price: float) -> dict | None:
+        xp = float(exit_price)
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM trade_journal WHERE id=?", (int(trade_id),)).fetchone()
+            if not row:
+                return None
+            sign = 1.0 if row["side"] == "long" else -1.0
+            pnl = round((xp - float(row["entry"])) * float(row["qty"]) * sign, 4)
+            conn.execute(
+                "UPDATE trade_journal SET status='closed', exit_price=?, pnl=?, closed_at=? WHERE id=?",
+                (xp, pnl, time.time(), int(trade_id)),
+            )
+            updated = conn.execute("SELECT * FROM trade_journal WHERE id=?", (int(trade_id),)).fetchone()
+            return dict(updated) if updated else None
+
+    def journal_list(self, status: str | None = None, limit: int = 40) -> list[dict]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM trade_journal WHERE status=? ORDER BY created_at DESC LIMIT ?",
+                    (status.strip().lower(), lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM trade_journal ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def journal_stats(self) -> dict:
+        trades = self.journal_list(limit=200)
+        closed = [t for t in trades if t["status"] == "closed" and t["pnl"] is not None]
+        wins = [t for t in closed if float(t["pnl"]) > 0]
+        losses = [t for t in closed if float(t["pnl"]) < 0]
+        gross_win = sum(float(t["pnl"]) for t in wins)
+        gross_loss = abs(sum(float(t["pnl"]) for t in losses))
+        net = sum(float(t["pnl"]) for t in closed)
+        return {
+            "total": len(trades),
+            "open": sum(1 for t in trades if t["status"] == "open"),
+            "closed": len(closed),
+            "win_rate_pct": round((len(wins) / len(closed) * 100.0), 1) if closed else 0.0,
+            "net_pnl": round(net, 2),
+            "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (None if gross_win == 0 else float("inf")),
+        }
+
+    # ── School Management & Teachers ────────────────────────────────────────
+
+    def notice_save(self, kind: str, title: str, audience: str, body: str) -> int:
+        knd = (kind or "notice").strip().lower()
+        if knd not in NOTICE_KINDS:
+            knd = "notice"
+        clean_title = (title or "").strip()[:180]
+        clean_body = (body or "").strip()[:8000]
+        if not clean_title or not clean_body:
+            raise ValueError("Title and body are required.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO school_notices(kind, title, audience, body, status, created_at) "
+                "VALUES (?,?,?,?,'draft',?)",
+                (knd, clean_title, (audience or "All").strip()[:120], clean_body, time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def notice_list(self, limit: int = 30) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM school_notices ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(100, int(limit))),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def notice_set_status(self, notice_id: int, status: str) -> bool:
+        st = (status or "").strip().lower()
+        if st not in NOTICE_STATUSES:
+            raise ValueError(f"Status must be one of: {', '.join(NOTICE_STATUSES)}.")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE school_notices SET status=? WHERE id=?", (st, int(notice_id))
+            )
+            return cur.rowcount > 0
+
+    # ── Student Flashcards & Assignments ────────────────────────────────────
+
+    def card_add(self, subject: str, question: str, answer: str) -> int:
+        q = (question or "").strip()[:400]
+        a = (answer or "").strip()[:800]
+        if not q or not a:
+            raise ValueError("Question and answer are required.")
+        now = time.time()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO flashcards(subject, question, answer, box, next_review_at, created_at) "
+                "VALUES (?,?,?,1,?,?)",
+                ((subject or "General").strip()[:80], q, a, now, now),
+            )
+            return int(cur.lastrowid)
+
+    def card_due(self, subject: str | None = None, limit: int = 10, now: float | None = None) -> list[dict]:
+        ts = time.time() if now is None else float(now)
+        lim = max(1, min(50, int(limit)))
+        with self._connect() as conn:
+            if subject:
+                rows = conn.execute(
+                    "SELECT * FROM flashcards WHERE lower(subject)=? AND next_review_at <= ? "
+                    "ORDER BY box ASC, next_review_at ASC LIMIT ?",
+                    (subject.strip().lower(), ts, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM flashcards WHERE next_review_at <= ? "
+                    "ORDER BY box ASC, next_review_at ASC LIMIT ?",
+                    (ts, lim),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def card_review(self, card_id: int, got_it: bool, now: float | None = None) -> dict | None:
+        ts = time.time() if now is None else float(now)
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM flashcards WHERE id=?", (int(card_id),)).fetchone()
+            if not row:
+                return None
+            new_box = min(5, int(row["box"]) + 1) if got_it else 1
+            next_due = ts + LEITNER_DAYS[new_box] * 86400
+            conn.execute(
+                "UPDATE flashcards SET box=?, next_review_at=?, reviews=reviews+1, correct=correct+? WHERE id=?",
+                (new_box, next_due, 1 if got_it else 0, int(card_id)),
+            )
+            updated = conn.execute("SELECT * FROM flashcards WHERE id=?", (int(card_id),)).fetchone()
+            return dict(updated) if updated else None
+
+    def card_stats(self, now: float | None = None) -> dict:
+        ts = time.time() if now is None else float(now)
+        with self._connect() as conn:
+            total = int(conn.execute("SELECT COUNT(*) FROM flashcards").fetchone()[0])
+            due = int(conn.execute("SELECT COUNT(*) FROM flashcards WHERE next_review_at <= ?", (ts,)).fetchone()[0])
+            mastered = int(conn.execute("SELECT COUNT(*) FROM flashcards WHERE box >= 4").fetchone()[0])
+        return {"total": total, "due": due, "mastered": mastered}
+
+    def assignment_add(self, subject: str, title: str, due_date: str = "", priority: str = "normal", notes: str = "") -> int:
+        clean_title = (title or "").strip()[:180]
+        if not clean_title:
+            raise ValueError("Assignment or exam title is required.")
+        prio = (priority or "normal").strip().lower()
+        if prio not in ("low", "normal", "high"):
+            prio = "normal"
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO assignments(subject, title, due_date, priority, status, notes, created_at) "
+                "VALUES (?,?,?,?,'pending',?,?)",
+                ((subject or "General").strip()[:80], clean_title, (due_date or "").strip()[:20],
+                 prio, (notes or "").strip()[:400], time.time()),
+            )
+            return int(cur.lastrowid)
+
+    def assignment_done(self, assignment_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE assignments SET status='done' WHERE id=?", (int(assignment_id),)
+            )
+            return cur.rowcount > 0
+
+    def assignment_list(self, include_done: bool = False, limit: int = 40) -> list[dict]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if include_done:
+                rows = conn.execute(
+                    "SELECT * FROM assignments ORDER BY status DESC, due_date ASC LIMIT ?", (lim,)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM assignments WHERE status='pending' ORDER BY due_date ASC, created_at ASC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ── Reports ─────────────────────────────────────────────────────────────
+
+    def report_markdown(self, section: str, second_brain=None) -> str:
+        key = (section or "business").strip().lower()
+        if key == "business":
+            ds = self.deal_summary()
+            deals = self.deal_list(limit=30)
+            lines = [
+                f"- Total deals: {ds['total']} (Open value: {ds['open_value']}, Won value: {ds['won_value']})",
+                f"- Follow-ups due today or overdue: {ds['due_today']}",
+                "",
+            ]
+            for d in deals:
+                lines.append(f"- #{d['id']} [{d['stage']}] **{d['name']}** ({d['company'] or 'n/a'}) — value {d['value']} | due {d['due_date'] or 'unset'} | {d['next_action']}")
+            if second_brain is not None:
+                lines.extend(["", "## Business Knowledge (Second Brain)", second_brain.format_markdown("business")])
+            return "\n".join(lines)
+        if key == "trader":
+            js = self.journal_stats()
+            trades = self.journal_list(limit=30)
+            lines = [
+                f"- Trades: {js['total']} ({js['open']} open, {js['closed']} closed)",
+                f"- Win rate: {js['win_rate_pct']}% | Net PnL: {js['net_pnl']} | Profit factor: {js['profit_factor']}",
+                "",
+            ]
+            for t in trades:
+                lines.append(f"- #{t['id']} [{t['status']}] {t['symbol']} {t['side']} qty={t['qty']} entry={t['entry']} stop={t['stop']} pnl={t['pnl']}")
+            if second_brain is not None:
+                lines.extend(["", "## Trading Knowledge (Second Brain)", second_brain.format_markdown("trading")])
+            return "\n".join(lines)
+        if key == "school":
+            notices = self.notice_list(limit=30)
+            lines = [f"- Notices/circulars/lessons saved: {len(notices)}", ""]
+            for n in notices:
+                lines.append(f"- #{n['id']} [{n['kind']}/{n['status']}] **{n['title']}** (To: {n['audience']})")
+            if second_brain is not None:
+                lines.extend(["", "## School Policy & Admin (Second Brain)", second_brain.format_markdown("admin")])
+            return "\n".join(lines)
+        if key == "student":
+            cs = self.card_stats()
+            exams = self.assignment_list(include_done=False, limit=30)
+            lines = [
+                f"- Flashcards: {cs['total']} total, {cs['due']} due, {cs['mastered']} mastered (Box 4–5)",
+                f"- Pending assignments/exams: {len(exams)}",
+                "",
+            ]
+            for e in exams:
+                lines.append(f"- #{e['id']} [{e['priority']}] **{e['subject']}** — {e['title']} (due: {e['due_date'] or 'unset'})")
+            if second_brain is not None:
+                lines.extend(["", "## Study Notes (Second Brain)", second_brain.format_markdown("study")])
+            return "\n".join(lines)
+        if second_brain is not None:
+            return second_brain.format_markdown(None if key == "brain2" else key)
+        return "No report data available."

@@ -92,8 +92,23 @@ HELP = """Commands:
 
 
 class Brain:
-    def __init__(self, memory: Memory | None = None):
+    def __init__(self, memory: Memory | None = None, second_brain=None, suite=None):
         self.memory = memory or Memory()
+        is_mem = str(self.memory.db_path) == ":memory:"
+        if second_brain is not None:
+            self.second_brain = second_brain
+        else:
+            from .second_brain import SecondBrain
+
+            sb_path = ":memory:" if is_mem else self.memory.db_path.parent / "domain_brain.sqlite3"
+            self.second_brain = SecondBrain(sb_path, seed=True)
+        if suite is not None:
+            self.suite = suite
+        else:
+            from .suites import WorkspaceSuite
+
+            st_path = ":memory:" if is_mem else self.memory.db_path.parent / "workspace_suite.sqlite3"
+            self.suite = WorkspaceSuite(st_path)
         # Companion mode speaks by default; `voice off` still overrides it.
         try:
             from .config import companion_settings
@@ -172,7 +187,17 @@ class Brain:
                  if word not in _CONVERSATION_STOP_WORDS][:10]
         recalled = self.memory.recall(" ".join(terms), limit=recall_limit) if terms else []
         profile = self.memory.companion_details()
-        sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile}.values())
+        from .modes import get_mode
+
+        active_mode = get_mode()
+        domain_sources = []
+        try:
+            domain_sources = self.second_brain.context_for(
+                user_text, preferred_domains=active_mode.domains, limit=4
+            )
+        except Exception:
+            domain_sources = []
+        sources = list({(fact["source"], fact["text"]): fact for fact in recalled + profile + domain_sources}.values())
         older_turns = self.memory.recall_turns(user_text, limit=older_limit, thread_id=thread_id)
         recent_turns = self.memory.recent_turns(limit=turn_limit, thread_id=thread_id)
         sources.extend({"text": item["text"], "source": f"Attachment: {item['name']}"}
@@ -228,6 +253,8 @@ class Brain:
                     pass
         block = sources_block(sources)
         system = load_system_prompt()
+        if active_mode.prompt_hint:
+            system = f"{system}\n\n{active_mode.prompt_hint}"
         if use_screen:
             user_prompt = (
                 f"SOURCES:\n{block or '(none)'}\n\n"
@@ -277,10 +304,11 @@ class Brain:
             purpose = routing_purpose(user_text)
             early = current_speech.get() if purpose == "chat" and not use_screen and not attachments else None
             use_tools = (
-                early is None and not use_screen and not attachments
+                not use_screen and not attachments
                 and needs_tool_support(user_text)
             )
-            token = reply_text_sink.set(early.feed if early else None)
+            stream_sink = early.feed if (early and not use_tools) else None
+            token = reply_text_sink.set(stream_sink)
             try:
                 with reply_budget(60 if purpose == "chat" else None):
                     if use_tools:
@@ -299,9 +327,18 @@ class Brain:
                     followup = (
                         f"{user_prompt}\n\nTOOL RESULTS:\n"
                         + "\n".join(tool_notes)
-                        + "\n\nAnswer the user's request naturally using the tool results above."
+                        + "\n\nAnswer the user's request directly and naturally using the tool results above. "
+                        "Add a brief useful next suggestion or one specific follow-up question when helpful."
                     )
-                    res = call_brain(followup, system=system, purpose=purpose)
+                    ftoken = reply_text_sink.set(early.feed if early else None)
+                    try:
+                        res = call_brain(followup, system=system, purpose=purpose)
+                    except ProviderError:
+                        res = {"content": "\n".join(tool_notes)}
+                    finally:
+                        reply_text_sink.reset(ftoken)
+            elif early and use_tools and res.get("content"):
+                early.feed(str(res.get("content") or ""))
             logging.getLogger(__name__).debug(
                 "chat provider answered in %.2fs (purpose=%s, emotion=%s)",
                 time.perf_counter() - _chat_started, purpose, _emotion)
@@ -680,6 +717,328 @@ class Brain:
             from .research import answer_from_web
 
             return answer_from_web(match[1], search=scout, answer=call_brain)
+        from .modes import format_mode_status, get_mode, parse_mode_command, set_active_mode
+
+        if low in ("mode", "modes", "which mode", "current mode"):
+            return format_mode_status()
+        target_mode = parse_mode_command(t)
+        if target_mode is not None:
+            mode = set_active_mode(target_mode)
+            if mode.id in ("school", "student"):
+                try:
+                    self.second_brain.seed_pack(mode.id)
+                except Exception:
+                    pass
+            return (
+                f"{mode.label} mode is active. {mode.tagline}\n"
+                f"Quick commands: {' | '.join(mode.quick_commands)}"
+            )
+        if low in ("crm", "deals"):
+            ds = self.suite.deal_summary()
+            rows = self.suite.deal_list(limit=15)
+            lines = [
+                f"CRM Pipeline: {ds['total']} deals | open {ds['open_value']} | won {ds['won_value']} | due today/overdue: {ds['due_today']}"
+            ]
+            lines.extend(
+                f"• #{d['id']} [{d['stage']}] {d['name']} ({d['company'] or 'n/a'}) — {d['value']} | due {d['due_date'] or 'unset'} | {d['next_action']}"
+                for d in rows
+            )
+            return "\n".join(lines) if rows else lines[0] + "\nAdd one with: deal add <name> | <company> | <value> | <YYYY-MM-DD> | <next_action>"
+        if low == "deal due":
+            rows = self.suite.deal_due()
+            if not rows:
+                return "No deal follow-ups due today or overdue."
+            return "\n".join(
+                f"• #{d['id']} [{d['stage']}] {d['name']} — due {d['due_date']} | {d['next_action']}"
+                for d in rows
+            )
+        if low.startswith("deal add "):
+            parts = [p.strip() for p in t[9:].split("|")]
+            if not parts or not parts[0]:
+                return "Usage: deal add <name> | <company> | <value> | <YYYY-MM-DD> | <next_action>"
+            try:
+                val = float(parts[2]) if len(parts) > 2 and parts[2] else 0.0
+                did = self.suite.deal_add(
+                    parts[0],
+                    parts[1] if len(parts) > 1 else "",
+                    val,
+                    parts[3] if len(parts) > 3 else "",
+                    parts[4] if len(parts) > 4 else "",
+                )
+                return f"Deal #{did} saved: {parts[0]} ({val})."
+            except (TypeError, ValueError) as exc:
+                return str(exc)
+        if low.startswith("deal stage "):
+            bits = t[11:].split()
+            if len(bits) < 2 or not bits[0].isdigit():
+                return "Usage: deal stage <id> <lead|contacted|proposal|won|lost>"
+            try:
+                ok = self.suite.deal_update_stage(int(bits[0]), bits[1])
+                return f"Deal #{bits[0]} moved to {bits[1].lower()}." if ok else f"Deal #{bits[0]} not found."
+            except ValueError as exc:
+                return str(exc)
+        if low.startswith("risk "):
+            from .suites import position_size
+
+            bits = t[5:].split()
+            if len(bits) < 4:
+                return "Usage: risk <account> <risk%> <entry> <stop> [target]"
+            try:
+                r = position_size(
+                    float(bits[0]), float(bits[1]), float(bits[2]), float(bits[3]),
+                    float(bits[4]) if len(bits) > 4 else None,
+                )
+            except ValueError:
+                return "All risk calculator inputs must be numbers."
+            if not r.get("ok"):
+                return str(r.get("detail"))
+            rr = f" | R:R {r['risk_reward']}" if "risk_reward" in r else ""
+            return (
+                f"Position size ({r['side']}): {r['units']} units (value {r['position_value']}) | "
+                f"risk {r['risk_amount']} ({r['risk_pct']}%) | stop {r['stop_pct']}%{rr}. Planning math only."
+            )
+        if low == "journal":
+            js = self.suite.journal_stats()
+            rows = self.suite.journal_list(limit=15)
+            lines = [
+                f"Trade Journal: {js['total']} ({js['open']} open, {js['closed']} closed) | "
+                f"win rate {js['win_rate_pct']}% | net PnL {js['net_pnl']} | PF {js['profit_factor']}"
+            ]
+            lines.extend(
+                f"• #{x['id']} [{x['status']}] {x['symbol']} {x['side']} qty={x['qty']} entry={x['entry']} stop={x['stop']} pnl={x['pnl']}"
+                for x in rows
+            )
+            return "\n".join(lines) if rows else lines[0] + "\nLog one with: journal add <symbol> <long|short> <entry> <stop> <qty> [strategy]"
+        if low.startswith("journal add "):
+            bits = t[12:].split(None, 5)
+            if len(bits) < 5:
+                return "Usage: journal add <symbol> <long|short> <entry> <stop> <qty> [strategy]"
+            try:
+                tid = self.suite.journal_log(
+                    bits[0], bits[1], float(bits[2]), float(bits[3]), float(bits[4]),
+                    strategy=bits[5] if len(bits) > 5 else "",
+                )
+                return f"Trade #{tid} logged ({bits[0].upper()} {bits[1].lower()})."
+            except ValueError as exc:
+                return str(exc)
+        if low.startswith("journal close "):
+            bits = t[14:].split()
+            if len(bits) < 2 or not bits[0].isdigit():
+                return "Usage: journal close <id> <exit_price>"
+            try:
+                closed = self.suite.journal_close(int(bits[0]), float(bits[1]))
+            except ValueError:
+                return "Exit price must be a number."
+            if not closed:
+                return f"Trade #{bits[0]} not found."
+            return f"Trade #{closed['id']} closed @ {closed['exit_price']} — PnL {closed['pnl']}."
+        if low.startswith("circular "):
+            from .suites import draft_circular
+
+            parts = [p.strip() for p in t[9:].split("|")]
+            if len(parts) < 3:
+                return "Usage: circular <title> | <audience> | <body>"
+            body = draft_circular(parts[0], parts[1], parts[2])
+            nid = self.suite.notice_save("circular", parts[0], parts[1], body)
+            return f"Draft circular #{nid} saved:\n\n{body}"
+        if low.startswith("lesson "):
+            from .suites import draft_lesson_plan
+
+            parts = [p.strip() for p in t[7:].split("|")]
+            if len(parts) < 3:
+                return "Usage: lesson <subject> | <topic> | <grade> [| minutes]"
+            mins = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 45
+            body = draft_lesson_plan(parts[0], parts[1], parts[2], mins)
+            nid = self.suite.notice_save("lesson", f"{parts[0]}: {parts[1]}", f"Grade {parts[2]}", body)
+            return f"Lesson plan #{nid} saved:\n\n{body}"
+        if low == "notices":
+            rows = self.suite.notice_list(limit=20)
+            if not rows:
+                return "No school notices or lesson plans saved yet."
+            return "\n".join(f"• #{n['id']} [{n['kind']}/{n['status']}] {n['title']} (To: {n['audience']})" for n in rows)
+        if low.startswith("notice status "):
+            bits = t[14:].split()
+            if len(bits) < 2 or not bits[0].isdigit():
+                return "Usage: notice status <id> <draft|approved|archived>"
+            try:
+                ok = self.suite.notice_set_status(int(bits[0]), bits[1])
+                return f"Notice #{bits[0]} set to {bits[1].lower()}." if ok else f"Notice #{bits[0]} not found."
+            except ValueError as exc:
+                return str(exc)
+        if low.startswith("attendance "):
+            from .suites import attendance_summary
+
+            r = attendance_summary(t[11:])
+            if not r.get("ok"):
+                return str(r.get("detail"))
+            abs_txt = ", ".join(r["absent_names"]) if r["absent_names"] else "none"
+            return (
+                f"Attendance: {r['present']} present, {r['late']} late, {r['absent']} absent "
+                f"out of {r['total']} ({r['attendance_pct']}%). Absent: {abs_txt}."
+            )
+        if low == "cards":
+            cs = self.suite.card_stats()
+            return f"Flashcards: {cs['total']} total | {cs['due']} due now | {cs['mastered']} mastered (Box 4–5)."
+        if low == "card due" or low.startswith("card due "):
+            subj = t[8:].strip() or None
+            due = self.suite.card_due(subject=subj, limit=5)
+            if not due:
+                return "No flashcards due right now."
+            return "\n".join(
+                f"• #{c['id']} [{c['subject']} · Box {c['box']}] Q: {c['question']} | A: {c['answer']}"
+                for c in due
+            )
+        if low.startswith("card add "):
+            parts = [p.strip() for p in t[9:].split("|")]
+            if len(parts) < 3:
+                return "Usage: card add <subject> | <question> | <answer>"
+            try:
+                cid = self.suite.card_add(parts[0], parts[1], parts[2])
+                return f"Flashcard #{cid} added to {parts[0]}."
+            except ValueError as exc:
+                return str(exc)
+        if low.startswith("card review "):
+            bits = t[12:].split()
+            if len(bits) < 2 or not bits[0].isdigit():
+                return "Usage: card review <id> <yes|no>"
+            got_it = bits[1].lower() in ("yes", "y", "true", "correct", "pass", "got")
+            updated = self.suite.card_review(int(bits[0]), got_it)
+            if not updated:
+                return f"Flashcard #{bits[0]} not found."
+            return f"Card #{updated['id']} moved to Box {updated['box']}."
+        if low.startswith("card import "):
+            from .suites import parse_cards_from_text
+
+            parts = t[12:].split("|", 1)
+            if len(parts) < 2:
+                return "Usage: card import <subject> | <notes text>"
+            pairs = parse_cards_from_text(parts[1])
+            if not pairs:
+                return "No Q:/A: or Term: Definition pairs found."
+            for q, a in pairs:
+                self.suite.card_add(parts[0].strip(), q, a)
+            return f"Imported {len(pairs)} flashcards into {parts[0].strip()}."
+        if low == "exams":
+            rows = self.suite.assignment_list(include_done=False, limit=25)
+            if not rows:
+                return "No pending assignments or exams."
+            return "\n".join(
+                f"• #{e['id']} [{e['priority']}] {e['subject']} — {e['title']} (due: {e['due_date'] or 'unset'})"
+                for e in rows
+            )
+        if low.startswith("exam add "):
+            parts = [p.strip() for p in t[9:].split("|")]
+            if len(parts) < 2:
+                return "Usage: exam add <subject> | <title> | <YYYY-MM-DD> [| priority]"
+            try:
+                eid = self.suite.assignment_add(
+                    parts[0], parts[1],
+                    parts[2] if len(parts) > 2 else "",
+                    parts[3] if len(parts) > 3 else "normal",
+                )
+                return f"Assignment/exam #{eid} saved: {parts[1]}."
+            except ValueError as exc:
+                return str(exc)
+        if low.startswith("exam done "):
+            num = t[10:].strip()
+            if not num.isdigit():
+                return "Usage: exam done <id>"
+            return f"Marked #{num} done." if self.suite.assignment_done(int(num)) else f"#{num} not found."
+        if low.startswith("report "):
+            from .backup import export_report_markdown
+
+            sec = t[7:].strip().lower()
+            body = self.suite.report_markdown(sec, second_brain=self.second_brain)
+            out_dir = self.memory.db_path.parent / "reports" if str(self.memory.db_path) != ":memory:" else None
+            if out_dir is None:
+                return body
+            res = export_report_markdown(f"Zeno {sec.title()} Report", body, out_dir=out_dir)
+            return f"Report saved to {res['path']} ({res['bytes']} bytes)."
+        if low in ("backup", "backup create"):
+            from .backup import create_backup
+
+            if str(self.memory.db_path) == ":memory:":
+                return "Backup requires a file-backed database."
+            res = create_backup(self.memory.db_path.parent)
+            return f"Backup created: {res['name']} ({', '.join(res['files'])}, {res['bytes']} bytes)."
+        if low == "backup list":
+            from .backup import list_backups
+
+            items = list_backups(self.memory.db_path.parent) if str(self.memory.db_path) != ":memory:" else []
+            if not items:
+                return "No backups yet. Run `backup create`."
+            return "\n".join(f"• {x['name']} ({x['bytes']} bytes)" for x in items)
+        if low.startswith("backup restore "):
+            from .backup import restore_backup
+
+            if str(self.memory.db_path) == ":memory:":
+                return "Restore requires a file-backed database."
+            res = restore_backup(t[15:].strip(), self.memory.db_path.parent)
+            return (
+                f"Restored {res['name']}: {', '.join(res['restored'])}. Restart Zeno to reload active memory."
+                if res.get("ok") else str(res.get("detail") or "Restore failed.")
+            )
+        if low in ("brain2", "second brain", "brain2 status", "second brain status"):
+            return self.second_brain.format_status()
+        if low.startswith(("brain2 ", "second brain ")):
+            prefix = "second brain " if low.startswith("second brain ") else "brain2 "
+            rest = t[len(prefix):].strip()
+            rlow = rest.lower()
+            if rlow == "seed":
+                n = self.second_brain.seed_defaults()
+                return f"Second Brain seeded with {n} starter framework(s)."
+            if rlow.startswith("seed "):
+                pack = rest[5:].strip().lower()
+                n = self.second_brain.seed_pack(pack)
+                return f"Second Brain seeded {pack} pack: {n} new framework(s)."
+            if rlow == "export":
+                return json.dumps(self.second_brain.export_all(), indent=2)[:4000]
+            if rlow == "list" or rlow.startswith("list "):
+                dom = rest[4:].strip() or None
+                rows = self.second_brain.list_entries(domain=dom, limit=20)
+                if not rows:
+                    return f"No Second Brain entries found{f' in {dom}' if dom else ''}."
+                return "\n".join(f"• #{r['id']} [{r['domain']}/{r['kind']}] {r['title']}" for r in rows)
+            if rlow.startswith(("search ", "recall ")):
+                q = rest.split(" ", 1)[1].strip()
+                rows = self.second_brain.recall(q, limit=6)
+                if not rows:
+                    return f"Nothing in Second Brain matched {q!r}."
+                return "\n".join(
+                    f"• #{r['id']} [{r['domain']}/{r['kind']}] {r['title']}: {r['content'][:220]}"
+                    for r in rows
+                )
+            if rlow.startswith("add "):
+                parts = [p.strip() for p in rest[4:].split("|")]
+                if len(parts) < 4:
+                    return "Usage: brain2 add <domain> | <kind> | <title> | <content>"
+                try:
+                    eid = self.second_brain.save(parts[0], parts[2], parts[3], kind=parts[1], source="user")
+                    return f"Saved to Second Brain as #{eid} [{parts[0]}/{parts[1]}]: {parts[2]}"
+                except ValueError as exc:
+                    return str(exc)
+            if rlow.startswith("link "):
+                bits = rest[5:].split()
+                if len(bits) < 2 or not bits[0].isdigit() or not bits[1].isdigit():
+                    return "Usage: brain2 link <from_id> <to_id> [relation]"
+                rel = bits[2] if len(bits) > 2 else "related_to"
+                ok = self.second_brain.link(int(bits[0]), int(bits[1]), rel)
+                return f"Linked #{bits[0]} -> #{bits[1]} ({rel})." if ok else "Could not link those entries."
+            if rlow.startswith("delete "):
+                num = rest[7:].strip()
+                if not num.isdigit():
+                    return "Usage: brain2 delete <id>"
+                return f"Deleted Second Brain entry #{num}." if self.second_brain.delete(int(num)) else f"Entry #{num} not found."
+            if rlow.startswith("ingest "):
+                bits = rest[7:].strip().split(" ", 1)
+                if len(bits) < 2:
+                    return "Usage: brain2 ingest <domain> <file_path>"
+                res = self.second_brain.ingest_file(bits[0], bits[1].strip().strip('"').strip("'"))
+                return (
+                    f"Ingested {res['title']} into Second Brain [{res['domain']}] as #{res['id']} ({res['chars']} chars)."
+                    if res.get("ok") else str(res.get("detail") or "Could not ingest file.")
+                )
+            return self.second_brain.format_status()
         if low.startswith("research "):
             q = t[len("research "):].strip()
             rows = scout(q)

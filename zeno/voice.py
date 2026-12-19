@@ -1,6 +1,6 @@
 """Three distinct assistant speakers with streaming neural synthesis.
 
-Jarvis uses British Oliver, Zeno uses American Guy, and Friday uses Irish
+Oliver uses British Oliver, Zeno uses American Guy, and Emily uses Irish
 Emily. Zeno also supports offline synthesis. The legacy DSP helpers remain
 available for callers, while these profiles use natural pitch and no warp.
 """
@@ -29,9 +29,9 @@ TARGET_SR = 22050
 PITCH_FLOOR = 0.75
 DEFAULT_PROFILE = "zeno"
 _BUILTIN_PROFILES = {
-    "zeno_jarvis": {
-        "label": "Jarvis",
-        "description": "British male \u00b7 Ryan. Calm, clear delivery inspired by a cinematic assistant.",
+    "zeno_oliver": {
+        "label": "Oliver",
+        "description": "British male \u00b7 Oliver. Calm, clear delivery.",
         "edge_voice": "en-GB-OliverNeural",
         "sapi_voice": "Microsoft George",
         "engine": "edge",
@@ -60,9 +60,9 @@ _BUILTIN_PROFILES = {
             "espeak"
         ]
     },
-    "zeno_friday": {
-        "label": "Friday",
-        "description": "Irish female \u00b7 Emily. Direct, natural delivery inspired by a cinematic assistant.",
+    "zeno_emily": {
+        "label": "Emily",
+        "description": "Irish female \u00b7 Emily. Direct, natural delivery.",
         "edge_voice": "en-IE-EmilyNeural",
         "sapi_voice": "Microsoft Zira Desktop",
         "engine": "edge",
@@ -100,9 +100,9 @@ def _normalize_profile_name(name: str) -> str:
     if n.startswith("aurelius_"):
         n = "zeno_" + n[len("aurelius_"):]
     aliases = {
-        "jarvis": "zeno_jarvis", "friday": "zeno_friday",
-        "zeno_villain": "zeno_jarvis", "zeno_prime": "zeno_jarvis",
-        "zeno_whisper": "zeno_jarvis", "zeno_cold": "zeno_jarvis",
+        "oliver": "zeno_oliver", "emily": "zeno_emily",
+        "zeno_villain": "zeno_oliver", "zeno_prime": "zeno_oliver",
+        "zeno_whisper": "zeno_oliver", "zeno_cold": "zeno_oliver",
         "zeno_natural": "zeno", "zeno_brief": "zeno",
         "zeno_offline": "zeno", "zeno_villain_sapi": "zeno",
         "zeno_hindi": "zeno", "zeno_alert": "zeno",
@@ -180,8 +180,10 @@ def _has_piper() -> bool:
     if shutil.which("piper"):
         return True
     try:
-        import piper  # noqa: F401
-        return True
+        import importlib.util
+
+        return (importlib.util.find_spec("piper_tts") is not None
+                or importlib.util.find_spec("piper") is not None)
     except Exception:
         return False
 
@@ -213,7 +215,7 @@ def sapi_voices() -> list[str]:
 def voice_collection_report() -> str:
     profiles = load_profiles()
     engines = available_engines()
-    lines = ["VOICE COLLECTION — Jarvis, Zeno and Friday"]
+    lines = ["VOICE COLLECTION — Oliver, Zeno and Emily"]
     cur = current_profile()
     for name, p in profiles.items():
         lines.append(

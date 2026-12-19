@@ -95,9 +95,9 @@ _REPEAT_GREETING_LINES = (
     "Already on the line. What are we doing?",
 )
 _LONG_AWAY_LINES = (
-    "Welcome back. Where would you like to pick up?",
-    "Good to have you back.",
-    "Good to see you again. What’s on your mind?",
+    "Welcome back — everything held steady while you were away. Ready to pick up where we left off?",
+    "Good to have you back. Everything stayed quiet on my end while you were out.",
+    "Back at last — want to jump into something new or check what moved since last time?",
 )
 
 
@@ -200,9 +200,9 @@ _CORRECTION_HOW_LINES = (
     "Zeno — music to my circuits. Running smoothly; how about you?",
 )
 _HOW_LINES = (
-    "Doing well. How’s your day going?",
-    "I’m here and ready when you are. What are you working on?",
-    "Pretty good. What’s on your mind?",
+    "All systems steady and sharper now that you're here. How are things going on your end?",
+    "Running smoothly on my end. How's your day shaping up so far?",
+    "Sharp and ready. How are you holding up today?",
 )
 _HOW_SULKY_LINES = (
     "Doing well — especially when addressed as Zeno. How are you, Boss?",
@@ -415,8 +415,6 @@ def local_request(brain, text):
             if item["topic"] == topic:
                 return item["text"].replace("My ", "Your ", 1)
         return f"You haven’t told me your {topic} yet."
-    if lower in ("i'm tired", "i’m tired", "i am tired", "i feel tired"):
-        return "Long day? We can pause here. Say “remind me in 10 minutes to take a break” if you’d like a nudge."
     if lower in ("what needs my attention", "what should i do next", "what's next", "what’s next"):
         notice = attention(memory)
         if notice:

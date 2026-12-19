@@ -45,7 +45,7 @@ class TestWarp(unittest.TestCase):
 class TestProfiles(unittest.TestCase):
     def test_three_distinct_profiles(self):
         profs = voice.load_profiles()
-        self.assertEqual(set(profs), {"zeno_jarvis", "zeno", "zeno_friday"})
+        self.assertEqual(set(profs), {"zeno_oliver", "zeno", "zeno_emily"})
         self.assertEqual(len({p["edge_voice"] for p in profs.values()}), 3)
         for p in profs.values():
             self.assertEqual((p["pitch"], p["intensity"]), (1.0, 0.0))
@@ -57,9 +57,9 @@ class TestProfiles(unittest.TestCase):
 
     def test_legacy_selections_migrate(self):
         for old, expected in [
-            ("zeno_whisper", "zeno_jarvis"), ("zeno_villain", "zeno_jarvis"),
+            ("zeno_whisper", "zeno_oliver"), ("zeno_villain", "zeno_oliver"),
             ("zeno_natural", "zeno"), ("zeno_offline", "zeno"),
-            ("jarvis", "zeno_jarvis"), ("friday", "zeno_friday"),
+            ("oliver", "zeno_oliver"), ("emily", "zeno_emily"),
         ]:
             self.assertEqual(voice.get_profile(old)[0], expected)
 
@@ -69,12 +69,12 @@ class TestProfiles(unittest.TestCase):
             folder = Path(td)
             (folder / "voices.json").write_text(json.dumps({
                 "zeno_whisper": {"edge_voice": "wrong"},
-                "zeno_friday": {"edge_voice": "wrong"},
+                "zeno_emily": {"edge_voice": "wrong"},
             }))
             with mock.patch.object(voice, "CONFIG_DIR", folder):
                 profiles = voice.load_profiles()
             self.assertEqual(len(profiles), 3)
-            self.assertEqual(profiles["zeno_friday"]["edge_voice"], "en-IE-EmilyNeural")
+            self.assertEqual(profiles["zeno_emily"]["edge_voice"], "en-IE-EmilyNeural")
 
     def test_emotion_rates_combine_with_profile_rate(self):
         _, profile = voice.get_profile("zeno")
@@ -86,7 +86,7 @@ class TestProfiles(unittest.TestCase):
                 voice.spoken_delivery.reset(token)
 
     def test_character_fallbacks_do_not_reuse_default_engine(self):
-        for name in ("jarvis", "friday"):
+        for name in ("oliver", "emily"):
             _, profile = voice.get_profile(name)
             self.assertEqual([engine for engine, _ in voice._ordered_engines(profile)],
                              ["edge-neural", "windows-sapi"])
@@ -123,7 +123,7 @@ class TestBrainVoiceCommands(unittest.TestCase):
             self.assertIn("Voice on", self.brain.handle("voice on"))
             self.assertTrue(self.brain.voice_on)
             out = self.brain.handle("voice list")
-            self.assertIn("zeno_friday", out)
+            self.assertIn("zeno_emily", out)
             self.assertIn("Voice off", self.brain.handle("voice off"))
         self.assertFalse(self.brain.voice_on)
 
@@ -241,8 +241,8 @@ class TestVoiceSetup(unittest.TestCase):
             inputs = iter(["3"])
             result = voice_setup.run_setup(input_fn=lambda prompt="": next(inputs),
                                              out=lambda *a: None)
-        self.assertEqual(result, "zeno_friday")
-        save.assert_called_once_with("zeno_friday")
+        self.assertEqual(result, "zeno_emily")
+        save.assert_called_once_with("zeno_emily")
 
     def test_picker_default_is_villain(self):
         from zeno import voice_setup
@@ -252,7 +252,7 @@ class TestVoiceSetup(unittest.TestCase):
             inputs = iter([""])
             result = voice_setup.run_setup(input_fn=lambda prompt="": next(inputs),
                                              out=lambda *a: None, preview=False)
-        self.assertEqual(result, "zeno_jarvis")
+        self.assertEqual(result, "zeno_oliver")
 
     def test_piper_model_url_is_upstream(self):
         from zeno import voice_setup

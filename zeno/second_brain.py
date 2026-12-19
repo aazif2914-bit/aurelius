@@ -1,0 +1,686 @@
+"""Linked Second Brain for domain expertise (trading, ecommerce, marketing, business).
+
+Runs as a separate SQLite database (data/domain_brain.sqlite3) linked directly
+to Zeno's main Brain so personal conversation memory and specialized domain
+knowledge stay cleanly organized yet work together as "two brains, one body".
+"""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+from .config import DATA_DIR
+
+DOMAINS = (
+    "trading", "ecommerce", "marketing", "business", "automation",
+    "academics", "admin", "events", "study", "general",
+)
+KINDS = ("strategy", "playbook", "rule", "insight", "sop", "checklist", "policy", "lesson", "note")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS domain_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'user',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_domain_entries_domain ON domain_entries(domain, updated_at DESC);
+CREATE TABLE IF NOT EXISTS domain_links (
+    from_id INTEGER NOT NULL,
+    to_id INTEGER NOT NULL,
+    relation TEXT NOT NULL DEFAULT 'related_to',
+    created_at REAL NOT NULL,
+    PRIMARY KEY (from_id, to_id, relation)
+);
+"""
+
+_STOP_WORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "what", "how", "why",
+    "who", "where", "when", "can", "could", "would", "should", "will", "just",
+    "about", "into", "your", "have", "has", "been", "are", "was", "were", "you",
+    "they", "them", "our", "but", "not", "all", "any", "some", "more", "very",
+    "like", "give", "tell", "show", "make", "need", "want", "please", "help",
+    "know", "think", "also", "then", "than", "does", "did", "done", "use",
+    "using", "used", "my", "me", "its", "it's", "one", "two", "get", "got",
+}
+
+_DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "trading": (
+        "trade", "trading", "strategy", "strategies", "backtest", "chart",
+        "candle", "candlestick", "rsi", "macd", "ema", "sma", "moving average",
+        "stop loss", "stoploss", "take profit", "risk management", "position size",
+        "drawdown", "win rate", "risk reward", "crypto", "btc", "eth", "sol",
+        "stock", "stocks", "equity", "equities", "forex", "options", "futures",
+        "portfolio", "market", "bull", "bear", "breakout", "swing", "scalp",
+        "intraday", "liquidity", "orderbook", "paper trade", "broker",
+    ),
+    "ecommerce": (
+        "ecommerce", "e-commerce", "ecom", "dropship", "dropshipping", "shopify",
+        "woocommerce", "store", "product", "sku", "supplier", "inventory",
+        "margin", "markup", "breakeven", "unit economics", "aov", "ltv", "cac",
+        "checkout", "cart", "fulfillment", "shipping", "refund", "listing",
+        "conversion", "upsell", "cross-sell", "bundle", "competitor price",
+    ),
+    "marketing": (
+        "marketing", "ad", "ads", "advertising", "campaign", "funnel", "roas",
+        "ctr", "cpc", "cpm", "seo", "content", "reel", "reels", "short", "shorts",
+        "hook", "copywriting", "offer", "positioning", "audience", "persona",
+        "email", "newsletter", "instagram", "tiktok", "youtube", "meta ads",
+        "google ads", "landing page", "lead", "leads", "conversion rate", "brand",
+    ),
+    "business": (
+        "business", "revenue", "profit", "pricing", "price", "sales", "growth",
+        "workflow", "sop", "operations", "ops", "client", "clients", "crm",
+        "retention", "churn", "kpi", "metrics", "roadmap", "launch", "pitch",
+        "proposal", "competitor", "competitors", "moat", "budget", "cashflow",
+        "cash flow", "margin", "scale", "scaling", "automation",
+    ),
+    "automation": (
+        "automate", "automation", "workflow", "macro", "schedule", "watcher",
+        "pipeline", "orchestrator", "smart home", "home assistant", "tuya",
+        "kasa", "script", "integration", "api", "webhook", "cron",
+    ),
+    "academics": (
+        "syllabus", "curriculum", "lesson", "lesson plan", "classroom", "teacher",
+        "teachers", "faculty", "subject", "chapter", "lecture", "grading",
+        "rubric", "pedagogy", "timetable", "school",
+    ),
+    "admin": (
+        "policy", "circular", "notice", "attendance", "parent", "parents",
+        "principal", "admission", "admissions", "fee", "fees", "transport",
+        "discipline", "compliance", "inspection", "staff", "school management",
+    ),
+    "events": (
+        "assembly", "annual day", "sports day", "event", "events", "seminar",
+        "workshop", "competition", "parent meeting", "ptm", "exhibition", "tour",
+    ),
+    "study": (
+        "exam", "exams", "quiz", "flashcard", "flashcards", "revision", "revise",
+        "homework", "assignment", "assignments", "notes", "textbook", "formula",
+        "concept", "study", "study plan", "test prep", "active recall",
+    ),
+}
+
+_ALL_DOMAIN_TRIGGERS = tuple(
+    sorted({kw for words in _DOMAIN_KEYWORDS.values() for kw in words}, key=len, reverse=True)
+)
+
+_STARTER_FRAMEWORKS: tuple[dict, ...] = (
+    {
+        "domain": "trading",
+        "kind": "checklist",
+        "title": "Position Sizing & Risk Management Checklist",
+        "tags": "risk,position-sizing,stop-loss,drawdown,trading",
+        "content": (
+            "1. Cap risk per trade at 0.5%-1.5% of account equity before entering.\n"
+            "2. Define invalidation (stop loss) from market structure, not hope.\n"
+            "3. Verify reward-to-risk is at least 2:1 after fees and slippage.\n"
+            "4. Set a daily max loss stop (2%-3%): pause trading when hit.\n"
+            "5. Backtest and paper-trade any new strategy before risking real capital."
+        ),
+    },
+    {
+        "domain": "ecommerce",
+        "kind": "playbook",
+        "title": "Product Unit Economics & Margin Gate",
+        "tags": "margin,breakeven,pricing,roas,ecommerce,dropshipping",
+        "content": (
+            "Contribution margin = Selling Price - COGS - Shipping - Payment Fees - Expected Returns.\n"
+            "Target >= 3x markup or >= 55% gross margin for paid-traffic products.\n"
+            "Break-even ROAS = Selling Price / Contribution Margin before ads.\n"
+            "Never scale ads before verifying delivery time, refund rate, and repeat-order potential."
+        ),
+    },
+    {
+        "domain": "marketing",
+        "kind": "playbook",
+        "title": "Short-Form Hook & Conversion Funnel Framework",
+        "tags": "hook,funnel,ads,reels,shorts,ctr,marketing,offer",
+        "content": (
+            "First 2 seconds (Hook): call out a specific pain point, surprising result, or pattern interrupt.\n"
+            "Middle (Proof): show the product or mechanism working in real context, not vague adjectives.\n"
+            "End (Single CTA): one clear next step (link, comment keyword, or landing page offer).\n"
+            "Track Hook Rate (3s views), CTR, Landing Page Conversion Rate, and CAC separately to diagnose drop-offs."
+        ),
+    },
+    {
+        "domain": "business",
+        "kind": "sop",
+        "title": "Weekly Business & Automation Review SOP",
+        "tags": "sop,kpi,revenue,workflow,operations,business",
+        "content": (
+            "1. Review revenue, gross margin, cash on hand, and overdue orders/invoices.\n"
+            "2. Identify the single biggest bottleneck (traffic, conversion, fulfillment, or retention).\n"
+            "3. Pick 1 repeatable manual task to automate next week with an approval gate.\n"
+            "4. Log what worked and what failed directly into the Second Brain so future plans improve."
+        ),
+    },
+)
+
+
+_MODE_PACKS: dict[str, tuple[dict, ...]] = {
+    "school": (
+        {
+            "domain": "admin",
+            "kind": "policy",
+            "title": "School Circular & Parent Notice Checklist",
+            "tags": "circular,notice,parents,school,admin,approval",
+            "content": (
+                "1. State purpose, exact date/time, and venue in the first two lines.\n"
+                "2. Specify target audience (grade/section/staff/parents) and required action.\n"
+                "3. Include deadline, contact person, and any fee/permission slip note.\n"
+                "4. Mark draft as reviewed/approved before sending or printing."
+            ),
+        },
+        {
+            "domain": "academics",
+            "kind": "sop",
+            "title": "45-Minute Structured Lesson Plan Template",
+            "tags": "lesson,teaching,classroom,academics,school",
+            "content": (
+                "0-5 min: Hook / recap of prior lesson with one diagnostic question.\n"
+                "5-20 min: Core concept explanation with 1 worked example.\n"
+                "20-35 min: Guided practice / pair problem solving.\n"
+                "35-45 min: Exit ticket (2 quick recall questions) + homework clarity."
+            ),
+        },
+    ),
+    "student": (
+        {
+            "domain": "study",
+            "kind": "playbook",
+            "title": "Active Recall & Spaced Revision Loop",
+            "tags": "study,exam,flashcards,revision,spaced-repetition",
+            "content": (
+                "1. After reading a chapter, close notes and write 5 key points from memory.\n"
+                "2. Convert weak points into Q/A flashcards (`card add`).\n"
+                "3. Review due cards daily using Leitner boxes (1d, 3d, 7d, 14d, 30d).\n"
+                "4. Focus the last 48 hours before an exam on Box 1-2 cards and timed past questions."
+            ),
+        },
+    ),
+}
+
+
+def _normalize_domain(domain: str) -> str:
+    low = (domain or "").strip().lower().replace("-", "").replace("_", "")
+    aliases = {
+        "ecom": "ecommerce", "store": "ecommerce", "shop": "ecommerce",
+        "dropship": "ecommerce", "dropshipping": "ecommerce",
+        "trade": "trading", "market": "trading", "markets": "trading",
+        "crypto": "trading", "stocks": "trading", "finance": "trading",
+        "mkt": "marketing", "ads": "marketing", "growth": "marketing",
+        "content": "marketing", "seo": "marketing", "brand": "marketing",
+        "biz": "business", "ops": "business", "operations": "business",
+        "strategy": "business", "sales": "business",
+        "auto": "automation", "workflow": "automation", "workflows": "automation",
+        "home": "automation", "smarthome": "automation",
+        "school": "admin", "policy": "admin", "circular": "admin", "notice": "admin",
+        "teacher": "academics", "teaching": "academics", "curriculum": "academics",
+        "syllabus": "academics", "lesson": "academics", "class": "academics",
+        "event": "events", "ptm": "events", "assembly": "events",
+        "exam": "study", "exams": "study", "quiz": "study",
+        "flashcard": "study", "flashcards": "study", "revision": "study",
+        "homework": "study", "assignment": "study",
+    }
+    resolved = aliases.get(low, (domain or "general").strip().lower())
+    return resolved if resolved in DOMAINS else "general"
+
+
+def _normalize_kind(kind: str) -> str:
+    low = (kind or "note").strip().lower()
+    return low if low in KINDS else "note"
+
+
+def _keywords(text: str) -> list[str]:
+    words = re.findall(r"[a-zA-Z0-9][a-zA-Z0-9_-]{2,}", (text or "").lower())
+    seen: list[str] = []
+    for w in words:
+        if w not in _STOP_WORDS and w not in seen:
+            seen.append(w)
+    return seen[:16]
+
+
+def detect_domains(text: str) -> list[str]:
+    low = f" {(text or '').lower()} "
+    hits: list[str] = []
+    for domain, kws in _DOMAIN_KEYWORDS.items():
+        if any((f" {kw} " in low or kw in low) if " " in kw else re.search(rf"\b{re.escape(kw)}\b", low) for kw in kws):
+            hits.append(domain)
+    return hits
+
+
+def is_domain_query(text: str) -> bool:
+    low = (text or "").lower()
+    if "brain2" in low or "second brain" in low or "playbook" in low:
+        return True
+    return bool(detect_domains(low))
+
+
+class SecondBrain:
+    """Dedicated SQLite knowledge graph for business, trading, ecommerce, and marketing."""
+
+    def __init__(self, db_path: Path | str | None = None, *, seed: bool = True):
+        self._is_memory = str(db_path) == ":memory:"
+        self.db_path = Path(":memory:") if self._is_memory else (
+            Path(db_path) if db_path is not None else DATA_DIR / "domain_brain.sqlite3"
+        )
+        if not self._is_memory:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._mem_conn = (
+            sqlite3.connect(":memory:", check_same_thread=False) if self._is_memory else None
+        )
+        if self._mem_conn is not None:
+            self._mem_conn.row_factory = sqlite3.Row
+        with self._connect() as conn:
+            conn.executescript(_SCHEMA)
+        if seed:
+            self._seed_once()
+
+    @contextmanager
+    def _connect(self):
+        with self._lock:
+            if self._mem_conn is not None:
+                yield self._mem_conn
+                self._mem_conn.commit()
+                return
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                yield conn
+                conn.commit()
+            finally:
+                conn.close()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._mem_conn is not None:
+                try:
+                    self._mem_conn.close()
+                except Exception:
+                    pass
+                self._mem_conn = None
+
+    def _seed_once(self) -> None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='seeded_v1'").fetchone()
+            if row:
+                return
+            count = int(conn.execute("SELECT COUNT(*) FROM domain_entries").fetchone()[0])
+        if count == 0:
+            self.seed_defaults()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('seeded_v1', ?)",
+                (str(time.time()),),
+            )
+
+    def seed_defaults(self) -> int:
+        added = 0
+        with self._connect() as conn:
+            existing_titles = {
+                str(r[0]).lower()
+                for r in conn.execute("SELECT title FROM domain_entries").fetchall()
+            }
+        ids_by_domain: dict[str, int] = {}
+        for item in _STARTER_FRAMEWORKS:
+            if item["title"].lower() in existing_titles:
+                continue
+            entry_id = self.save(
+                domain=item["domain"],
+                kind=item["kind"],
+                title=item["title"],
+                content=item["content"],
+                tags=item["tags"],
+                source="framework-template",
+                confidence=0.95,
+                status="reference",
+            )
+            ids_by_domain[item["domain"]] = entry_id
+            added += 1
+        if "ecommerce" in ids_by_domain and "marketing" in ids_by_domain:
+            self.link(ids_by_domain["ecommerce"], ids_by_domain["marketing"], "feeds_into")
+        if "marketing" in ids_by_domain and "business" in ids_by_domain:
+            self.link(ids_by_domain["marketing"], ids_by_domain["business"], "measured_in")
+        if "trading" in ids_by_domain and "business" in ids_by_domain:
+            self.link(ids_by_domain["trading"], ids_by_domain["business"], "reviewed_in")
+        return added
+
+    def save(
+        self,
+        domain: str,
+        title: str,
+        content: str,
+        *,
+        kind: str = "note",
+        tags: str = "",
+        source: str = "user",
+        confidence: float = 1.0,
+        status: str = "active",
+    ) -> int:
+        dom = _normalize_domain(domain)
+        knd = _normalize_kind(kind)
+        clean_title = (title or "").strip()[:180]
+        clean_content = (content or "").strip()[:12000]
+        if not clean_title or not clean_content:
+            raise ValueError("Title and content are required.")
+        clean_tags = ", ".join(
+            t.strip().lower() for t in re.split(r"[,;\s]+", str(tags or "")) if t.strip()
+        )[:300]
+        now = time.time()
+        conf = max(0.0, min(1.0, float(confidence)))
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM domain_entries WHERE lower(domain)=? AND lower(title)=?",
+                (dom, clean_title.lower()),
+            ).fetchone()
+            if existing:
+                entry_id = int(existing[0])
+                conn.execute(
+                    "UPDATE domain_entries SET kind=?, content=?, tags=?, source=?, "
+                    "confidence=?, status=?, updated_at=? WHERE id=?",
+                    (knd, clean_content, clean_tags, str(source or "user")[:120],
+                     conf, str(status or "active")[:40], now, entry_id),
+                )
+            else:
+                cur = conn.execute(
+                    "INSERT INTO domain_entries "
+                    "(domain, kind, title, content, tags, source, confidence, status, created_at, updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (dom, knd, clean_title, clean_content, clean_tags,
+                     str(source or "user")[:120], conf, str(status or "active")[:40], now, now),
+                )
+                entry_id = int(cur.lastrowid)
+        return entry_id
+
+    def get(self, entry_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM domain_entries WHERE id=?", (int(entry_id),)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete(self, entry_id: int) -> bool:
+        eid = int(entry_id)
+        with self._connect() as conn:
+            conn.execute("DELETE FROM domain_links WHERE from_id=? OR to_id=?", (eid, eid))
+            cur = conn.execute("DELETE FROM domain_entries WHERE id=?", (eid,))
+            return cur.rowcount > 0
+
+    def link(self, from_id: int, to_id: int, relation: str = "related_to") -> bool:
+        a, b = int(from_id), int(to_id)
+        if a == b:
+            return False
+        rel = re.sub(r"[^a-zA-Z0-9_-]+", "_", (relation or "related_to").strip().lower())[:40] or "related_to"
+        with self._connect() as conn:
+            found = conn.execute(
+                "SELECT COUNT(*) FROM domain_entries WHERE id IN (?, ?)", (a, b)
+            ).fetchone()[0]
+            if int(found) < 2:
+                return False
+            conn.execute(
+                "INSERT OR IGNORE INTO domain_links(from_id, to_id, relation, created_at) "
+                "VALUES (?,?,?,?)",
+                (a, b, rel, time.time()),
+            )
+        return True
+
+    def neighbors(self, entry_id: int) -> list[dict]:
+        eid = int(entry_id)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT e.*, l.relation, 'out' AS direction FROM domain_links l "
+                "JOIN domain_entries e ON e.id = l.to_id WHERE l.from_id=? "
+                "UNION ALL "
+                "SELECT e.*, l.relation, 'in' AS direction FROM domain_links l "
+                "JOIN domain_entries e ON e.id = l.from_id WHERE l.to_id=?",
+                (eid, eid),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_entries(self, domain: str | None = None, limit: int = 30) -> list[dict]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if domain:
+                dom = _normalize_domain(domain)
+                rows = conn.execute(
+                    "SELECT * FROM domain_entries WHERE domain=? ORDER BY updated_at DESC LIMIT ?",
+                    (dom, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM domain_entries ORDER BY updated_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def seed_pack(self, pack: str) -> int:
+        key = (pack or "").strip().lower()
+        if key in ("default", "business", "trader", "all"):
+            added = self.seed_defaults()
+            if key == "all":
+                for p in _MODE_PACKS:
+                    added += self.seed_pack(p)
+            return added
+        items = _MODE_PACKS.get(key, ())
+        if not items:
+            return 0
+        added = 0
+        with self._connect() as conn:
+            existing_titles = {
+                str(r[0]).lower()
+                for r in conn.execute("SELECT title FROM domain_entries").fetchall()
+            }
+        for item in items:
+            if item["title"].lower() in existing_titles:
+                continue
+            self.save(
+                domain=item["domain"],
+                kind=item["kind"],
+                title=item["title"],
+                content=item["content"],
+                tags=item["tags"],
+                source="framework-template",
+                confidence=0.95,
+                status="reference",
+            )
+            added += 1
+        return added
+
+    def recall(
+        self,
+        query: str,
+        *,
+        domain: str | None = None,
+        preferred_domains: tuple[str, ...] | list[str] = (),
+        limit: int = 6,
+    ) -> list[dict]:
+        q_terms = _keywords(query)
+        matched_domains = [_normalize_domain(domain)] if domain else detect_domains(query)
+        preferred = {_normalize_domain(d) for d in preferred_domains or ()}
+        with self._connect() as conn:
+            if domain:
+                rows = conn.execute(
+                    "SELECT * FROM domain_entries WHERE domain=? ORDER BY updated_at DESC LIMIT 200",
+                    (_normalize_domain(domain),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM domain_entries ORDER BY updated_at DESC LIMIT 300"
+                ).fetchall()
+        scored: list[tuple[float, dict]] = []
+        for raw in rows:
+            item = dict(raw)
+            title = str(item["title"]).lower()
+            tags = str(item["tags"]).lower()
+            body = str(item["content"]).lower()
+            score = 0.0
+            if item["domain"] in matched_domains:
+                score += 2.0
+            if item["domain"] in preferred:
+                score += 0.75
+            for term in q_terms:
+                if term in title:
+                    score += 3.0
+                if term in tags:
+                    score += 2.2
+                if term in body:
+                    score += 1.0
+            if item["status"] == "active":
+                score += 0.25
+            if score >= (1.0 if (q_terms or domain) else 0.0):
+                item["score"] = round(score, 2)
+                scored.append((score, item))
+        scored.sort(key=lambda pair: (pair[0], pair[1]["updated_at"]), reverse=True)
+        return [item for _, item in scored[: max(1, min(20, int(limit)))]]
+
+    def context_for(
+        self,
+        query: str,
+        *,
+        preferred_domains: tuple[str, ...] | list[str] = (),
+        limit: int = 4,
+    ) -> list[dict]:
+        """Return grounded source dicts for Brain.chat() when query fits Brain 2."""
+        if not is_domain_query(query):
+            return []
+        hits = self.recall(query, preferred_domains=preferred_domains, limit=limit)
+        if not hits:
+            return []
+        sources: list[dict] = []
+        for item in hits:
+            text = f"[{item['domain']}/{item['kind']}] {item['title']}: {item['content'][:900]}"
+            linked = self.neighbors(int(item["id"]))[:2]
+            if linked:
+                links_txt = ", ".join(f"{n['title']} ({n['relation']})" for n in linked)
+                text += f"\nLinked: {links_txt}"
+            sources.append({
+                "text": text,
+                "source": f"second-brain:{item['domain']}#{item['id']}",
+            })
+        return sources
+
+    def stats(self) -> dict:
+        with self._connect() as conn:
+            total = int(conn.execute("SELECT COUNT(*) FROM domain_entries").fetchone()[0])
+            links = int(conn.execute("SELECT COUNT(*) FROM domain_links").fetchone()[0])
+            by_domain = {
+                str(r[0]): int(r[1])
+                for r in conn.execute(
+                    "SELECT domain, COUNT(*) FROM domain_entries GROUP BY domain"
+                ).fetchall()
+            }
+            by_kind = {
+                str(r[0]): int(r[1])
+                for r in conn.execute(
+                    "SELECT kind, COUNT(*) FROM domain_entries GROUP BY kind"
+                ).fetchall()
+            }
+        return {
+            "path": str(self.db_path),
+            "total": total,
+            "links": links,
+            "by_domain": {d: by_domain.get(d, 0) for d in DOMAINS if by_domain.get(d, 0)},
+            "by_kind": by_kind,
+        }
+
+    def export_all(self) -> dict:
+        with self._connect() as conn:
+            entries = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM domain_entries ORDER BY id").fetchall()
+            ]
+            links = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM domain_links ORDER BY from_id, to_id").fetchall()
+            ]
+        return {"format": "zeno-second-brain-v1", "entries": entries, "links": links}
+
+    def format_markdown(self, domain: str | None = None) -> str:
+        entries = self.list_entries(domain=domain, limit=200)
+        if not entries:
+            return "No entries stored yet."
+        lines = []
+        for e in entries:
+            tag_line = f" (`{e['tags']}`)" if e.get("tags") else ""
+            lines.append(f"### #{e['id']} [{e['domain']}/{e['kind']}] {e['title']}{tag_line}")
+            lines.append(str(e["content"]).strip())
+            linked = self.neighbors(int(e["id"]))
+            if linked:
+                lines.append("_Linked: " + ", ".join(f"#{n['id']} {n['title']} ({n['relation']})" for n in linked) + "_")
+            lines.append("")
+        return "\n".join(lines).strip()
+
+    def ingest_file(self, domain: str, path: str | Path, *, kind: str = "note") -> dict:
+        """Read a local PDF/DOCX/TXT/MD file and store it inside the Second Brain."""
+        target = Path(path).expanduser()
+        if not target.is_file():
+            return {"ok": False, "detail": f"File not found: {target}"}
+        if target.suffix.lower() in (".md", ".txt", ".csv", ".json", ".log"):
+            text = target.read_text(encoding="utf-8", errors="ignore").strip()
+        elif target.suffix.lower() == ".pdf":
+            from .office import extract_pdf_text
+
+            extracted = extract_pdf_text(str(target), max_chars=24000)
+            if not extracted.get("ok"):
+                return {"ok": False, "detail": extracted.get("detail") or "Could not read PDF."}
+            text = str(extracted.get("text") or "").strip()
+        elif target.suffix.lower() == ".docx":
+            try:
+                from docx import Document  # type: ignore
+
+                doc = Document(str(target))
+                text = "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
+            except ImportError:
+                return {"ok": False, "detail": "python-docx not installed — run: pip install python-docx"}
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "detail": str(exc)[:250]}
+        else:
+            return {"ok": False, "detail": f"Unsupported file type {target.suffix!r}."}
+        if not text:
+            return {"ok": False, "detail": "No readable text found in file."}
+        entry_id = self.save(
+            domain=domain,
+            kind=kind,
+            title=target.stem[:180],
+            content=text[:12000],
+            tags=f"imported,{target.suffix.lstrip('.').lower()}",
+            source=str(target),
+        )
+        return {"ok": True, "id": entry_id, "domain": _normalize_domain(domain),
+                "title": target.stem, "chars": min(len(text), 12000)}
+
+    def format_status(self) -> str:
+        st = self.stats()
+        if st["total"] == 0:
+            return (
+                "Second Brain (linked domain memory) is empty.\n"
+                "Run `brain2 seed` to add starter trading/ecommerce/marketing/business frameworks, "
+                "or `brain2 add <domain> | <kind> | <title> | <content>`."
+            )
+        dom_str = ", ".join(f"{k}: {v}" for k, v in st["by_domain"].items())
+        return (
+            f"Second Brain (linked domain memory): {st['total']} entries, {st['links']} links.\n"
+            f"Domains: {dom_str}\n"
+            f"Database: {st['path']}\n"
+            "Commands: brain2 list [domain] | brain2 search <query> | "
+            "brain2 add <domain> | <kind> | <title> | <content> | brain2 link <a> <b> [rel] | "
+            "brain2 ingest <domain> <path> | brain2 delete <id> | brain2 export"
+        )

@@ -5,9 +5,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+- Add dedicated voice/text Role Modes (`default`, `business`, `trader`, `school`, `student`) with mode-aware prompt hints and Second Brain domain prioritization.
+- Add linked Second Brain (`data/domain_brain.sqlite3`) across trading, ecommerce, marketing, business, automation, school admin/academics/events, and student study domains with starter packs and Markdown export.
+- Add persistent operational suites (`data/workspace_suite.sqlite3`): CRM deal pipeline, trading risk/position sizing & journal, school circulars/lesson plans/attendance summary, and student Leitner flashcards & exam/assignment tracker.
+- Add one-click SQLite-safe backup/restore (`zeno.db`, `domain_brain.sqlite3`, `workspace_suite.sqlite3`) with path-traversal protection and Markdown report export.
+- Add the **Modes & Second Brain** dashboard view (`#modes`) wired to live token-protected API endpoints.
+- Unlock tool calling during voice/streaming chat and expand tools to cover modes, laptop control, smart home, trading, CRM, school drafts, study cards, profit math, reports, and Second Brain read/write.
+- Restore natural, context-aware conversational guidance and remove duplicate canned replies.
+
 ## [0.5.8]
 
-- Replace the voice menu with Jarvis, Zeno and Friday using three different speakers.
+- Replace the voice menu with Oliver, Zeno and Emily using three different speakers.
 - Retire speed and effect duplicates and migrate old saved profile selections.
 - Fail clearly when a Windows speaker is missing instead of silently using the default voice.
 

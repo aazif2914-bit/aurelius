@@ -117,6 +117,54 @@ def make_handler(brain):
                     return None
                 from .initiative import suggestion
                 return self._json({"notice": suggestion(m)})
+            if u.path == "/api/mode":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .modes import active_mode_id, list_modes_payload
+
+                return self._json({"active": active_mode_id(), "modes": list_modes_payload()})
+            if u.path == "/api/suite":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .backup import list_backups
+                from .modes import active_mode_id
+
+                bdir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+                return self._json({
+                    "mode": active_mode_id(),
+                    "deal_summary": brain.suite.deal_summary(),
+                    "deals": brain.suite.deal_list(limit=30),
+                    "journal_stats": brain.suite.journal_stats(),
+                    "journal": brain.suite.journal_list(limit=30),
+                    "notices": brain.suite.notice_list(limit=30),
+                    "card_stats": brain.suite.card_stats(),
+                    "cards_due": brain.suite.card_due(limit=20),
+                    "assignments": brain.suite.assignment_list(include_done=False, limit=30),
+                    "backups": list_backups(bdir) if bdir else [],
+                })
+            if u.path == "/api/backup/list":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .backup import list_backups
+
+                bdir = brain.memory.db_path.parent if str(brain.memory.db_path) != ":memory:" else None
+                return self._json({"backups": list_backups(bdir) if bdir else []})
+            if u.path == "/api/second-brain":
+                if not self._require_token("Reload the dashboard."):
+                    return None
+                from .second_brain import DOMAINS, KINDS
+
+                qs = parse_qs(u.query or "")
+                dom = (qs.get("domain") or [""])[0].strip() or None
+                q = (qs.get("q") or [""])[0].strip()
+                sb = brain.second_brain
+                entries = sb.recall(q, domain=dom, limit=40) if q else sb.list_entries(domain=dom, limit=40)
+                return self._json({
+                    "stats": sb.stats(),
+                    "entries": entries,
+                    "domains": list(DOMAINS),
+                    "kinds": list(KINDS),
+                })
             if u.path == "/api/system-console":
                 if not self._studio_allowed() or self.headers.get("X-Zeno-Token") != _token:
                     return self._json({"error": "Open System in the local Zeno window."}, 403)
@@ -473,6 +521,154 @@ def make_handler(brain):
                     return self._json(operate(brain.memory, path.removeprefix("/api/studio/"), body))
                 except (ValueError, OSError) as error:
                     return self._json({"error": str(error)}, 400)
+            if path == "/api/mode":
+                from .modes import list_modes_payload, set_active_mode
+
+                try:
+                    mode = set_active_mode(str(body.get("mode") or "default"))
+                    if mode.id in ("school", "student"):
+                        brain.second_brain.seed_pack(mode.id)
+                    return self._json({"ok": True, "active": mode.id, "modes": list_modes_payload()})
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/second-brain/seed":
+                pack = str(body.get("pack") or "default").strip().lower()
+                added = brain.second_brain.seed_pack(pack)
+                return self._json({"ok": True, "added": added, "stats": brain.second_brain.stats()})
+            if path == "/api/suite/deal":
+                try:
+                    did = brain.suite.deal_add(
+                        str(body.get("name") or ""),
+                        str(body.get("company") or ""),
+                        float(body.get("value") or 0),
+                        str(body.get("due_date") or ""),
+                        str(body.get("next_action") or ""),
+                        str(body.get("stage") or "lead"),
+                    )
+                    return self._json({"ok": True, "id": did}, 201)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/deal/stage":
+                try:
+                    ok = brain.suite.deal_update_stage(int(body.get("id") or 0), str(body.get("stage") or ""))
+                    return self._json({"ok": ok}, 200 if ok else 404)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/journal":
+                try:
+                    tid = brain.suite.journal_log(
+                        str(body.get("symbol") or ""),
+                        str(body.get("side") or "long"),
+                        float(body.get("entry") or 0),
+                        float(body.get("stop") or 0),
+                        float(body.get("qty") or 0),
+                        target=float(body["target"]) if body.get("target") not in (None, "") else None,
+                        strategy=str(body.get("strategy") or ""),
+                    )
+                    return self._json({"ok": True, "id": tid}, 201)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/journal/close":
+                try:
+                    closed = brain.suite.journal_close(int(body.get("id") or 0), float(body.get("exit_price") or 0))
+                    return self._json({"ok": bool(closed), "trade": closed}, 200 if closed else 404)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/notice":
+                from .suites import draft_circular, draft_lesson_plan
+
+                kind = str(body.get("kind") or "circular").strip().lower()
+                title = str(body.get("title") or "").strip()
+                audience = str(body.get("audience") or "All").strip()
+                raw_body = str(body.get("body") or "").strip()
+                if not title or not raw_body:
+                    return self._json({"error": "Title and content are required."}, 400)
+                text = draft_lesson_plan(raw_body, title, audience) if kind == "lesson" else draft_circular(title, audience, raw_body)
+                nid = brain.suite.notice_save(kind, title, audience, text)
+                return self._json({"ok": True, "id": nid, "body": text}, 201)
+            if path == "/api/suite/notice/status":
+                try:
+                    ok = brain.suite.notice_set_status(int(body.get("id") or 0), str(body.get("status") or ""))
+                    return self._json({"ok": ok}, 200 if ok else 404)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/card":
+                try:
+                    cid = brain.suite.card_add(
+                        str(body.get("subject") or "General"),
+                        str(body.get("question") or ""),
+                        str(body.get("answer") or ""),
+                    )
+                    return self._json({"ok": True, "id": cid}, 201)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/card/review":
+                try:
+                    updated = brain.suite.card_review(int(body.get("id") or 0), bool(body.get("got_it")))
+                    return self._json({"ok": bool(updated), "card": updated}, 200 if updated else 404)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/assignment":
+                try:
+                    eid = brain.suite.assignment_add(
+                        str(body.get("subject") or "General"),
+                        str(body.get("title") or ""),
+                        str(body.get("due_date") or ""),
+                        str(body.get("priority") or "normal"),
+                    )
+                    return self._json({"ok": True, "id": eid}, 201)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/suite/assignment/done":
+                try:
+                    ok = brain.suite.assignment_done(int(body.get("id") or 0))
+                    return self._json({"ok": ok}, 200 if ok else 404)
+                except (TypeError, ValueError) as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/backup/create":
+                from .backup import create_backup
+
+                if str(brain.memory.db_path) == ":memory:":
+                    return self._json({"error": "Backup requires a file-backed workspace."}, 400)
+                return self._json(create_backup(brain.memory.db_path.parent), 201)
+            if path == "/api/report/export":
+                from .backup import export_report_markdown
+
+                sec = str(body.get("section") or "business").strip().lower()
+                text = brain.suite.report_markdown(sec, second_brain=brain.second_brain)
+                if str(brain.memory.db_path) == ":memory:":
+                    return self._json({"ok": True, "markdown": text})
+                res = export_report_markdown(f"Zeno {sec.title()} Report", text, out_dir=brain.memory.db_path.parent / "reports")
+                return self._json({**res, "markdown": text}, 201)
+            if path == "/api/second-brain":
+                try:
+                    entry_id = brain.second_brain.save(
+                        domain=str(body.get("domain") or "business"),
+                        kind=str(body.get("kind") or "note"),
+                        title=str(body.get("title") or ""),
+                        content=str(body.get("content") or ""),
+                        tags=str(body.get("tags") or ""),
+                        source="dashboard",
+                    )
+                    return self._json({"ok": True, "id": entry_id, "entry": brain.second_brain.get(entry_id)}, 201)
+                except ValueError as error:
+                    return self._json({"error": str(error)}, 400)
+            if path == "/api/second-brain/link":
+                try:
+                    ok = brain.second_brain.link(
+                        int(body.get("from_id") or 0),
+                        int(body.get("to_id") or 0),
+                        str(body.get("relation") or "related_to"),
+                    )
+                except (TypeError, ValueError):
+                    return self._json({"error": "Invalid entry IDs."}, 400)
+                return self._json({"ok": ok}, 200 if ok else 400)
+            if path == "/api/second-brain/delete":
+                try:
+                    ok = brain.second_brain.delete(int(body.get("id") or 0))
+                except (TypeError, ValueError):
+                    return self._json({"error": "Invalid entry ID."}, 400)
+                return self._json({"ok": ok}, 200 if ok else 404)
             if path == "/api/phone-companion/start":
                 try:
                     return self._json(companion_phone.start(body.get("address")))

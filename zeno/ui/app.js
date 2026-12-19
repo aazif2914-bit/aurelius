@@ -79,9 +79,9 @@ async function busy(button, label, fn) {
   const saved=Array.from(button.childNodes);button.disabled=true;button.setAttribute('aria-busy','true');button.textContent=label;
   try{return await fn();} finally {button.replaceChildren(...saved);button.disabled=false;button.removeAttribute('aria-busy');}
 }
-const titles={system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
+const titles={system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',modes:'Modes & Second Brain',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,modes:loadModes,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -1703,6 +1703,133 @@ function connectEventStream(){
     eventSource.addEventListener('error',()=>{sseConnected=false;});
   }catch(_){sseConnected=false;}
 }
+function setModesMsg(text){const el=$('modes-feedback');if(el)el.textContent=text||'';}
+async function loadModes(){
+  try{
+    const [modeRes,sbRes,suiteRes]=await Promise.all([
+      fetch('/api/mode',{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json()),
+      loadSecondBrainData(),
+      fetch('/api/suite',{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json())
+    ]);
+    const bar=$('mode-buttons');
+    if(bar){
+      bar.replaceChildren();
+      for(const m of (modeRes.modes||[])){
+        const btn=node('button',m.active?'primary mode-pill':'secondary mode-pill',m.label);
+        btn.type='button';
+        btn.setAttribute('aria-pressed',m.active?'true':'false');
+        btn.title=m.tagline;
+        btn.addEventListener('click',async()=>{
+          const res=await fetch('/api/mode',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({mode:m.id})}).then(r=>r.json());
+          if(res.ok){setModesMsg(m.label+' mode active.');loadModes();}else setModesMsg(res.error||'Could not switch mode.');
+        });
+        bar.append(btn);
+      }
+      const cur=(modeRes.modes||[]).find(x=>x.active);
+      if($('mode-status')&&cur)$('mode-status').textContent=cur.label+' mode — '+cur.tagline;
+    }
+    renderSecondBrain(sbRes);
+    renderSuite(suiteRes);
+  }catch(err){setModesMsg('Could not load modes workspace.');}
+}
+async function loadSecondBrainData(){
+  const dom=($('sb-domain-filter')&&$('sb-domain-filter').value)||'';
+  const q=($('sb-query')&&$('sb-query').value.trim())||'';
+  const qs=new URLSearchParams();
+  if(dom)qs.set('domain',dom);
+  if(q)qs.set('q',q);
+  return fetch('/api/second-brain'+(qs.toString()?'?'+qs.toString():''),{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json());
+}
+function renderSecondBrain(data){
+  const list=$('sb-entries');if(!list)return;
+  list.replaceChildren();
+  const st=(data&&data.stats)||{total:0,links:0};
+  if($('sb-count'))$('sb-count').textContent=st.total+' entries · '+st.links+' links';
+  const entries=(data&&data.entries)||[];
+  if(!entries.length){list.append(node('p','muted','No matching entries yet. Add one or load a starter pack.'));return;}
+  for(const e of entries){
+    const row=node('article','item-row'),body=node('div','item-body');
+    body.append(node('h4','',`#${e.id} [${e.domain}/${e.kind}] ${e.title}`));
+    body.append(node('p','',String(e.content||'').slice(0,260)));
+    if(e.tags)body.append(node('p','muted','Tags: '+e.tags));
+    const del=node('button','text-button','Delete');
+    del.type='button';
+    del.addEventListener('click',async()=>{
+      await fetch('/api/second-brain/delete',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({id:e.id})});
+      renderSecondBrain(await loadSecondBrainData());
+    });
+    row.append(body,del);
+    list.append(row);
+  }
+}
+function renderSuite(s){
+  if(!s)return;
+  const ds=s.deal_summary||{total:0,open_value:0,won_value:0,due_today:0};
+  const js=s.journal_stats||{total:0,open:0,win_rate_pct:0,net_pnl:0};
+  const cs=s.card_stats||{total:0,due:0,mastered:0};
+  if($('suite-summary'))$('suite-summary').textContent=`${ds.total} deals · ${js.total} trades · ${(s.notices||[]).length} notices · ${cs.total} cards`;
+  const deals=$('suite-deals');
+  if(deals){
+    deals.replaceChildren();
+    if(!(s.deals||[]).length)deals.append(node('p','muted','No deals yet.'));
+    for(const d of (s.deals||[]).slice(0,8)){
+      const row=node('article','item-row'),body=node('div','item-body');
+      body.append(node('h4','',`#${d.id} [${d.stage}] ${d.name}`),node('p','muted',`${d.company||'n/a'} · Value ${d.value} · Due ${d.due_date||'unset'}`));
+      row.append(body);deals.append(row);
+    }
+  }
+  const ov=$('suite-overview');
+  if(ov){
+    ov.replaceChildren();
+    ov.append(node('p','muted',`Trading: ${js.total} trades (${js.open} open), win rate ${js.win_rate_pct}%, net PnL ${js.net_pnl}.`));
+    ov.append(node('p','muted',`School: ${(s.notices||[]).length} notice(s)/lesson(s) saved.`));
+    ov.append(node('p','muted',`Study: ${cs.total} flashcards (${cs.due} due, ${cs.mastered} mastered), ${(s.assignments||[]).length} pending exam(s)/assignment(s).`));
+  }
+  const bk=$('suite-backups');
+  if(bk){
+    bk.replaceChildren();
+    if(!(s.backups||[]).length)bk.append(node('p','muted','No backups yet. Click Create backup above.'));
+    for(const b of (s.backups||[]).slice(0,10)){
+      bk.append(node('p','muted',`${b.name} (${b.bytes} bytes)`));
+    }
+  }
+}
+if($('sb-search-form'))$('sb-search-form').addEventListener('submit',async ev=>{ev.preventDefault();renderSecondBrain(await loadSecondBrainData());});
+if($('sb-add-form'))$('sb-add-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const payload={domain:$('sb-add-domain').value,kind:$('sb-add-kind').value,title:$('sb-add-title').value.trim(),tags:$('sb-add-tags').value.trim(),content:$('sb-add-content').value.trim()};
+  const res=await fetch('/api/second-brain',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify(payload)}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Saved to Second Brain.');renderSecondBrain(await loadSecondBrainData());}else setModesMsg(res.error||'Could not save.');
+});
+if($('sb-seed-btn'))$('sb-seed-btn').addEventListener('click',async()=>{
+  const res=await fetch('/api/second-brain/seed',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({pack:'all'})}).then(r=>r.json());
+  setModesMsg(`Loaded ${res.added||0} starter framework(s).`);renderSecondBrain(await loadSecondBrainData());
+});
+if($('report-export-btn'))$('report-export-btn').addEventListener('click',async()=>{
+  const m=await fetch('/api/mode',{headers:{'X-Zeno-Token':ZENO_TOKEN}}).then(r=>r.json());
+  const sec=(m.active&&m.active!=='default')?m.active:'business';
+  const res=await fetch('/api/report/export',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({section:sec})}).then(r=>r.json());
+  setModesMsg(res.ok?`Report exported: ${res.name||sec}`:(res.error||'Export failed.'));
+});
+if($('backup-create-btn'))$('backup-create-btn').addEventListener('click',async()=>{
+  const res=await fetch('/api/backup/create',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:'{}'}).then(r=>r.json());
+  setModesMsg(res.ok?`Backup created: ${res.name}`:(res.error||'Backup failed.'));loadModes();
+});
+if($('suite-deal-form'))$('suite-deal-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const res=await fetch('/api/suite/deal',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({name:$('deal-name').value,company:$('deal-company').value,value:Number($('deal-value').value||0),due_date:$('deal-due').value,next_action:$('deal-next').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Deal added.');loadModes();}else setModesMsg(res.error||'Could not add deal.');
+});
+if($('suite-notice-form'))$('suite-notice-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const res=await fetch('/api/suite/notice',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({kind:'circular',title:$('notice-title').value,audience:$('notice-audience').value,body:$('notice-body').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Draft circular saved.');loadModes();}else setModesMsg(res.error||'Could not save circular.');
+});
+if($('suite-card-form'))$('suite-card-form').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const res=await fetch('/api/suite/card',{method:'POST',headers:{'Content-Type':'application/json','X-Zeno-Token':ZENO_TOKEN},body:JSON.stringify({subject:$('card-subject').value||'General',question:$('card-question').value,answer:$('card-answer').value})}).then(r=>r.json());
+  if(res.ok){ev.target.reset();setModesMsg('Flashcard added.');loadModes();}else setModesMsg(res.error||'Could not add flashcard.');
+});
 queueMicrotask(()=>{route();loadThreads();loadStatus();loadInsights();loadMicStatus();loadWakeService();connectEventStream();});
 setInterval(()=>{if(!document.hidden)loadThreads();},30000);
 setInterval(()=>{if(!document.hidden&&!sseConnected){loadStatus();if(activeView==='home')loadReminders();}},30000);

@@ -200,8 +200,15 @@ model / model set <provider/model>   # OpenCode desktop brain model
 hotkey                               # global Ctrl+Space push-to-talk (pynput)
 voice test                           # hear the selected voice
 voice on                             # speak replies (REPL)
-voice list / voice set <profile>     # jarvis / zeno / friday
+voice list / voice set <profile>     # oliver / zeno / emily
 autostart on|off|status              # start ZENO automatically at login
+business mode / trader mode          # switch role modes (school / student / default)
+brain2 status / brain2 list          # linked Second Brain (trading, ecom, school, study)
+crm / deal add / risk / journal      # founder CRM pipeline & trader journal/risk math
+circular / lesson / attendance       # school management & teacher toolkit
+cards / card due / exams             # student flashcards (Leitner) & exam tracker
+report business|trader|school|student # export clean Markdown reports
+backup create / list / restore       # SQLite-safe backup & verified restore
 ```
 
 ## Voice (free, no cloning) — best sound, your pick at setup
@@ -212,9 +219,9 @@ candidate, you pick by number, and only the chosen engine auto-installs
 Windows voice, setup never breaks). Reopen anytime with `voice setup` or
 the dashboard Voice Studio (with a Preview button for every profile).
 
-- **Jarvis** — British male neural speaker (Oliver), calm delivery.
+- **Oliver** — British male neural speaker (Oliver), calm delivery.
 - **Zeno** — American male neural speaker (Guy), with an offline fallback.
-- **Friday** — Irish female neural speaker (Emily), direct delivery.
+- **Emily** — Irish female neural speaker (Emily), direct delivery.
 
 These are assistant voice presets using named TTS speakers. Neural speech needs
 internet access. If a specific Windows fallback speaker is unavailable, the

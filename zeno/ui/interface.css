@@ -415,3 +415,10 @@ body[data-view=home] .topbar{background:#040915;border-color:#81b9f61a}
 .device-advanced summary{cursor:pointer;font-weight:600}
 .device-advanced[open] summary{margin-bottom:20px}
 @media(max-width:800px){.provider-row{grid-template-columns:32px minmax(0,1fr)}.provider-input-wrap{grid-column:1/-1}.provider-input{flex-wrap:wrap}.provider-input input{min-width:0}}
+
+.mode-strip{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px}
+.mode-pill{min-height:40px;padding:0 14px;border-radius:999px;font-weight:600}
+.suite-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 18px}
+.modes-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:10px 0 18px}
+#view-modes .search-form{flex-wrap:wrap}
+#view-modes .search-form select{min-height:40px;border-radius:8px;border:1px solid rgba(148,163,184,.25);background:rgba(15,23,42,.7);color:inherit;padding:0 10px}

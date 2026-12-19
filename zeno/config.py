@@ -118,6 +118,7 @@ def load_settings() -> dict:
     })
     merged.setdefault("planner", "auto")
     merged.setdefault("critic_llm", False)
+    merged.setdefault("active_mode", "default")
     merged.setdefault("broker", {})
     merged.setdefault("ads", {})
     return merged

@@ -23,6 +23,7 @@
     <a href="#home" data-view="home"><span data-icon="home"></span><span class="nav-text">Companion</span></a>
     <a href="#approvals" data-view="approvals"><span data-icon="inbox"></span><span class="nav-text">Approvals</span><span class="nav-count" id="approval-count">–</span></a>
     <a href="#memory" data-view="memory"><span data-icon="layers"></span><span class="nav-text">Memory</span></a>
+    <a href="#modes" data-view="modes"><span data-icon="cpu"></span><span class="nav-text">Modes &amp; Brain</span></a>
     <a href="#automation" data-view="automation"><span data-icon="clock"></span><span class="nav-text">Automations</span></a>
     <a href="#workflows" data-view="army"><span data-icon="flow"></span><span class="nav-text">Workflows</span></a>
     <a href="#studio" data-view="studio"><span data-icon="layers"></span><span class="nav-text">Workspace</span></a>
@@ -59,7 +60,7 @@
     <a class="wordmark" href="#home" aria-label="Zeno home"><span class="brand-mark" aria-hidden="true"></span><span>ZENO</span></a>
     <a href="#home" class="back-core"><span data-icon="home"></span><span id="view-title">Companion</span></a>
     <nav class="main-links" aria-label="Shortcuts">
-      <a href="#memory">Memory</a><a href="#workflows">Workflows</a><a href="#devices">Devices</a><a href="#settings">Settings</a>
+      <a href="#memory">Memory</a><a href="#modes">Modes</a><a href="#workflows">Workflows</a><a href="#devices">Devices</a><a href="#settings">Settings</a>
     </nav>
     <div class="topbar-right">
       <span class="state-badge" id="state-badge"><span class="status-dot"></span><span id="state-badge-text">CONNECTING</span></span>
@@ -167,6 +168,108 @@
         <form id="memory-search" class="search-form"><span data-icon="search"></span><label class="sr-only" for="memory-query">Search saved facts and conversations</label><input type="search" id="memory-query" name="query" placeholder="Search a name, place, or topic…" autocomplete="off"><button type="submit" class="secondary">Search</button></form>
         <div class="section-heading"><h2>Saved facts</h2><span class="muted" id="memory-count"></span></div><div id="memory-results" class="item-list" aria-live="polite"></div>
         <section id="memory-conversations" hidden><div class="section-heading"><h2>From your conversations</h2><span class="muted" id="memory-turn-count"></span></div><div id="memory-turns" class="item-list" aria-live="polite"></div></section>
+      </section>
+      <section class="view" id="view-modes" aria-labelledby="modes-heading" hidden>
+        <div class="page-heading">
+          <h1 id="modes-heading">Modes &amp; Second Brain</h1>
+          <p>Switch Zeno between General, Business, Trader, School, and Student workflows, and manage the linked domain knowledge base.</p>
+        </div>
+        <div class="mode-strip" id="mode-buttons" role="group" aria-label="Workspace role mode"></div>
+        <p id="mode-status" class="muted" aria-live="polite"></p>
+        <div class="suite-actions">
+          <button type="button" class="secondary" id="sb-seed-btn">Load starter pack</button>
+          <button type="button" class="secondary" id="report-export-btn">Export Markdown report</button>
+          <button type="button" class="secondary" id="backup-create-btn">Create backup</button>
+        </div>
+        <p id="modes-feedback" class="muted" role="status" aria-live="polite"></p>
+        <div class="section-heading"><h2>Second Brain (linked domain knowledge)</h2><span class="muted" id="sb-count"></span></div>
+        <form id="sb-search-form" class="search-form">
+          <span data-icon="search"></span>
+          <label class="sr-only" for="sb-query">Search Second Brain</label>
+          <input type="search" id="sb-query" placeholder="Search strategies, playbooks, policies, notes…" autocomplete="off">
+          <select id="sb-domain-filter" aria-label="Filter by domain">
+            <option value="">All domains</option>
+            <option value="business">Business</option>
+            <option value="ecommerce">Ecommerce</option>
+            <option value="marketing">Marketing</option>
+            <option value="trading">Trading</option>
+            <option value="automation">Automation</option>
+            <option value="academics">Academics</option>
+            <option value="admin">School Admin</option>
+            <option value="events">Events</option>
+            <option value="study">Study</option>
+            <option value="general">General</option>
+          </select>
+          <button type="submit" class="secondary">Filter</button>
+        </form>
+        <div class="modes-grid">
+          <div class="studio-panel">
+            <h3>Stored knowledge</h3>
+            <div id="sb-entries" class="item-list" aria-live="polite"></div>
+          </div>
+          <form id="sb-add-form" class="studio-panel studio-form">
+            <h3>Add to Second Brain</h3>
+            <label>Domain<select name="domain" id="sb-add-domain">
+              <option value="business">Business</option>
+              <option value="ecommerce">Ecommerce</option>
+              <option value="marketing">Marketing</option>
+              <option value="trading">Trading</option>
+              <option value="automation">Automation</option>
+              <option value="academics">Academics</option>
+              <option value="admin">School Admin</option>
+              <option value="events">Events</option>
+              <option value="study">Study</option>
+              <option value="general">General</option>
+            </select></label>
+            <label>Kind<select name="kind" id="sb-add-kind">
+              <option value="strategy">Strategy</option>
+              <option value="playbook">Playbook</option>
+              <option value="sop">SOP</option>
+              <option value="checklist">Checklist</option>
+              <option value="policy">Policy</option>
+              <option value="lesson">Lesson</option>
+              <option value="rule">Rule</option>
+              <option value="insight">Insight</option>
+              <option value="note">Note</option>
+            </select></label>
+            <label>Title<input name="title" id="sb-add-title" required maxlength="180" placeholder="e.g. Q1 Client Follow-Up Rule"></label>
+            <label>Tags<input name="tags" id="sb-add-tags" maxlength="200" placeholder="comma,separated,tags"></label>
+            <label>Content<textarea name="content" id="sb-add-content" rows="4" required maxlength="12000" placeholder="Steps, rules, metrics, or notes…"></textarea></label>
+            <button type="submit" class="primary">Save entry</button>
+          </form>
+        </div>
+        <div class="section-heading"><h2>Active workspace tools</h2><span class="muted" id="suite-summary"></span></div>
+        <div class="modes-grid">
+          <div class="studio-panel">
+            <h3>CRM Pipeline</h3>
+            <div id="suite-deals" class="item-list"></div>
+            <form id="suite-deal-form" class="studio-form">
+              <label>Contact / Deal<input id="deal-name" required maxlength="160" placeholder="Apex School / Pilot"></label>
+              <label>Company<input id="deal-company" maxlength="120" placeholder="Organization"></label>
+              <label>Value &amp; Due Date<input id="deal-value" type="number" step="0.01" placeholder="Value"><input id="deal-due" type="date"></label>
+              <label>Next action<input id="deal-next" maxlength="200" placeholder="Send proposal"></label>
+              <button type="submit" class="secondary">Add deal</button>
+            </form>
+          </div>
+          <div class="studio-panel">
+            <h3>Trade Journal · School · Study</h3>
+            <div id="suite-overview" class="item-list"></div>
+            <form id="suite-notice-form" class="studio-form">
+              <label>School Circular / Notice<input id="notice-title" required maxlength="180" placeholder="Circular title"></label>
+              <label>Audience<input id="notice-audience" maxlength="120" placeholder="Grade 10 Parents"></label>
+              <label>Body<textarea id="notice-body" rows="2" required maxlength="4000" placeholder="Notice details…"></textarea></label>
+              <button type="submit" class="secondary">Save draft circular</button>
+            </form>
+            <form id="suite-card-form" class="studio-form">
+              <label>Study Flashcard<input id="card-subject" maxlength="80" placeholder="Physics"></label>
+              <label>Question<input id="card-question" required maxlength="300" placeholder="State Newton's second law"></label>
+              <label>Answer<input id="card-answer" required maxlength="600" placeholder="F = ma"></label>
+              <button type="submit" class="secondary">Add flashcard</button>
+            </form>
+          </div>
+        </div>
+        <div class="section-heading"><h2>Backups</h2></div>
+        <div id="suite-backups" class="item-list"></div>
       </section>
       <section class="view" id="view-automation" aria-labelledby="automation-heading" hidden>
         <div class="page-heading"><h1 id="automation-heading">Automations</h1><p>Keep Zeno ready and see the accounts you’ve asked it to watch.</p></div>
@@ -394,7 +497,7 @@
         </details>
       </section>
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
-        <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Choose Jarvis, Zeno, or Friday. Each uses a different speaker. Neural voices need internet access; previews show the engine used.</p></div>
+        <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Choose Oliver, Zeno, or Emily. Each uses a different speaker. Neural voices need internet access; previews show the engine used.</p></div>
         <div class="voice-summary"><span data-icon="wave"></span><div><h2 id="selected-voice">Loading…</h2><p>Selected voice</p><p id="voice-engines" class="muted"></p></div></div>
         <div class="mic-panel"><div class="mic-panel-copy"><h2>Microphone input</h2><p id="mic-panel-status">Checking microphone engines…</p><p class="muted">Test input locally without running a command. Wake word listens in the background when enabled. Mic off in Companion stops capture.</p></div><div class="mic-meter" aria-hidden="true"><span id="mic-level-bar"></span></div><p id="mic-level-text">Microphone level: —</p><div class="audio-settings"><label>Input device<select id="audio-in" aria-label="Input device"></select></label><label>Output device<select id="audio-out" aria-label="Output device"></select></label></div><p id="audio-error" class="inline-error" role="alert" hidden></p><div class="mic-panel-actions"><button id="system-listen" class="secondary" type="button"><span data-icon="mic"></span>Test system mic</button><button id="hotkey-start" class="secondary" type="button">Enable Ctrl+Space hotkey</button><button id="wake-service-toggle" class="secondary" type="button"><span data-icon="mic"></span>Start background ears</button></div><p id="mic-panel-error" class="inline-error" role="alert" hidden></p></div><div class="companion-panel"><div class="companion-copy"><h2>Companion mode</h2><p id="companion-status">Checking companion status…</p><p id="companion-heard" class="muted">Say “Hey Zeno” followed by a directive.</p><p class="muted" id="companion-engine"></p></div><div class="companion-actions"><button id="companion-listen" class="secondary" type="button" aria-pressed="true">Always listening: ON</button><button id="companion-voice" class="secondary" type="button" aria-pressed="true">Spoken replies: ON</button><button id="companion-followup" class="secondary" type="button">Follow-up window: 12s</button></div><p id="companion-error" class="inline-error" role="alert" hidden></p></div>
         <section class="mic-panel" id="speaker-controls">

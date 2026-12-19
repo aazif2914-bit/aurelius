@@ -1,4 +1,4 @@
-"""Preview and select Jarvis, Zeno, or Friday.
+"""Preview and select Oliver, Zeno, or Emily.
 
 Online speakers use Edge neural synthesis. Existing Piper models and Windows
 voices remain available as the configured offline fallbacks.
@@ -22,9 +22,9 @@ PIPER_ONNX_URL = (
 PIPER_CONFIG_URL = PIPER_ONNX_URL + ".json"
 
 CANDIDATES = [
-    {"key": "jarvis", "profile": "zeno_jarvis", "label": "Jarvis — British male, online neural voice"},
+    {"key": "oliver", "profile": "zeno_oliver", "label": "Oliver — British male, online neural voice"},
     {"key": "zeno", "profile": "zeno", "label": "Zeno — American male, online with offline fallback"},
-    {"key": "friday", "profile": "zeno_friday", "label": "Friday — Irish female, online neural voice"},
+    {"key": "emily", "profile": "zeno_emily", "label": "Emily — Irish female, online neural voice"},
 ]
 
 
@@ -95,7 +95,7 @@ def install_piper(out=print) -> bool:
 
 
 def install_candidate(key: str, out=print) -> bool:
-    if key in ("jarvis", "zeno", "friday", "villain", "natural"):
+    if key in ("oliver", "zeno", "emily", "villain", "natural"):
         return install_edge(out=out)
     if key == "offline":
         return install_piper(out=out)
