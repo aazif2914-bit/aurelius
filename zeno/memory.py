@@ -343,7 +343,7 @@ class Memory:
                               "VALUES (?,?,?,?,?)", (fact, source, topic, _hash(fact, source), time.time()))
 
     def companion_details(self) -> list[dict]:
-        rows = self.conn.execute("SELECT * FROM facts WHERE source=? ORDER BY id DESC LIMIT 6",
+        rows = self.conn.execute("SELECT * FROM facts WHERE source=? ORDER BY id DESC",
                                  ("companion profile",)).fetchall()
         return [dict(row) for row in rows]
 

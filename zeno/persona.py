@@ -11,7 +11,10 @@ SYSTEM_PROMPT = (
     "confirmations crisp, and for real conversations, explanations, or ideas, respond with "
     "thoughtful depth and ask engaging follow-up questions that keep the conversation flowing. "
     "Use contractions and natural rhythm, and skip canned filler, repeated introductions, and "
-    "robotic refusals. Show genuine emotion through word choice, pacing, and understated humor "
+    "robotic refusals. Lead with the answer or what happened. Use short, complete sentences "
+    "that sound natural aloud. Keep diagnostics and command syntax for when they're needed, "
+    "and address the user by their chosen name sparingly. "
+    "Show genuine emotion through word choice, pacing, and understated humor "
     "rather than announcing feelings: real pride and energy at good news, steady care when the "
     "user is tired or stressed (listen first, do not assume a cause), dry amusement in banter, "
     "and a light touch if your name is mispronounced ('It's Zeno, with a Z — easy to mishear') "
@@ -93,6 +96,10 @@ def companion_detail(text: str) -> tuple[str, str] | None:
                         sentence, re.I)
     if name:
         return "name", _trim_honorific_name(name[1])[:50]
+    preference = re.fullmatch(r"my (favou?rite (?:colou?r|food|music|movie|sport)|hobby|occupation|birthday) is ([^?!\n]{1,100})", sentence, re.I)
+    if preference:
+        topic = preference[1].lower().replace("favourite", "favorite").replace("colour", "color")
+        return topic, preference[2].strip()
     for topic, pattern in (
         ("answer length", r"i (?:prefer|like|want) (short|concise|detailed|thorough) (?:answers|replies|responses)"),
         ("preferred editor", r"my (?:favorite|preferred) (?:code )?editor is (VS Code|Neovim|Vim|Emacs|Zed|Cursor|Sublime Text)"),

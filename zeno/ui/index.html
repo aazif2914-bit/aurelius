@@ -352,7 +352,7 @@
       </section>
       <section class="view" id="view-devices" aria-labelledby="devices-heading" hidden>
         <div class="page-heading"><h1 id="devices-heading">Devices</h1><p>Pair your phone over Wi‑Fi or check your smart home.</p><button class="primary" type="button" id="phone-add">Add device</button></div>
-        <div class="section-heading"><h2>Connected devices</h2><span class="view-toggle"><button type="button" id="devices-grid-btn" class="secondary" aria-pressed="true">Grid</button><button type="button" id="devices-list-btn" class="secondary" aria-pressed="false">List</button><button id="refresh-devices" class="text-button"><span data-icon="refresh"></span>Refresh</button></span></div>
+        <div class="section-heading"><h2>Device connections</h2><span class="view-toggle"><button type="button" id="devices-grid-btn" class="secondary" aria-pressed="true">Grid</button><button type="button" id="devices-list-btn" class="secondary" aria-pressed="false">List</button><button id="refresh-devices" class="text-button"><span data-icon="refresh"></span>Refresh</button></span></div>
         <dialog id="phone-dialog" class="drawer right-drawer" aria-labelledby="phone-heading">
           <header class="drawer-heading"><h2 id="phone-heading">Pair a phone</h2><button type="button" class="icon-button" data-close="phone-dialog" aria-label="Close pairing"><span data-icon="close"></span></button></header>
           <p>Connect both devices to the same trusted Wi‑Fi. Scan the QR code with your phone’s Camera app, then tap Pair.</p>
@@ -364,6 +364,7 @@
           <button type="button" class="secondary" id="phone-stop" hidden>Stop phone access</button>
         </dialog>
         <div id="devices-grid" class="device-grid" aria-live="polite"></div>
+        <details class="device-advanced"><summary>Advanced device tools · Kasa, Tapo and circuit wiring</summary>
         <section class="studio-panel" aria-labelledby="kasa-heading">
           <h2 id="kasa-heading">TP-Link Kasa &amp; Tapo</h2>
           <form id="kasa-form" class="studio-form">
@@ -376,12 +377,21 @@
         <div class="section-heading"><h2>Circuit advisor</h2><span class="muted">Pinouts + starter sketch</span></div>
         <form id="circuit-form" class="search-form"><span data-icon="search"></span><label class="sr-only" for="circuit-q">Circuit components</label><input type="text" id="circuit-q" name="circuit" placeholder="e.g. DHT11 to Arduino Uno…" autocomplete="off"><button type="submit" class="secondary">Advise</button></form>
         <div id="circuit-result" class="circuit-result" aria-live="polite"></div>
+        </details>
       </section>
       <section class="view" id="view-connections" aria-labelledby="connections-heading" hidden>
-        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Connect a provider with your own API key. Saved keys stay on this machine. For Custom endpoint, paste your provider's base URL and model name, then Save endpoint to connect.</p></div>
-        <div class="connection-note"><span data-icon="plug"></span><div><strong>Already using OpenCode?</strong><p>Zeno can use the desktop or local service. A key is only needed for providers that require one.</p></div></div>
-        <div class="section-heading"><h2>API providers</h2><button id="test-keys" class="secondary"><span data-icon="check"></span>Test saved keys</button></div><div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
-        <div class="section-heading"><h2>Connected services</h2><span class="muted">Live status + per-service test</span></div><div id="service-cards" class="device-grid" aria-live="polite"></div>
+        <div class="page-heading"><h1 id="connections-heading">Connections</h1><p>Link your apps, devices, and model providers.</p></div>
+        <section class="connection-console" aria-label="Apps and devices">
+          <nav id="service-cards" class="connection-list" aria-label="Choose a connection"></nav>
+          <article id="service-detail" class="connection-detail" aria-label="Connection setup"></article>
+        </section>
+        <details class="connection-models">
+          <summary><span>AI models &amp; API keys</span><small>Choose a provider, create a key, then save and check access</small></summary>
+          <div class="connection-models-body">
+            <div class="section-heading"><p class="muted">OpenCode Desktop can work with its own sign-in.</p><button id="test-keys" class="secondary" type="button">Test model keys</button></div>
+            <div id="keys" class="provider-list"></div><pre id="key-result" class="result" role="status" hidden></pre>
+          </div>
+        </details>
       </section>
       <section class="view" id="view-voice" aria-labelledby="voice-heading" hidden>
         <div class="page-heading"><h1 id="voice-heading">Voice studio</h1><p>Listen to a sample, then choose how Zeno sounds.</p></div>

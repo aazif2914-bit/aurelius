@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com).
 
 ## [Unreleased]
 
+## [0.5.7]
+
+- Recall saved personal preferences and include naturally shared facts in the local profile summary.
+- Guide API provider setup with console links and per-provider connection checks.
+- Group device setup around Wi-Fi pairing, smart home, and optional USB access.
+
+
 ## [0.5.6]
 
 - Build workflow previews locally without model requests.

@@ -56,7 +56,7 @@ if model := environ.get("ZENO_BUNDLE_WAKE_MODEL"):
 datas += _webview_datas + _edge_datas + _yt_api_datas + _pypdf_datas
 hidden = (collect_submodules("zeno")
           + ["PIL.Image", "PIL.ImageDraw", "sounddevice", "miniaudio",
-             "yt_dlp", "openpyxl", "reportlab", "docx", "pptx"]
+             "yt_dlp", "discord", "openpyxl", "reportlab", "docx", "pptx"]
           + _webview_hidden + _edge_hidden + _yt_api_hidden + _pypdf_hidden)
 
 a = Analysis(

@@ -81,7 +81,7 @@ async function busy(button, label, fn) {
 }
 const titles={system:'System',overlay:'Status overlay',studio:'Workspace',dock:'Zeno dock',home:'Companion',approvals:'Approvals',memory:'Memory',automation:'Automations',army:'Workflows',tools:'Tools',devices:'Devices',settings:'Settings Hub',connections:'Connections',voice:'Voice studio',privacy:'Privacy & activity'};
 let activeView='home', chatBusy=false, audio=null, memoryRequest=null;
-const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadKeys();loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
+const viewLoaders={system:loadSystemConsole,overlay:refreshOverlay,studio:loadStudio,approvals:loadApprovals,memory:loadMemory,automation:loadAutomation,army:loadArmy,tools:loadTools,devices:loadDevices,settings:()=>{loadModels();loadStartup();loadSystemConsole();},connections:()=>{loadServices(new URLSearchParams(location.hash.split('?')[1]||'').get('service'));},voice:loadVoice,privacy:loadPrivacy};
 function closeMenu() {if ($('sidebar').open) $('sidebar').close();}
 function openDrawer(id, focus) {
   const drawer=$(id);
@@ -347,6 +347,17 @@ async function loadSchedules() {
 }
 $('autostart-switch').addEventListener('change',async e=>{const input=e.currentTarget,enabled=input.checked;input.disabled=true;setError('autostart-error');try{await api('/api/autostart/set',{enabled});notify(enabled?'Zeno will start at your next login.':'Startup disabled.');await loadStartup();}catch(error){await loadStartup();setError('autostart-error',error.message);}finally{input.disabled=false;}});
 const providerNames={gemini:'Google Gemini',openai:'OpenAI',claude:'Anthropic Claude',groq:'Groq',deepseek:'DeepSeek',openrouter:'OpenRouter',nvidia:'NVIDIA',opencode:'OpenCode',meta:'Meta / Instagram',custom:'Custom endpoint'};
+const providerGuides = {
+  gemini:['https://aistudio.google.com/apikey','Create a Gemini API key in Google AI Studio.'],
+  openai:['https://platform.openai.com/api-keys','Create a project API key. Your API account needs available credit.'],
+  claude:['https://console.anthropic.com/settings/keys','Create an Anthropic API key in the console.'],
+  groq:['https://console.groq.com/keys','Create a Groq API key for your account.'],
+  deepseek:['https://platform.deepseek.com/api_keys','Create a DeepSeek API key.'],
+  openrouter:['https://openrouter.ai/settings/keys','Create a key and check which models your account can access.'],
+  nvidia:['https://build.nvidia.com','Choose a model and use Get API Key.'],
+  opencode:['https://opencode.ai/auth','Use an OpenCode API key here. Desktop sign-in is managed in OpenCode itself.'],
+  custom:['https://platform.openai.com/docs/api-reference','Use your provider’s OpenAI-compatible base URL, model ID, and key.']
+};
 async function loadKeys() {
   // Keep in-progress key edits intact when navigating within the workspace.
   if($('keys').querySelector('form'))return;
@@ -355,12 +366,20 @@ async function loadKeys() {
     const result=await api('/api/keys');$('keys').replaceChildren();
     const custom=result.custom||{};
     for(const [provider,masked] of Object.entries(result.status||{})) {
+      if(provider==='meta')continue;
       const row=node('form','provider-row'),symbol=node('span','provider-symbol',(providerNames[provider]||provider).slice(0,1)),info=node('div'),wrap=node('div','provider-input-wrap'),controls=node('div','provider-input'),input=node('input'),label=node('label','',providerNames[provider]||provider),error=node('p','provider-error');
       let hasKey=!!masked&&!String(masked).includes('missing');input.type='password';input.id='key-'+provider;input.name=provider;input.autocomplete='off';input.spellcheck=false;input.placeholder=hasKey?'Replace saved key…':'Paste API key…';label.htmlFor=input.id;error.id=input.id+'-error';error.setAttribute('role','alert');input.setAttribute('aria-describedby',error.id);
       const statusText=provider==='custom'
         ? (hasKey||custom.base_url?`Saved · ${masked} · ${custom.base_url||'no base URL yet'}${custom.model?' · '+custom.model:''} · Not tested`:'No API key saved · add base URL, model and key below')
         : (hasKey?`Saved · ${masked} · Not tested`:'No API key saved');
       info.append(label,node('p','provider-status',statusText));
+      const guide=providerGuides[provider];
+      if(guide){
+        info.append(node('p','provider-help',guide[1]));
+        const link=node('a','text-link','Open provider console ↗');
+        link.href=guide[0];link.target='_blank';link.rel='noopener noreferrer';
+        info.append(link);
+      }
       const save=node('button','secondary',provider==='custom'?'Save endpoint':'Save key');save.type='submit';controls.append(input,save);wrap.append(controls);
       let urlInput=null,modelInput=null;
       if(provider==='custom'){
@@ -369,7 +388,17 @@ async function loadKeys() {
         modelInput=node('input');modelInput.id='custom-model';modelInput.name='custom_model';modelInput.autocomplete='off';modelInput.spellcheck=false;modelInput.placeholder='Model name, e.g. gpt-4o-mini';modelInput.value=custom.model||'';modelInput.setAttribute('aria-label','Custom model name');
         extra.append(urlInput,modelInput);wrap.append(extra);
       }
-      wrap.append(error);row.append(symbol,info,wrap);
+      const test=action('Check this key',async button=>{
+        error.textContent='';
+        try {
+          await busy(button,'Checking…',async()=>{
+            const report=await api('/api/keys/test?scope=models&provider='+encodeURIComponent(provider),undefined,35000);
+            error.textContent=report.report;
+          });
+        } catch(err){error.textContent=err.message;}
+      },'secondary');
+      const hint=node('p','provider-help','Save first, then check access. This check does not generate a model reply.');
+      wrap.append(test,hint,error);row.append(symbol,info,wrap);
       row.addEventListener('submit',async e=>{e.preventDefault();error.textContent='';
         const body={provider,key:input.value.trim()};
         if(provider==='custom'){
@@ -377,12 +406,13 @@ async function loadKeys() {
           if(!body.base_url){error.textContent='Add the custom base URL first — e.g. https://api.example.com/v1';urlInput.focus();return;}
           if(!input.value.trim()&&!hasKey){error.textContent='Paste a key, then Save endpoint.';input.focus();return;}
         }else if(!input.value.trim()){error.textContent='Paste a key to save it.';input.focus();return;}
-        input.readOnly=true;try{await busy(save,'Saving…',async()=>{const saved=await api('/api/keys',body);if(provider==='custom'){hasKey=true;input.value='';info.lastChild.textContent=`Saved · ${saved.status?.custom||masked} · ${body.base_url}${body.model?' · '+body.model:''} · Not tested`;}else{input.value='';info.lastChild.textContent='Saved on this machine · Not tested';}});notify(provider==='custom'?'Custom endpoint saved. Use “Test saved keys” to connect.':`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
+        input.readOnly=true;try{await busy(save,'Saving…',async()=>{const saved=await api('/api/keys',body);hasKey=true;if(provider==='custom'){hasKey=true;input.value='';info.querySelector(".provider-status").textContent=`Saved · ${saved.status?.custom||masked} · ${body.base_url}${body.model?' · '+body.model:''} · Not tested`;}else{input.value='';info.querySelector(".provider-status").textContent='Saved on this machine · Not tested';}});notify(provider==='custom'?'Custom endpoint saved. Use “Test saved keys” to connect.':`${providerNames[provider]||provider} key saved.`);}catch(err){error.textContent=err.message;}finally{input.readOnly=false;}});
       $('keys').append(row);
     }
   }catch(error){errorIn($('keys'),error,loadKeys);}
 }
-$('test-keys').addEventListener('click',async e=>{const output=$('key-result');output.hidden=false;output.textContent='Testing configured keys. Providers may take a moment…';try{await busy(e.currentTarget,'Testing…',async()=>{const result=await api('/api/keys/test',undefined,120000);output.textContent=result.report||'Checks completed.';});}catch(error){output.textContent=error.message;}});
+$('test-keys').addEventListener('click',async e=>{const output=$('key-result');output.hidden=false;output.textContent='Testing configured keys. Providers may take a moment…';try{await busy(e.currentTarget,'Testing…',async()=>{const result=await api('/api/keys/test?scope=models',undefined,120000);output.textContent=result.report||'Checks completed.';});}catch(error){output.textContent=error.message;}});
+document.querySelector('.connection-models').addEventListener('toggle',event=>{if(event.currentTarget.open)loadKeys();});
 function voiceName(profile){return String(profile).replace(/^zeno_/, '').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());}
 async function loadVoice() {
   try {
@@ -1221,10 +1251,15 @@ async function loadDevices() {
       android.append(controls);
     }
     const wifi=deviceCard('Phone companion over Wi‑Fi',['Pair from your phone’s Camera app. No ADB needed.']);
-    wifi.append(action('Pair a phone',()=>$('phone-add').click()));
+    wifi.classList.add('device-featured');
+    const steps=node('ol','device-steps');
+    for(const text of ['Connect your phone and PC to the same trusted Wi-Fi.','Generate a QR code and scan it with your phone’s camera.','Confirm Pair on the phone. Keep Zeno open on the PC.'])steps.append(node('li','',text));
+    wifi.append(steps,action('Pair a phone',()=>$('phone-add').click()));
     wrap.prepend(wifi);
     wrap.append(android);
-    for(const key of ['spotify','discord','broker'])wrap.append(deviceServiceCard(key,d.services?.[key]));
+    const services=node('p','device-services-link','Music, Discord, Instagram and other accounts are managed in ');
+    const link=node('a','text-link','Connections');link.href='#connections';
+    services.append(link);wrap.append(services);
   } catch (error) { errorIn(wrap, error, loadDevices); }
 }
 $('refresh-devices').addEventListener('click', e => busy(e.currentTarget, 'Refreshing…', loadDevices));
@@ -1255,18 +1290,62 @@ $('circuit-form').addEventListener('submit', async e => {
   } catch (error) { out.replaceChildren(node('p', 'inline-error', error.message)); }
 });
 const SERVICE_LABELS = {
-  spotify:'Spotify',smart_home:'Home Assistant',tuya:'Tuya LAN',android:'Android USB (ADB)',
-  gmail:'Gmail',broker:'Broker (Alpaca)',discord:'Discord',woocommerce:'WooCommerce'
+  discord:'Discord bot',instagram:'Instagram',spotify:'Spotify',smart_home:'Home Assistant',
+  tuya:'Tuya LAN',android:'Android USB (ADB)',gmail:'Gmail',broker:'Broker (Alpaca)',woocommerce:'WooCommerce'
 };
-const SERVICE_SETUP = {
-  spotify:'In the Spotify developer dashboard, create an app. Set spotify.client_id and spotify.client_secret for search, or spotify.access_token for playback with the appropriate scopes.',
-  smart_home:'Create a long-lived token from your Home Assistant profile. Set smarthome.base_url to your instance URL and smarthome.token to the token.',
-  tuya:'Set smarthome.tuya_devices to an array of objects with id, ip, and key. Install the optional tinytuya package in the Python environment running Zeno.',
-  android:'Install Android platform-tools (ADB), enable USB debugging in Android developer options, connect with a data cable, and accept the prompt on the unlocked phone.',
-  gmail:'Create a Google app password if your account supports it. Set gmail.username to your email and gmail.password to the app password.',
-  broker:'Create an Alpaca paper API key. Set broker.api_key_id, broker.api_secret_key and broker.paper to true.',
-  discord:'Create a Discord bot and invite it to your server. Set discord.token and install discord.py in the environment running Zeno.',
-  woocommerce:'In WooCommerce settings create a read-only REST API key. Set store.site_url, store.consumer_key and store.consumer_secret.'
+const SERVICE_GUIDES = {
+  discord:{
+    about:'Chat with Zeno by direct message from your approved Discord account.',
+    link:['Discord Developer Portal','https://discord.com/developers/applications'],
+    steps:['Create an application. Open Bot and copy its bot token.',
+           'Install the bot on a private server you manage. In Discord, enable Developer Mode under User Settings → Advanced, then copy your own User ID.',
+           'Save both values and test the token. Choose Start bot, wait for it to come online, then send the bot a direct message.'],
+    note:'The bot answers direct messages only from the user IDs you allow. It runs while Zeno is open.',
+    fields:[['token','Bot token','password'],['owner_ids','Allowed Discord user IDs','text','Separate multiple IDs with commas.']]
+  },
+  instagram:{
+    about:'Read your professional account profile and media. Publishing still requires approval.',
+    link:['Meta Graph API Explorer','https://developers.facebook.com/tools/explorer/'],
+    steps:['Link an Instagram Business or Creator account to a Facebook Page you manage. Use a Meta app set up for Instagram API with Facebook Login.',
+           'In Graph API Explorer, select that app. Generate a user token with instagram_basic and the Page permissions your app needs. For publishing, request instagram_content_publish.',
+           'In Explorer, run /me/accounts?fields=name,instagram_business_account{id,username}. Copy the numeric ID inside instagram_business_account, then save and test.'],
+    note:'Use a Facebook Login token. The test only reads the Instagram profile; it does not grant or test publishing permission.',
+    fields:[['token','Meta access token','password'],['ig_user_id','Instagram account ID','text','Use the Instagram ID, not the Facebook Page ID or @handle.']]
+  },
+  spotify:{
+    about:'Search Spotify from Zeno. Playback uses a user token with playback permissions.',
+    link:['Spotify Developer Dashboard','https://developer.spotify.com/dashboard'],
+    steps:['Create a Spotify app and copy its client ID and secret for catalog search. For playback, also add a user access token with the required scopes.','Save your credentials, then run Test connection.'],
+    fields:[['client_id','Client ID','text'],['client_secret','Client secret','password'],['access_token','User access token','password','Optional for catalog search.']]
+  },
+  smart_home:{
+    about:'See supported Home Assistant devices and request device actions through Zeno.',
+    steps:['Open your Home Assistant profile and create a long-lived access token.','Enter the address you use to open Home Assistant and paste the token.'],
+    fields:[['base_url','Home Assistant address','url','For example, http://homeassistant.local:8123'],['token','Long-lived access token','password']]
+  },
+  gmail:{
+    about:'Read recent inbox headers through Gmail’s IMAP connection.',
+    steps:['In your Google account, create an app password if your account supports it.','Enter your Gmail address and the app password.'],
+    fields:[['username','Gmail address','email'],['password','Google app password','password']]
+  },
+  broker:{
+    about:'Check access to the Alpaca account selected in Zeno’s configuration.',
+    steps:['Create paper trading keys in the Alpaca dashboard. Existing advanced settings determine whether the account uses paper or live endpoints.','Save the keys, then test account read access.'],
+    fields:[['api_key_id','API key ID','password'],['api_secret_key','API secret key','password']]
+  },
+  woocommerce:{
+    about:'Connect your store so Zeno can check products and orders.',
+    steps:['In WordPress, open WooCommerce → Settings → Advanced → REST API and create a read-only key.','Enter the store address and both values from WooCommerce.'],
+    fields:[['site_url','Store address','url','Use the root of the store, such as https://shop.example.com.'],['consumer_key','Consumer key','password'],['consumer_secret','Consumer secret','password']]
+  },
+  tuya:{
+    about:'Connect compatible Tuya devices directly over your local network.',
+    steps:['Install the optional tinytuya package in the Python environment running Zeno.','Add each device’s id, ip, and key to smarthome.tuya_devices in config/config.json. Then test the connection.']
+  },
+  android:{
+    about:'USB debugging is an optional Android connection. For wireless chat, use Devices → Add device.',
+    steps:['Install Android platform-tools on the laptop. Enable USB debugging under Developer options on the phone.','Connect with a data cable. Unlock the phone, accept the debugging prompt, then test.']
+  }
 };
 function serviceDetail(st){
   const state=st?.state||'Unverified';
@@ -1280,36 +1359,160 @@ function serviceLink(key,st,label){
 }
 function deviceServiceCard(key,st){
   const card=deviceCard(SERVICE_LABELS[key],[serviceDetail(st)]);
+  const help = {
+    smart_home:'Use your Home Assistant address and a long-lived access token. Set up opens the form and instructions.',
+    tuya:'For direct LAN access, add the device ID, local IP and key. Setup explains the optional dependency.',
+    android:'USB access requires Android platform-tools and an authorized cable connection. Use Wi-Fi pairing for companion chat.'
+  };
+  if(help[key])card.append(node('p','device-setup-help',help[key]));
   card.append(serviceLink(key,st));
   return card;
 }
-async function loadServices(selected){
-  const wrap=$('service-cards');
-  try{
-    const data=await api('/api/services/status');
-    wrap.replaceChildren();
-    let target;
-    for(const [key,label] of Object.entries(SERVICE_LABELS)){
-      const card=node('article','device-card');
-      if(key===selected){target=card;card.tabIndex=-1;}
-      const result=node('p','service-result',serviceDetail(data[key]));
-      result.setAttribute('role','status');
-      const setup=node('details');
-      setup.open=key===selected;
-      setup.append(node('summary','','Setup instructions'),node('p','',SERVICE_SETUP[key]));
-      if(key!=='android')setup.append(node('p','','Edit config/config.json beside the Zeno launcher. Use config/config.example.json as a template. Keep credentials out of chat.'));
-      const test=action('Test connection',async btn=>{
-        try{
-          const report=await busy(btn,'Testing…',()=>api('/api/services/test',{service:key},40000));
-          result.textContent=serviceDetail(report);
-          loadRailServices();
-        }catch(error){result.textContent=error.message;}
-      });
-      card.append(node('h3','',label),result,setup,test);
-      wrap.append(card);
+let connectionLoad = 0;
+async function loadServices(selected) {
+  const list = $('service-cards'), panel = $('service-detail');
+  const current = Object.hasOwn(SERVICE_GUIDES, selected) ? selected : 'discord';
+  const request = ++connectionLoad;
+  panel.replaceChildren(node('p','muted','Loading connection…'));
+  try {
+    const data = await api('/api/services/status');
+    if (request !== connectionLoad) return;
+    list.replaceChildren();
+    const badges = {};
+    for (const [key,label] of Object.entries(SERVICE_LABELS)) {
+      const link = serviceLink(key,data[key],label);
+      link.className = 'connection-option';
+      if (key === current) link.setAttribute('aria-current','page');
+      const state = node('span','connection-option-state',data[key]?.state || 'Unverified');
+      badges[key] = state;
+      link.append(state);
+      list.append(link);
     }
-    if(target&&activeView==='connections'){target.focus({preventScroll:true});target.scrollIntoView({block:'center'});}
-  }catch(error){errorIn(wrap,error,()=>loadServices(selected));}
+
+    const guide = SERVICE_GUIDES[current];
+    const heading = node('div','connection-detail-heading');
+    const title = node('h2','',SERVICE_LABELS[current]);
+    title.tabIndex = -1;
+    const badge = node('span','connection-state');
+    heading.append(title,badge);
+    const result = node('p','connection-result');
+    result.setAttribute('role','status');
+    const update = status => {
+      badge.textContent = badges[current].textContent = status?.state || 'Unverified';
+      badge.dataset.state = status?.state || '';
+      result.textContent = status?.detail || '';
+    };
+    update(data[current]);
+    const steps = node('ol','connection-steps');
+    for (const step of guide.steps) steps.append(node('li','',step));
+    const instructions = node('div','connection-guide');
+    instructions.append(steps);
+    if (guide.link) {
+      const link = node('a','text-link',guide.link[0]+' ↗');
+      link.href = guide.link[1];
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      instructions.append(link);
+    }
+    panel.replaceChildren(heading,node('p','connection-about',guide.about),instructions);
+
+    const controls = node('div','connection-actions');
+    const test = action('Test connection',async button => {
+      button.disabled = true;
+      result.textContent = 'Checking access…';
+      try {
+        update(await busy(button,'Testing…',()=>api('/api/services/test',{service:current},40000)));
+        loadRailServices();
+      } catch (error) {
+        result.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    if (guide.fields) {
+      const form = node('form','connection-form');
+      const fields = node('div','connection-fields');
+      const inputs = [];
+      const save = node('button','primary','Save settings');
+      save.type = 'submit';
+      controls.append(save);
+      try {
+        const saved = await api('/api/services/setup?service='+encodeURIComponent(current));
+        if (request !== connectionLoad) return;
+        for (const [name,label,type,hint] of guide.fields) {
+          const group = node('label','connection-field');
+          const input = node('input');
+          input.type = type;
+          input.name = name;
+          input.autocomplete = type === 'password' ? 'new-password' : 'off';
+          input.spellcheck = false;
+          if (type !== 'password') input.value = saved.fields[name]?.value || '';
+          if (saved.fields[name]?.saved) input.placeholder = 'Saved · enter only to replace';
+          group.append(node('span','',label),input);
+          if (hint) group.append(node('small','muted',hint));
+          fields.append(group);
+          inputs.push(input);
+        }
+        form.append(fields,controls);
+        form.addEventListener('submit',async event => {
+          event.preventDefault();
+          const values = Object.fromEntries(inputs.map(input=>[input.name,input.value.trim()]));
+          test.disabled = true;
+          try {
+            await busy(save,'Saving…',async()=>{
+              const status = await api('/api/services/setup',{service:current,fields:values});
+              for (const input of inputs) {
+                if (input.type === 'password' && values[input.name]) {
+                  input.value = '';
+                  input.placeholder = 'Saved · enter only to replace';
+                }
+              }
+              update(status);
+              result.textContent = ['Settings saved on this PC.',status.detail].filter(Boolean).join(' ');
+              loadRailServices();
+            });
+          } catch (error) {
+            result.textContent = error.message;
+          } finally {
+            test.disabled = false;
+          }
+        });
+        panel.append(form);
+      } catch (error) {
+        if (request !== connectionLoad) return;
+        save.remove();
+        panel.append(node('p','inline-error',error.message),controls);
+      }
+    } else {
+      panel.append(controls);
+    }
+    controls.append(test);
+    if (current === 'discord') {
+      const runtime = node('span','connection-state',`Bot: ${data.discord?.runtime || 'Stopped'}`);
+      controls.append(action('Start bot',async button=>{
+        try {
+          const started = await busy(button,'Starting…',()=>api('/api/services/discord/start',{}));
+          result.textContent = started.detail;
+          for (let tick=0; tick<12 && request===connectionLoad; tick++) {
+            const status = await api('/api/services/status');
+            runtime.textContent = `Bot: ${status.discord.runtime}`;
+            if (status.discord.runtime !== 'Starting') return;
+            await new Promise(resolve=>setTimeout(resolve,1500));
+          }
+        } catch (error) {
+          result.textContent = error.message;
+        }
+      }),runtime);
+    }
+    if (guide.note) panel.append(node('p','connection-footnote',guide.note));
+    panel.append(result);
+    if (selected && activeView === 'connections') {
+      title.focus({preventScroll:true});
+      panel.scrollIntoView({block:'nearest'});
+    }
+  } catch (error) {
+    if (request === connectionLoad) errorIn(panel,error,()=>loadServices(selected));
+  }
 }
 async function loadAudioDevices() {
   const inSel = $('audio-in'), outSel = $('audio-out');

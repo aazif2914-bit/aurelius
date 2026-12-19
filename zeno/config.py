@@ -249,6 +249,11 @@ def _keys_file() -> dict:
     return _read_json(CONFIG_DIR / "keys.json")
 
 
+def instagram_account_id() -> str:
+    meta = load_settings().get("meta") or {}
+    return str(_keys_file().get("meta_ig_user_id") or meta.get("ig_user_id") or "").strip()
+
+
 def resolve_key(provider: str) -> str:
     """Hub file -> config store/provider block -> env var -> ''."""
     p = provider.lower().strip()
@@ -267,6 +272,18 @@ def resolve_key(provider: str) -> str:
     return ""
 
 
+def _write_keys(keys: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONFIG_DIR, delete=False) as file:
+        pending = Path(file.name)
+        json.dump(keys, file, indent=2)
+    try:
+        pending.replace(CONFIG_DIR / "keys.json")
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+@_mutates_settings
 def set_key(provider: str, value: str) -> None:
     p = provider.lower().strip()
     if p not in PROVIDER_NAMES:
@@ -277,10 +294,24 @@ def set_key(provider: str, value: str) -> None:
         keys[p] = value.strip()
     else:
         keys.pop(p, None)
-    (CONFIG_DIR / "keys.json").write_text(
-        json.dumps(keys, indent=2), encoding="utf-8")
+    _write_keys(keys)
 
 
+@_mutates_settings
+def save_connection_fields(section: str, fields: dict) -> None:
+    if section == "instagram":
+        keys = _keys_file()
+        keys.update({{"ig_user_id": "meta_ig_user_id", "token": "meta"}[key]: value
+                     for key, value in fields.items()})
+        _write_keys(keys)
+    else:
+        cfg = _read_json(CONFIG_DIR / "config.json")
+        current = load_settings().get(section)
+        cfg[section] = {**(current if isinstance(current, dict) else {}), **fields}
+        _write_settings(cfg)
+
+
+@_mutates_settings
 def set_custom_endpoint(base_url: str = "", model: str = "") -> dict:
     """Persist the Custom provider's base URL + model in the keys hub.
 
@@ -307,8 +338,7 @@ def set_custom_endpoint(base_url: str = "", model: str = "") -> dict:
         keys["custom_model"] = model
     else:
         keys.pop("custom_model", None)
-    (CONFIG_DIR / "keys.json").write_text(
-        json.dumps(keys, indent=2), encoding="utf-8")
+    _write_keys(keys)
     return {"base_url": base, "model": model}
 
 

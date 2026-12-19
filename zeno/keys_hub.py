@@ -31,11 +31,15 @@ def status_lines() -> str:
     return "\n".join(lines)
 
 
-def test_keys(keys: dict | None = None) -> tuple[bool, str]:
+def test_keys(keys: dict | None = None, *, models_only: bool = False, provider: str | None = None) -> tuple[bool, str]:
     """Ping each filled provider. Returns (all_ok, report)."""
     keys = keys or {}
     lines, all_ok = [], True
     for name in PROVIDER_NAMES:
+        if provider and name != provider:
+            continue
+        if models_only and name == "meta":
+            continue
         key = (keys.get(f"{name}_api_key") or keys.get(name) or resolve_key(name) or "").strip()
         if not key:
             lines.append(f"{name}: not filled")

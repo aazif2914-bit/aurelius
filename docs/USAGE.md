@@ -444,6 +444,21 @@ missing credentials and **Unverified** until you run a connection test.
 | Skill drafts | `skill draft <name> \| <purpose>` | Inspect the saved Python and approve the exact version before executing it under Zeno’s local permissions. |
 | Repair proposals | `repair proposals` | Recorded failures can produce a proposal for approval. |
 
+## Set up connections
+
+Open **Connections**, choose the service, then follow the steps beside its form.
+Save any new values and select **Test connection**. A blank secret field leaves
+the saved credential in place.
+
+- **Discord bot** checks the bot token. **Start bot** opens the Discord connection
+  and the status shows when it is online. It answers direct messages only from
+  the Discord user IDs you allow. Source installs need the optional discord.py package.
+- **Instagram** checks that the Meta token can read the selected professional
+  Instagram account through Facebook Login. Publishing also needs the publishing
+  permission and Zeno's approval.
+- **Model providers** holds the keys used for model requests. Its tests are
+  separate from the Discord and Instagram checks.
+
 ## Phone companion over Wi-Fi
 
 Open **Devices → Add device → Generate QR code**. Use the phone's Camera app
@@ -499,3 +514,16 @@ temporary provider cooldowns, recent request timings, and local resources.
 
 This update does not add biometric speaker identification, OpenUltron's
 training/evaluation framework, or full OpenUltron tool parity.
+
+
+## Persistent companion memory
+
+Tell Zeno your name, current project, goal, or a preference such as “My favorite
+color is blue.” It saves these on the PC and uses them after restarting.
+“What do you know about me?” lists saved profile details and personal notes.
+Review and remove facts in Memory. Model replies receive relevant saved context,
+so recall depends on what was saved and retrieved rather than every past message.
+
+API provider cards link to each provider console and offer a single-key access
+check. Devices groups Wi-Fi phone pairing, Home Assistant, and optional USB
+access, with advanced device tools collapsed below.

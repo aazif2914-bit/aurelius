@@ -78,7 +78,7 @@ _BUILTIN_PROFILES = {
                         "pitch": 0.96, "intensity": 0.12, "rate": 0,
                         "edge_rate": "+2%"},
 }
-SAMPLE_LINE = "Hey, there you are. I’m here — and I noticed you came back. What’s on your mind?"
+SAMPLE_LINE = "Good to see you. We can pick up where we left off, or start with whatever’s on your mind."
 
 
 # ── profiles ───────────────────────────────────────────────────────────────
@@ -964,6 +964,14 @@ def synthesize(text: str, profile_name: str | None = None,
 def clean_for_speech(text: str) -> str:
     """Strip markdown/symbols so TTS never reads '*', '-', '##' or URLs aloud."""
     t = text or ""
+    t = re.sub(r"(?m)^\s*Boss:\s*", "", t, flags=re.I)
+    t = re.sub(r",\s*Boss(?=\s*(?:[.!?:,—–(]|$))", "", t, flags=re.I)
+    # Give formatted lists and headings a breath without interrupting prose
+    # that simply wraps onto a new line.
+    t = re.sub(r"\n\s*(?=(?:[-*•]|\d+[.)]|#{1,6})\s)", " · ", t)
+    t = re.sub(r" ·\s*(?:[-*•]|\d+[.)]|#{1,6})\s+", " · ", t)
+    t = re.sub(r"\s*[·→]\s*", ". ", t)
+    t = re.sub(r"[.:,]\s*\.(?=\s)", ".", t)
     # Grounding citations are for readers, never for ears: "[S1]" must not
     # be spoken as "S one" in chat replies.
     t = re.sub(r"\[\s*S\d+(?:\s*,\s*S\d+)*\s*\]", "", t)

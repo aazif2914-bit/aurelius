@@ -4,10 +4,70 @@ from __future__ import annotations
 import importlib.util
 import re
 import time
+from urllib.parse import urlsplit
 
-from . import broker, discord_bot, ecommerce, gmail, phone, smarthome, spotify
+from . import broker, discord_bot, ecommerce, gmail, meta_api, phone, smarthome, spotify
+from .config import instagram_account_id, load_settings, resolve_key, save_connection_fields
 
 _results: dict[str, tuple[float, dict]] = {}
+
+
+# Only these fields may be written through the connection form. The value
+# identifies fields that can be shown back in the local dashboard.
+FORMS = {
+    "discord": ("discord", {"token": False, "owner_ids": True}),
+    "instagram": ("instagram", {"token": False, "ig_user_id": True}),
+    "spotify": ("spotify", {"client_id": True, "client_secret": False, "access_token": False}),
+    "smart_home": ("smarthome", {"base_url": True, "token": False}),
+    "gmail": ("gmail", {"username": True, "password": False}),
+    "broker": ("broker", {"api_key_id": False, "api_secret_key": False}),
+    "woocommerce": ("store", {"site_url": True, "consumer_key": False, "consumer_secret": False}),
+}
+
+
+def setup_fields(service: str) -> dict:
+    section, names = FORMS[service]
+    saved = load_settings().get(section) or {}
+    if service == "instagram":
+        saved = {"ig_user_id": instagram_account_id(), "token": bool(resolve_key("meta"))}
+    fields = {}
+    for key, public in names.items():
+        value = saved.get(key)
+        if key == "owner_ids":
+            value = ", ".join(str(item) for item in value if str(item).isdigit()) if isinstance(value, list) else ""
+        fields[key] = {"value": str(value or "")} if public else {"saved": bool(value)}
+    return fields
+
+
+def save_setup(service: str, fields: dict) -> dict:
+    section, allowed = FORMS[service]
+    if not isinstance(fields, dict) or any(key not in allowed for key in fields):
+        raise ValueError("Check the connection fields and try again.")
+    values = {}
+    for key, value in fields.items():
+        if not isinstance(value, str) or len(value) > 4096:
+            raise ValueError("A connection field has an invalid value.")
+        value = value.strip()
+        if not value:
+            continue
+        if key == "owner_ids":
+            value = list(dict.fromkeys(re.split(r"[,\s]+", value)))
+            if len(value) > 20 or any(not re.fullmatch(r"[0-9]{15,22}", user) for user in value):
+                raise ValueError("Enter Discord user IDs separated by commas or spaces.")
+        elif key == "ig_user_id" and not re.fullmatch(r"[0-9]{5,25}", value):
+            raise ValueError("Enter the numeric Instagram account ID.")
+        elif key in ("site_url", "base_url"):
+            url = urlsplit(value)
+            if (url.scheme not in ("http", "https") or not url.hostname or
+                    url.username or url.password or url.query or url.fragment):
+                raise ValueError("Enter an HTTP or HTTPS address without credentials or query parameters.")
+            value = value.rstrip("/")
+        values[key] = value
+    if not values:
+        raise ValueError("Enter at least one field to save.")
+    save_connection_fields(section, values)
+    _results.pop(service, None)
+    return statuses()[service]
 
 
 def android_check() -> dict:
@@ -41,6 +101,7 @@ def statuses() -> dict:
         "smart_home": smarthome.home_status(),
         "spotify": spotify.spotify_status(),
         "discord": discord_bot.discord_status(),
+        "instagram": {"configured": meta_api.configured()},
         "broker": broker.broker_status(),
         "gmail": gmail.gmail_status(),
         "woocommerce": ecommerce.store_connection(),
@@ -51,14 +112,20 @@ def statuses() -> dict:
         configured = bool(setting.get("configured"))
         state = "Unverified" if configured else "Needs setup"
         detail = ""
+        if key == "instagram" and not configured:
+            detail = "Add a Meta access token and the numeric Instagram account ID."
+        elif key == "discord" and not configured:
+            detail = "Add a bot token from Discord’s Developer Portal."
         if configured and key == "tuya" and importlib.util.find_spec("tinytuya") is None:
             state, detail = "Dependency missing", "Install the optional tinytuya package."
         elif configured and key == "discord" and not setting.get("installed"):
             state, detail = "Dependency missing", "Install discord.py to run the bot."
         cached = _results.get(key)
-        if state == "Unverified" and cached and time.monotonic() - cached[0] < 300:
+        if (state == "Unverified" or (configured and key == "discord")) and cached and time.monotonic() - cached[0] < 300:
             state, detail = cached[1]["state"], cached[1]["detail"]
         data[key] = {"configured": configured, "state": state, "detail": detail}
+        if key == "discord":
+            data[key]["runtime"] = setting.get("runtime", "Stopped")
     cached_phone = _results.get("android")
     data["android"] = (cached_phone[1] if cached_phone and time.monotonic() - cached_phone[0] < 30 else
                        {"state": "Unverified", "detail": "Test to check for an authorized phone."} if phone.adb_path() else
@@ -91,6 +158,7 @@ def probe(service: str) -> dict | None:
         "smart_home": smarthome.list_entities,
         "spotify": lambda: spotify.search_tracks("test", limit=1),
         "discord": discord_bot.test_discord_connection,
+        "instagram": meta_api.test_instagram_connection,
         "broker": broker.test_broker_connection,
         "gmail": lambda: gmail.inbox(limit=1),
         "woocommerce": _woocommerce_probe,
@@ -99,7 +167,7 @@ def probe(service: str) -> dict | None:
     if service not in probes:
         return None
     before = statuses()[service]
-    if before["state"] in ("Needs setup", "Dependency missing"):
+    if before["state"] == "Needs setup" or (before["state"] == "Dependency missing" and service != "discord"):
         return before
     try:
         checked = probes[service]()
@@ -107,6 +175,11 @@ def probe(service: str) -> dict | None:
         checked = {"ok": False, "detail": str(error)}
     if checked.get("ok"):
         state, detail = "Connected", "Read-only check passed."
+        if service == "discord":
+            where = discord_bot.discord_status()
+            detail = "Discord accepted the bot token. The bot has not been started by this test."
+            if not where["installed"]:
+                state, detail = "Dependency missing", "Token verified. Install discord.py to start the bot."
         if service == "spotify":
             detail = "Catalog access verified. Playback requires a user access token."
     elif re.search(r"HTTP(?: Error)? (?:401|403)\b|authenticat|invalid credential|login failed",

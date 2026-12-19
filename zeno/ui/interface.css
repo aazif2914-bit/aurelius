@@ -364,3 +364,54 @@ body[data-view=home] .topbar{background:#040915;border-color:#81b9f61a}
   .voice-line{margin:8px auto}
 }
 #speaker-controls{display:grid;gap:12px;padding:24px}#speaker-controls .mic-panel-actions{margin:0}#speaker-result{color:var(--signal)}
+
+/* Connections keeps the service list and the active setup together. */
+.connection-console{display:grid;grid-template-columns:minmax(180px,235px) minmax(0,1fr);gap:clamp(14px,2.4vw,32px);align-items:start}
+.connection-list{display:grid;gap:3px;padding:6px;border:1px solid var(--line,#29384d);border-radius:14px;background:#0d1420}
+.connection-option{display:grid;gap:3px;min-width:0;padding:10px 13px;color:inherit;text-decoration:none;border-radius:8px;border-inline-start:2px solid transparent;font-weight:650}
+.connection-option:hover,.connection-option:focus-visible{background:#1a2438;color:#f1f4ff}
+.connection-option[aria-current]{border-inline-start-color:#bac7ff;background:#1b2640;color:#e7edff}
+.connection-option-state{font-size:.78rem;font-weight:400;color:#b1bbd0}
+.connection-detail{min-width:0;padding:clamp(16px,2.5vw,32px);border:1px solid var(--line,#29384d);border-radius:14px;background:#101826;scroll-margin-top:108px}
+.connection-detail-heading{display:flex;align-items:center;flex-wrap:wrap;gap:12px;justify-content:space-between}
+.connection-detail-heading h2{font-size:clamp(1.4rem,3vw,2rem);margin:0}
+.connection-state{padding:4px 10px;border-radius:999px;background:#25314b;color:#d2dcff;font-size:.8rem}
+.connection-state[data-state="Connected"]{background:#15382f;color:#a9ead2}
+.connection-state[data-state="Authorization required"],.connection-state[data-state="Unreachable"]{background:#422d27;color:#ffd4ba}
+.connection-about,.connection-footnote,.connection-result{color:#bdc9de;margin:12px 0 0}
+.connection-result{min-height:1.5em}
+.connection-guide{margin:18px 0;padding-block:14px;border-block:1px solid var(--line,#29384d)}
+.connection-steps{margin:0;padding-inline-start:23px;display:grid;gap:9px;color:#dce3f3;overflow-wrap:anywhere}
+.connection-steps li::marker{color:#aebdff;font-weight:700}
+.connection-guide a{display:inline-block;margin-top:12px}
+.connection-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:13px}
+.connection-field{min-width:0;display:grid;align-content:start;gap:6px;font-size:.91rem}
+.connection-field input{width:100%;min-width:0}
+.connection-field small,.connection-footnote{font-size:.84rem}
+.connection-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.connection-models{margin-top:20px;border:1px solid var(--line,#29384d);border-radius:14px;background:#0d1420}
+.connection-models summary{cursor:pointer;padding:15px 18px;font-weight:650}
+.connection-models summary small{display:inline-block;margin-inline-start:10px;color:#b1bbd0;font-weight:400}
+.connection-models-body{padding:0 16px 16px}
+@media(max-width:700px){
+  .connection-console{grid-template-columns:1fr}
+  .connection-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .connection-option{padding:8px;font-size:.86rem;overflow-wrap:anywhere}
+  .connection-detail{scroll-margin-top:90px}
+}
+
+/* Provider setup and device onboarding. */
+.provider-row{align-items:start;padding:22px;gap:18px;grid-template-columns:36px minmax(180px,1fr) minmax(240px,1.2fr)}
+.provider-help{font-size:.84rem;color:#b2bfd2;line-height:1.6;margin:7px 0}
+.provider-input-wrap>.secondary{margin-top:10px}
+#devices-grid{gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr))}
+#devices-grid .device-card{padding:22px;border-radius:14px}
+#devices-grid .device-card h3{font-size:1.1rem;margin-bottom:10px}
+#devices-grid .device-card p{font-size:.9rem;line-height:1.65}
+.device-featured{background:linear-gradient(145deg,#19283e,#101c29)}
+.device-steps{padding-left:20px;margin:16px 0;display:grid;gap:9px;font-size:.9rem;line-height:1.65}
+.device-services-link{grid-column:1/-1;padding:16px;color:#b2bfd2}
+.device-advanced{margin-top:22px;border:1px solid #29384d;border-radius:14px;padding:18px}
+.device-advanced summary{cursor:pointer;font-weight:600}
+.device-advanced[open] summary{margin-bottom:20px}
+@media(max-width:800px){.provider-row{grid-template-columns:32px minmax(0,1fr)}.provider-input-wrap{grid-column:1/-1}.provider-input{flex-wrap:wrap}.provider-input input{min-width:0}}

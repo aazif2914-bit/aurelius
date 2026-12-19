@@ -188,6 +188,12 @@ class TestBrainVoiceCommands(unittest.TestCase):
         self.assertTrue(out.startswith("Media and generation"))
         self.assertIn("Heading", out)
 
+    def test_spoken_status_drops_repeated_title_and_separates_items(self):
+        text = "Store update, Boss:\n- Two orders are open\n- One item is low in stock"
+        self.assertEqual(voice.clean_for_speech(text),
+                         "Store update. Two orders are open. One item is low in stock")
+        self.assertEqual(voice.clean_for_speech("Ask your boss about it."), "Ask your boss about it.")
+
     def test_speak_cleans_text_before_synthesis(self):
         captured = {}
 

@@ -19,7 +19,7 @@ import time
 
 import requests
 
-from .config import load_settings, resolve_key
+from .config import instagram_account_id, load_settings, resolve_key
 
 GRAPH_BASE = "https://graph.facebook.com"
 DEFAULT_VERSION = "v22.0"
@@ -31,8 +31,7 @@ def _version() -> str:
 
 
 def _ig_user_id() -> str:
-    cfg = load_settings()
-    return str((cfg.get("meta") or {}).get("ig_user_id") or "").strip()
+    return instagram_account_id()
 
 
 def configured() -> bool:
@@ -81,6 +80,11 @@ def get_profile() -> dict:
             "name": data.get("name", ""),
             "followers": data.get("followers_count", 0),
             "media_count": data.get("media_count", 0)}
+
+
+def test_instagram_connection() -> dict:
+    data = _get(f"/{_ig_user_id()}", {"fields": "id,username"})
+    return {"ok": str(data.get("id")) == _ig_user_id() and bool(data.get("username"))}
 
 
 def list_media(limit: int = 5) -> list[dict]:

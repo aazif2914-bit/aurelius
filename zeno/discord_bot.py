@@ -10,6 +10,9 @@ import importlib.util
 import os
 import threading
 
+_bot_lock = threading.Lock()
+_bot_state = "Stopped"
+
 from .config import load_settings
 
 
@@ -20,7 +23,7 @@ def _token() -> str:
 
 def discord_status() -> dict:
     return {"installed": importlib.util.find_spec("discord") is not None,
-            "configured": bool(_token()),
+            "configured": bool(_token()), "runtime": _bot_state,
             "detail": ("Unverified · bot token saved." if _token() else
                        "no bot token — set DISCORD_BOT_TOKEN or discord.token in config/config.json")}
 
@@ -54,12 +57,24 @@ def start_bot(brain) -> dict:
     if not allowed:
         return {"ok": False, "detail": "Set discord.owner_ids before starting the bot."}
 
-    def _run():
-        import discord
+    global _bot_state
+    with _bot_lock:
+        if _bot_state in ("Starting", "Online"):
+            return {"ok": True, "detail": f"Discord bot: {_bot_state.lower()}."}
+        _bot_state = "Starting"
 
-        intents = discord.Intents.default()
-        intents.message_content = True
+    import discord
+
+    def _run():
+
+        # Discord supplies the message body in DMs without privileged intents.
+        intents = discord.Intents.none()
+        intents.dm_messages = True
         client = discord.Client(intents=intents)
+
+        @client.event
+        async def on_ready():
+            _bot_state_update("Online")
 
         @client.event
         async def on_message(message):
@@ -77,7 +92,18 @@ def start_bot(brain) -> dict:
                 reply = "The model could not respond."
             await message.channel.send(reply[:1900])
 
-        client.run(token)
+        try:
+            client.run(token)
+        except Exception:
+            _bot_state_update("Couldn’t connect")
+        else:
+            _bot_state_update("Stopped")
 
     threading.Thread(target=_run, daemon=True, name="zeno-discord").start()
-    return {"ok": True, "detail": "Discord bot starting in the background"}
+    return {"ok": True, "detail": "Starting the Discord bot. Wait for it to come online."}
+
+
+def _bot_state_update(state: str) -> None:
+    global _bot_state
+    with _bot_lock:
+        _bot_state = state

@@ -633,7 +633,7 @@ class Brain:
         if low == "approvals":
             rows = m.pending_approvals()
             if not rows:
-                return "No approvals waiting, Boss. The empire is quiet."
+                return "You’re all caught up. Nothing needs your approval."
             return "\n".join(
                 "#{} [{}] {} - approve {}/deny {}".format(a["id"], a["kind"], a["detail"], a["id"], a["id"])
                 for a in rows)
@@ -684,7 +684,7 @@ class Brain:
             q = t[len("research "):].strip()
             rows = scout(q)
             if not rows:
-                return "Research came back empty, Boss — check the connection and try again."
+                return "I didn’t find any sources. Check your connection and I can try again."
             for r in rows[:5]:
                 snippet = (r.get("snippet") or r.get("title") or "").strip()
                 if snippet:
